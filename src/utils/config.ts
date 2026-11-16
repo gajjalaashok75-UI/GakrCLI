@@ -298,6 +298,7 @@ export type GlobalConfig = {
   bypassPermissionsModeAccepted?: boolean
   hasUsedBackslashReturn?: boolean
   autoCompactEnabled: boolean // Controls whether auto-compact is enabled
+  idleCompaction: boolean // Compact the session automatically after a long idle period (default: on)
   /**
    * Per-prompt local interactive REPL turn cap (default: 50).
    * Overridden by CLI `--max-turns` and GAKR_MAX_TURNS / GAKR_CODE_MAX_TURNS.
@@ -549,6 +550,10 @@ export type GlobalConfig = {
   // Env var still takes precedence: =0 always off, =1 always on.
   flickerFreeMode?: boolean
 
+  // Mouse wheel scroll speed multiplier (rows per wheel event, baseline 1).
+  // Set via /scroll-speed. GAKR_CODE_SCROLL_SPEED env var takes precedence.
+  scrollSpeed?: number
+
   // GitHub repo path mapping for teleport directory switching
   // Key: "owner/repo" (lowercase), Value: array of absolute paths where repo is cloned
   githubRepoPaths?: Record<string, string[]>
@@ -700,6 +705,7 @@ function createDefaultGlobalConfig(): GlobalConfig {
     verbose: false,
     editorMode: 'normal',
     autoCompactEnabled: true,
+    idleCompaction: true,
     toolHistoryCompressionEnabled: true,
     showTurnDuration: true,
     showCacheStats: 'compact',
@@ -751,6 +757,7 @@ export const GLOBAL_CONFIG_KEYS = [
   'editorMode',
   'hasUsedBackslashReturn',
   'autoCompactEnabled',
+  'idleCompaction',
   'replMaxTurns',
   'toolHistoryCompressionEnabled',
   'showTurnDuration',
@@ -779,6 +786,7 @@ export const GLOBAL_CONFIG_KEYS = [
   'copyFullResponse',
   'copyOnSelect',
   'flickerFreeMode',
+  'scrollSpeed',
   'permissionExplainerEnabled',
   'prStatusFooterEnabled',
   'defaultStatusLineEnabled',
