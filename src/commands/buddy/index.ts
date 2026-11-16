@@ -5,7 +5,7 @@ const buddy = {
   name: 'buddy',
   description: 'Hatch, pet, and manage your GakrCLI companion',
   immediate: true,
-  argumentHint: '[status|off|on|mute|unmute|pet|dance|set <form>|name <name>|help]',
+  argumentHint: '[status|off|on|mute|unmute|pet|dance|images <on|off>|set <form>|name <name>|help]',
   load: () => import('./buddy.js'),
 } satisfies Command
 
