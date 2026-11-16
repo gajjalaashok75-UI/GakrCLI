@@ -25,23 +25,23 @@ function TuiPanel({ onDone }: { onDone: LocalJSXCommandOnDone }): React.ReactNod
     () => [
       {
         label: 'Status',
-        description: 'Show marker and environment override state',
+        description: 'Show the saved preference and effective mode',
         run: () => void runTuiAction('status', onDone),
       },
       {
         label: 'Toggle',
-        description: 'Flip persisted TUI mode for the next session',
+        description: 'Flip the persisted display mode now',
         run: () => void runTuiAction('toggle', onDone),
       },
       {
-        label: 'On',
-        description: 'Enable flicker-free alternate-screen mode',
-        run: () => void runTuiAction('on', onDone),
+        label: 'Fullscreen',
+        description: 'Flicker-free alt-screen mode (applies immediately)',
+        run: () => void runTuiAction('fullscreen', onDone),
       },
       {
-        label: 'Off',
-        description: 'Disable flicker-free alternate-screen mode',
-        run: () => void runTuiAction('off', onDone),
+        label: 'Inline',
+        description: 'Normal scrollback mode (applies immediately)',
+        run: () => void runTuiAction('inline', onDone),
       },
     ],
     [onDone],
@@ -69,9 +69,9 @@ function TuiPanel({ onDone }: { onDone: LocalJSXCommandOnDone }): React.ReactNod
 
   return (
     <Dialog
-      title="TUI Mode"
+      title="Display Mode"
       subtitle={`${actions.length} actions`}
-      onCancel={() => onDone('TUI mode panel dismissed', { display: 'system' })}
+      onCancel={() => onDone('Display mode panel dismissed', { display: 'system' })}
       color="background"
       hideInputGuide
     >

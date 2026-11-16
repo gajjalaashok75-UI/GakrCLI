@@ -1,14 +1,9 @@
 import { afterEach, beforeEach, describe, expect, mock, test } from 'bun:test'
 import {
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  rmSync,
-} from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
-import { getGakrCLIConfigHomeDir } from '../../../utils/envUtils.js'
+  _resetTmuxControlModeProbeForTesting,
+  isFullscreenEnvEnabled,
+} from '../../../utils/fullscreen.js'
+import { getGlobalConfig, saveGlobalConfig } from '../../../utils/config.js'
 
 mock.module('bun:bundle', () => ({
   feature: (_name: string) => true,
@@ -19,36 +14,36 @@ mock.module('src/services/analytics/index.js', () => ({
   stripProtoFields: (v: unknown) => v,
 }))
 
-let tmpDir: string
-let gakrcliDir: string
-const origEnv: Record<string, string | undefined> = {}
+const ENV_KEYS = [
+  'GAKR_CODE_NO_FLICKER',
+  'TMUX',
+  'TERM_PROGRAM',
+  'TERM',
+] as const
+const savedEnv = new Map<string, string | undefined>(
+  ENV_KEYS.map(k => [k, process.env[k]]),
+)
+
+function clearModeEnv(): void {
+  for (const k of ENV_KEYS) delete process.env[k]
+}
 
 beforeEach(() => {
-  tmpDir = mkdtempSync(join(tmpdir(), 'tui-test-'))
-  gakrcliDir = join(tmpDir, '.gakrcli')
-  mkdirSync(gakrcliDir, { recursive: true })
-  process.env.GAKR_CONFIG_DIR = gakrcliDir
-  // getGakrCLIConfigHomeDir is `memoize(...)` — clear its cache so this
-  // suite's GAKR_CONFIG_DIR overrides any value cached by an earlier
-  // test file in the same process.
-  getGakrCLIConfigHomeDir.cache?.clear?.()
-  // Save env vars we may mutate
-  origEnv.GAKR_CODE_NO_FLICKER = process.env.GAKR_CODE_NO_FLICKER
-  delete process.env.GAKR_CODE_NO_FLICKER
+  clearModeEnv()
+  saveGlobalConfig(current => ({ ...current, flickerFreeMode: undefined }))
+  _resetTmuxControlModeProbeForTesting()
 })
 
 afterEach(() => {
-  rmSync(tmpDir, { recursive: true, force: true })
-  delete process.env.GAKR_CONFIG_DIR
-  // Restore env vars
-  if (origEnv.GAKR_CODE_NO_FLICKER === undefined) {
-    delete process.env.GAKR_CODE_NO_FLICKER
-  } else {
-    process.env.GAKR_CODE_NO_FLICKER = origEnv.GAKR_CODE_NO_FLICKER
+  saveGlobalConfig(current => ({ ...current, flickerFreeMode: undefined }))
+  for (const k of ENV_KEYS) {
+    const v = savedEnv.get(k)
+    if (v === undefined) delete process.env[k]
+    else process.env[k] = v
   }
+  _resetTmuxControlModeProbeForTesting()
 })
 
-// Helper: invoke the command's call function
 async function invokeCmd(
   args: string,
 ): Promise<{ type: string; value: string }> {
@@ -62,7 +57,7 @@ describe('tui command metadata', () => {
     const cmd = mod.default
     expect(cmd.name).toBe('tui')
     expect(cmd.type).toBe('local-jsx')
-    expect(cmd.description).toContain('flicker')
+    expect(cmd.description.toLowerCase()).toContain('display mode')
   })
 
   test('interactive and noninteractive entries are mutually gated', async () => {
@@ -118,83 +113,107 @@ describe('tui command metadata', () => {
 })
 
 describe('tui status subcommand', () => {
-  test('reports disabled when no marker file', async () => {
+  test('reports inline when no preference is set', async () => {
     const result = await invokeCmd('status')
     expect(result.type).toBe('text')
-    expect(result.value).toContain('disabled')
+    expect(result.value).toContain('TUI Mode Status')
+    expect(result.value).toContain('Effective mode:  inline')
+    expect(result.value).toContain('not set (defaults to inline)')
   })
 
-  test('reports enabled when marker file exists', async () => {
-    const { getTuiMarkerPath } = await import('../index.js')
-    const markerPath = getTuiMarkerPath()
-    // Write the marker
-    const { writeFileSync } = await import('node:fs')
-    writeFileSync(markerPath, '1', 'utf8')
-
+  test('reports the persisted fullscreen preference as effective', async () => {
+    saveGlobalConfig(current => ({ ...current, flickerFreeMode: true }))
     const result = await invokeCmd('status')
-    expect(result.type).toBe('text')
-    expect(result.value).toContain('enabled')
+    expect(result.value).toContain('Effective mode:  fullscreen')
+    expect(result.value).toContain('Preference:      fullscreen')
   })
 })
 
-describe('tui on subcommand', () => {
-  test('writes marker file', async () => {
-    const { getTuiMarkerPath } = await import('../index.js')
-    const markerPath = getTuiMarkerPath()
-    expect(existsSync(markerPath)).toBe(false)
-
+describe('tui on/fullscreen subcommand', () => {
+  test('persists flickerFreeMode=true in global config', async () => {
+    expect(getGlobalConfig().flickerFreeMode).toBeUndefined()
     const result = await invokeCmd('on')
     expect(result.type).toBe('text')
-    expect(result.value).toContain('enabled')
-    expect(existsSync(markerPath)).toBe(true)
+    expect(getGlobalConfig().flickerFreeMode).toBe(true)
+    expect(result.value).toContain('fullscreen')
   })
 
-  test('idempotent: on when already on reports already enabled', async () => {
+  test('the fullscreen alias behaves like on', async () => {
+    await invokeCmd('fullscreen')
+    expect(getGlobalConfig().flickerFreeMode).toBe(true)
+    expect(isFullscreenEnvEnabled()).toBe(true)
+  })
+
+  test('takes effect immediately (drives the active display check)', async () => {
     await invokeCmd('on')
-    const result = await invokeCmd('on')
-    expect(result.type).toBe('text')
-    // Second call still returns a success message
-    expect(result.value).toContain('enabled')
+    expect(isFullscreenEnvEnabled()).toBe(true)
+    await invokeCmd('off')
+    expect(isFullscreenEnvEnabled()).toBe(false)
   })
 })
 
-describe('tui off subcommand', () => {
-  test('removes marker file', async () => {
-    const { getTuiMarkerPath } = await import('../index.js')
-    await invokeCmd('on')
-    expect(existsSync(getTuiMarkerPath())).toBe(true)
-
+describe('tui off/inline subcommand', () => {
+  test('persists flickerFreeMode=false in global config', async () => {
+    saveGlobalConfig(current => ({ ...current, flickerFreeMode: true }))
     const result = await invokeCmd('off')
     expect(result.type).toBe('text')
-    expect(result.value).toContain('disabled')
-    expect(existsSync(getTuiMarkerPath())).toBe(false)
+    expect(getGlobalConfig().flickerFreeMode).toBe(false)
+    expect(result.value).toContain('inline')
   })
 
-  test('off when already off returns graceful message', async () => {
-    const result = await invokeCmd('off')
-    expect(result.type).toBe('text')
-    expect(result.value).toContain('not active')
+  test('the inline alias behaves like off', async () => {
+    saveGlobalConfig(current => ({ ...current, flickerFreeMode: true }))
+    await invokeCmd('inline')
+    expect(getGlobalConfig().flickerFreeMode).toBe(false)
+    expect(isFullscreenEnvEnabled()).toBe(false)
   })
 })
 
 describe('tui toggle subcommand', () => {
-  test('toggle with no marker enables tui', async () => {
-    const { getTuiMarkerPath } = await import('../index.js')
+  test('toggle with no preference enables fullscreen', async () => {
     const result = await invokeCmd('')
     expect(result.type).toBe('text')
-    expect(result.value).toContain('enabled')
-    expect(existsSync(getTuiMarkerPath())).toBe(true)
+    expect(result.value).toContain('fullscreen')
+    expect(getGlobalConfig().flickerFreeMode).toBe(true)
   })
 
-  test('toggle with marker disables tui', async () => {
-    const { getTuiMarkerPath } = await import('../index.js')
+  test('toggle again disables fullscreen', async () => {
     await invokeCmd('')
-    expect(existsSync(getTuiMarkerPath())).toBe(true)
+    expect(getGlobalConfig().flickerFreeMode).toBe(true)
 
-    const result = await invokeCmd('')
+    const result = await invokeCmd('toggle')
     expect(result.type).toBe('text')
-    expect(result.value).toContain('disabled')
-    expect(existsSync(getTuiMarkerPath())).toBe(false)
+    expect(result.value).toContain('inline')
+    expect(getGlobalConfig().flickerFreeMode).toBe(false)
+  })
+})
+
+describe('tui env and tmux precedence', () => {
+  test('GAKR_CODE_NO_FLICKER=1 forces fullscreen even after off', async () => {
+    process.env.GAKR_CODE_NO_FLICKER = '1'
+    const result = await invokeCmd('off')
+    // Preference is saved, but the env override keeps fullscreen effective.
+    expect(getGlobalConfig().flickerFreeMode).toBe(false)
+    expect(result.value).toContain('effective display mode is fullscreen')
+  })
+
+  test('GAKR_CODE_NO_FLICKER=0 forces inline even after on', async () => {
+    process.env.GAKR_CODE_NO_FLICKER = '0'
+    const result = await invokeCmd('on')
+    expect(getGlobalConfig().flickerFreeMode).toBe(true)
+    expect(result.value).toContain('effective display mode is inline')
+  })
+
+  test('tmux -C reports the effective inline mode', async () => {
+    process.env.TMUX = '/tmp/tmux-test'
+    process.env.TERM_PROGRAM = 'iTerm.app'
+    process.env.TERM = 'xterm-256color'
+    _resetTmuxControlModeProbeForTesting()
+
+    const result = await invokeCmd('fullscreen')
+    expect(getGlobalConfig().flickerFreeMode).toBe(true)
+    expect(isFullscreenEnvEnabled()).toBe(false)
+    expect(result.value).toContain('effective display mode is inline')
   })
 })
 
@@ -203,44 +222,6 @@ describe('tui unknown subcommand', () => {
     const result = await invokeCmd('foobar')
     expect(result.type).toBe('text')
     expect(result.value).toContain('Usage')
-  })
-})
-
-describe('getTuiMarkerPath', () => {
-  test('returns path under GAKR_CONFIG_DIR', async () => {
-    const { getTuiMarkerPath } = await import('../index.js')
-    const p = getTuiMarkerPath()
-    expect(p).toContain(gakrcliDir)
-    expect(p).toContain('.tui-mode')
-  })
-})
-
-describe('tui status env var display', () => {
-  test('shows forced-on when GAKR_CODE_NO_FLICKER=1', async () => {
-    process.env.GAKR_CODE_NO_FLICKER = '1'
-    const result = await invokeCmd('status')
-    expect(result.value).toContain('forced on via env var')
-    delete process.env.GAKR_CODE_NO_FLICKER
-  })
-
-  test('shows forced-off when GAKR_CODE_NO_FLICKER=0', async () => {
-    process.env.GAKR_CODE_NO_FLICKER = '0'
-    const result = await invokeCmd('status')
-    expect(result.value).toContain('forced off via env var')
-    delete process.env.GAKR_CODE_NO_FLICKER
-  })
-})
-
-describe('isTuiModeEnabled', () => {
-  test('returns false when marker absent', async () => {
-    const { isTuiModeEnabled } = await import('../index.js')
-    expect(isTuiModeEnabled()).toBe(false)
-  })
-
-  test('returns true when marker present', async () => {
-    const { isTuiModeEnabled, getTuiMarkerPath } = await import('../index.js')
-    const { writeFileSync } = await import('node:fs')
-    writeFileSync(getTuiMarkerPath(), '1', 'utf8')
-    expect(isTuiModeEnabled()).toBe(true)
+    expect(getGlobalConfig().flickerFreeMode).toBeUndefined()
   })
 })

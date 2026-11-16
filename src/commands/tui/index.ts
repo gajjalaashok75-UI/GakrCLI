@@ -1,150 +1,154 @@
-import { existsSync, mkdirSync, unlinkSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
 import { getIsNonInteractiveSession } from '../../bootstrap/state.js'
-import { getGakrCLIConfigHomeDir } from '../../utils/envUtils.js'
 import type { Command, LocalCommandResult } from '../../types/command.js'
+import { getGlobalConfig, saveGlobalConfig } from '../../utils/config.js'
+import { isEnvDefinedFalsy, isEnvTruthy } from '../../utils/envUtils.js'
+import {
+  isFullscreenEnvEnabled,
+  isTmuxControlMode,
+} from '../../utils/fullscreen.js'
+
+type DisplayMode = 'fullscreen' | 'inline'
 
 /**
- * Path to the TUI-mode marker file.
- *
- * When this file exists, the user has opted in to flicker-free TUI mode
- * (alternate screen buffer via GAKR_CODE_NO_FLICKER=1). The marker is
- * session-independent: it persists across restarts so the user only needs to
- * run `/tui on` once.
- *
- * Shell-profile integration: add the following to ~/.bashrc / ~/.zshrc to
- * auto-enable TUI mode when the marker is present:
- *
- *   [ -f "$HOME/.gakrcli/.tui-mode" ] && export GAKR_CODE_NO_FLICKER=1
- *
- * Note: setting GAKR_CODE_NO_FLICKER at runtime cannot retroactively enter
- * the alternate screen buffer — the Ink render tree is already mounted. The
- * change takes effect on the NEXT session start.
+ * The display mode the user has persisted in config, independent of whether
+ * the current terminal can actually honor it. `undefined` means the user has
+ * never made a choice, in which case the effective mode falls back to inline.
  */
-export function getTuiMarkerPath(): string {
-  return join(getGakrCLIConfigHomeDir(), '.tui-mode')
+export function getConfiguredDisplayMode(): DisplayMode | undefined {
+  const value = getGlobalConfig().flickerFreeMode
+  if (value === undefined) return undefined
+  return value ? 'fullscreen' : 'inline'
 }
 
 /**
- * Returns true when the TUI-mode marker file is present, meaning the user has
- * opted in to flicker-free alternate-screen rendering.
+ * The display mode actually in effect right now. Env vars and the tmux -CC
+ * guard can veto the persisted preference, so this is the source of truth for
+ * anything the user sees. Mirrors `isFullscreenEnvEnabled()`.
  */
-export function isTuiModeEnabled(): boolean {
-  return existsSync(getTuiMarkerPath())
+export function getEffectiveDisplayMode(): DisplayMode {
+  return isFullscreenEnvEnabled() ? 'fullscreen' : 'inline'
+}
+
+function envNote(): string {
+  const raw = process.env.GAKR_CODE_NO_FLICKER
+  if (raw === undefined) return ''
+  return ` Note: GAKR_CODE_NO_FLICKER=${raw} takes precedence.`
+}
+
+/**
+ * Why the effective mode differs from what was just requested, or an empty
+ * string when they agree. Env vars win over the config, and tmux -CC disables
+ * fullscreen regardless of config.
+ */
+function suppressionReason(requested: DisplayMode): string {
+  const raw = process.env.GAKR_CODE_NO_FLICKER
+  if (raw !== undefined && isEnvDefinedFalsy(raw) && requested === 'fullscreen') {
+    return ' This terminal has fullscreen disabled via GAKR_CODE_NO_FLICKER.'
+  }
+  if (raw !== undefined && isEnvTruthy(raw) && requested === 'inline') {
+    return ' GAKR_CODE_NO_FLICKER is set, so fullscreen stays on.'
+  }
+  if (requested === 'fullscreen' && isTmuxControlMode()) {
+    return ' This terminal does not support fullscreen (tmux -C detected).'
+  }
+  return ''
+}
+
+function setMode(mode: DisplayMode): LocalCommandResult {
+  saveGlobalConfig(current => ({
+    ...current,
+    flickerFreeMode: mode === 'fullscreen',
+  }))
+  const effective = getEffectiveDisplayMode()
+  const note = envNote()
+  if (effective === mode) {
+    return { type: 'text', value: `Switched to ${effective} display mode.${note}` }
+  }
+  return {
+    type: 'text',
+    value: `Saved ${mode} preference; effective display mode is ${effective}.${suppressionReason(mode)}${note}`,
+  }
+}
+
+function statusResult(): LocalCommandResult {
+  const configured = getConfiguredDisplayMode()
+  const effective = getEffectiveDisplayMode()
+  const envRaw = process.env.GAKR_CODE_NO_FLICKER
+  const envLine =
+    envRaw === undefined
+      ? 'GAKR_CODE_NO_FLICKER not set'
+      : `GAKR_CODE_NO_FLICKER=${envRaw}`
+  const lines = [
+    '## TUI Mode Status',
+    '',
+    `  Effective mode:  ${effective}`,
+    `  Preference:      ${configured ?? 'not set (defaults to inline)'}`,
+    `  Env var:         ${envLine}`,
+  ]
+  if (effective !== (configured ?? 'inline')) {
+    const reason = suppressionReason('fullscreen').trim()
+    lines.push('', `Note: ${reason || 'the effective mode is overridden.'}`)
+  }
+  lines.push(
+    '',
+    'Fullscreen takes effect immediately; the tmux -C and env overrides are',
+    're-evaluated on every render.',
+  )
+  return { type: 'text', value: lines.join('\n') }
 }
 
 const USAGE_TEXT = [
   'Usage: /tui [subcommand]',
   '',
-  '  (no args)   Toggle flicker-free TUI mode (alternate screen buffer)',
-  '  on          Enable TUI mode',
-  '  off         Disable TUI mode',
-  '  status      Show current TUI mode state',
+  '  (no args)         Toggle the persisted display mode',
+  '  on | fullscreen   Switch to fullscreen (flicker-free alt-screen) mode',
+  '  off | inline      Switch to inline (normal scrollback) mode',
+  '  status            Show the persisted preference and effective mode',
   '',
-  'TUI mode uses the ANSI alternate screen buffer (\\x1b[?1049h) so the',
-  'GakrCLI Code UI occupies a clean full-screen area with no scroll-back',
-  'flicker.  The setting is stored in ~/.gakrcli/.tui-mode and takes effect',
-  'on the next session start.',
+  'Fullscreen mode uses the ANSI alternate screen buffer so the GakrCLI UI',
+  'occupies a clean full-screen area with no scroll-back flicker. The choice',
+  'is stored in ~/.gakrcli.json and applies immediately.',
   '',
-  'Shell-profile integration (auto-enable on every start):',
-  '  [ -f "$HOME/.gakrcli/.tui-mode" ] && export GAKR_CODE_NO_FLICKER=1',
+  'Environment override (takes precedence over the saved preference):',
+  '  GAKR_CODE_NO_FLICKER=1   force fullscreen on',
+  '  GAKR_CODE_NO_FLICKER=0   force inline off',
   '',
-  'Environment override:',
-  '  GAKR_CODE_NO_FLICKER=1   force on (overrides marker)',
-  '  GAKR_CODE_NO_FLICKER=0   force off (overrides marker)',
+  'tmux -C (iTerm2 integration mode) disables fullscreen automatically.',
 ].join('\n')
 
-function enableTui(): LocalCommandResult {
-  const markerPath = getTuiMarkerPath()
-  mkdirSync(getGakrCLIConfigHomeDir(), { recursive: true })
-  writeFileSync(markerPath, new Date().toISOString(), 'utf8')
-  return {
-    type: 'text',
-    value: [
-      '## TUI mode enabled',
-      '',
-      `Marker written: \`${markerPath}\``,
-      '',
-      'Flicker-free alternate-screen rendering will be active on the next',
-      'session start.  Add this to your shell profile to make it permanent:',
-      '',
-      '  [ -f "$HOME/.gakrcli/.tui-mode" ] && export GAKR_CODE_NO_FLICKER=1',
-      '',
-      'To disable: `/tui off`',
-    ].join('\n'),
-  }
-}
-
-function disableTui(): LocalCommandResult {
-  const markerPath = getTuiMarkerPath()
-  if (!existsSync(markerPath)) {
-    return {
-      type: 'text',
-      value: 'TUI mode was not active.',
-    }
-  }
-  unlinkSync(markerPath)
-  return {
-    type: 'text',
-    value: [
-      '## TUI mode disabled',
-      '',
-      `Marker removed: \`${markerPath}\``,
-      '',
-      'Standard (non-alternate-screen) rendering will be used on the next',
-      'session start.',
-      '',
-      'To re-enable: `/tui on`',
-    ].join('\n'),
+function parseMode(arg: string): DisplayMode | undefined {
+  switch (arg) {
+    case 'on':
+    case 'fullscreen':
+    case 'true':
+      return 'fullscreen'
+    case 'off':
+    case 'inline':
+    case 'false':
+      return 'inline'
+    default:
+      return undefined
   }
 }
 
 export async function callTui(args: string): Promise<LocalCommandResult> {
   const sub = args.trim().toLowerCase()
 
-  // ── status ──────────────────────────────────────────────────────────
   if (sub === 'status') {
-    const enabled = isTuiModeEnabled()
-    const markerPath = getTuiMarkerPath()
-    const envVal = process.env.GAKR_CODE_NO_FLICKER
-    let envLine: string
-    if (envVal === '1' || envVal === 'true') {
-      envLine = 'GAKR_CODE_NO_FLICKER=1 (forced on via env var)'
-    } else if (envVal === '0' || envVal === 'false') {
-      envLine = 'GAKR_CODE_NO_FLICKER=0 (forced off via env var)'
-    } else {
-      envLine = 'GAKR_CODE_NO_FLICKER not set'
-    }
-    return {
-      type: 'text',
-      value: [
-        '## TUI Mode Status',
-        '',
-        `  Marker file:  ${enabled ? 'present' : 'absent'} (\`${markerPath}\`)`,
-        `  Mode:         ${enabled ? 'enabled' : 'disabled'}`,
-        `  Env var:      ${envLine}`,
-        '',
-        'Note: changes take effect on the next session start.',
-      ].join('\n'),
-    }
+    return statusResult()
   }
 
-  // ── on ───────────────────────────────────────────────────────────────
-  if (sub === 'on') {
-    return enableTui()
+  const requested = parseMode(sub)
+  if (requested !== undefined) {
+    return setMode(requested)
   }
 
-  // ── off ──────────────────────────────────────────────────────────────
-  if (sub === 'off') {
-    return disableTui()
-  }
-
-  // ── toggle (legacy default) ──────────────────────────────────────────
   if (sub === '' || sub === 'toggle') {
-    return isTuiModeEnabled() ? disableTui() : enableTui()
+    return setMode(
+      getEffectiveDisplayMode() === 'fullscreen' ? 'inline' : 'fullscreen',
+    )
   }
 
-  // ── unknown subcommand ───────────────────────────────────────────────
   return {
     type: 'text',
     value: [`Unknown subcommand: "${sub}"`, '', USAGE_TEXT].join('\n'),
@@ -155,15 +159,13 @@ const tuiCommand: Command = {
   type: 'local-jsx',
   name: 'tui',
   description:
-    'Manage flicker-free TUI mode. Open actions or run: status, on, off, toggle',
+    'Switch display mode (fullscreen or inline). Subcommands: status, on/off, fullscreen/inline',
   isHidden: false,
   isEnabled: () => !getIsNonInteractiveSession(),
-  argumentHint: '[status|on|off|toggle]',
+  argumentHint: '[status|on|off|fullscreen|inline]',
   bridgeSafe: true,
   getBridgeInvocationError: args =>
-    args.trim()
-      ? undefined
-      : 'Use /tui status/on/off/toggle over Remote Control.',
+    args.trim() ? undefined : 'Use /tui status/on/off over Remote Control.',
   load: () => import('./panel.js'),
 }
 
@@ -171,7 +173,7 @@ export const tuiNonInteractive: Command = {
   type: 'local',
   name: 'tui',
   description:
-    'Toggle flicker-free TUI mode (alternate screen buffer). Subcommands: on, off, status',
+    'Switch display mode (fullscreen or inline). Subcommands: status, on, off',
   isHidden: false,
   isEnabled: () => getIsNonInteractiveSession(),
   supportsNonInteractive: true,
