@@ -237,6 +237,19 @@ export function resolveStatusLineTokenTotals(
   };
 }
 
+/**
+ * Decides whether a periodic refresh tick schedules a status line run: only
+ * when the row is visible and no run is pending or in flight. Ticks never
+ * abort a running command — the 5-second executeCommand timeout applies only
+ * when no signal is passed, and StatusLine always passes its own.
+ */
+export function shouldStatusLineIntervalRefresh(options: {
+  active: boolean;
+  hasPendingUpdate: boolean;
+}): boolean {
+  return options.active && !options.hasPendingUpdate;
+}
+
 export function buildStatusLineCommandInput(
   permissionMode: PermissionMode,
   exceeds200kTokens: boolean,
@@ -456,6 +469,7 @@ function StatusLineInner({
   const logNextResultRef = useRef(true);
   const hasRunRef = useRef(false);
   const previousStatusLineCommandRef = useRef<string | undefined>(undefined);
+  const refreshIntervalSeconds = settings?.statusLine?.refreshInterval;
 
   // Stable update function — reads latest values from refs
   const doUpdate = useCallback(async () => {
@@ -602,6 +616,28 @@ function StatusLineInner({
     scheduleUpdate,
   ]);
 
+  // Periodic refresh: re-run the command on a timer so the line reflects
+  // state that changes without TUI events (e.g. background workers).
+  // Ticks route through the same 300ms-debounced scheduleUpdate used by
+  // event changes; they skip while a run is in flight or scheduled.
+  useEffect(() => {
+    if (!active || refreshIntervalSeconds === undefined) return;
+    const timer = setInterval(() => {
+      if (
+        !shouldStatusLineIntervalRefresh({
+          active: activeRef.current,
+          hasPendingUpdate:
+            debounceTimerRef.current !== undefined ||
+            abortControllerRef.current !== undefined,
+        })
+      ) {
+        return;
+      }
+      scheduleUpdate();
+    }, refreshIntervalSeconds * 1000);
+    return () => clearInterval(timer);
+  }, [active, refreshIntervalSeconds, scheduleUpdate]);
+
   // Separate effect for logging on mount
   useEffect(() => {
     const statusLine = settings?.statusLine;
@@ -609,6 +645,7 @@ function StatusLineInner({
       logEvent('tengu_status_line_mount', {
         command_length: statusLine.command.length,
         padding: statusLine.padding,
+        refresh_interval: statusLine.refreshInterval,
       });
       // Log if status line is configured but disabled by disableAllHooks
       if (settings.disableAllHooks === true) {
