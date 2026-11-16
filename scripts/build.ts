@@ -105,7 +105,7 @@ const featureFlags: Record<string, boolean> = {
   SLOW_OPERATION_LOGGING: true,       // Slow operation debug logging
   SSH_REMOTE: false,                  // SSH remote sessions (SSH agent infra)
   STREAMLINED_OUTPUT: true,           // Streamlined output mode
-  TREE_SITTER_BASH: false,            // Tree-sitter bash parser (native)
+  TREE_SITTER_BASH: true,             // AST-based bash command analysis (pure-TS parser, no native dep)
   TREE_SITTER_BASH_SHADOW: false,     // Tree-sitter bash shadow parser
   UNATTENDED_RETRY: true,             // Usage-limit-aware persistent retry for unattended runs; opt-in via GAKR_CODE_UNATTENDED_RETRY or GAKR_CODE_RETRY_WATCHDOG at runtime
   UPLOAD_USER_SETTINGS: false,        // Upload settings to cloud
