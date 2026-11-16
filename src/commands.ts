@@ -84,6 +84,7 @@ import autonomy from './commands/autonomy.js'
 import webTools from './commands/web-tools/index.js'
 import theme from './commands/theme/index.js'
 import logo from './commands/logo/index.js'
+import scrollSpeed from './commands/scroll-speed/index.js'
 import vim from './commands/vim/index.js'
 import { feature } from 'bun:bundle'
 import { isBuddyEnabled } from './buddy/feature.js'
@@ -423,6 +424,7 @@ const COMMANDS = memoize((): Command[] => [
   stickers,
   summary,
   tag,
+  scrollSpeed,
   theme,
   logo,
   feedback,

@@ -239,7 +239,7 @@ Registered only when `process.env.USER_TYPE === 'ant' && !process.env.IS_DEMO`. 
 | /summary | text | Generate and update the session-memory `summary.md`, then display the full content (un-gated; was INTERNAL/ant-only) |
 | /recap | text | Generate a one-line session recap now (≤40 words; un-gated registration — was INTERNAL/ant-only; still gated on AWAY_SUMMARY + `tengu_sedge_lantern`, both ON; REPL-only) |
 | /teleport | local-jsx | Resume a GakrCLI Code session from gakrcli.ai |
-| /tui | text | Manage flicker-free TUI mode. Open actions or run: status, on, off, toggle |
+| /tui | local-jsx | Switch display mode (fullscreen or inline). Subcommands: status, on/off, fullscreen/inline |
 | /perf-issue | tool_use | Capture a performance + token-usage snapshot. Flags: --format=json\|csv\|md (default md) |
 | /env | local | Show current environment, runtime, and feature flags |
 | /debug-tool-call | tool_use | Show the last N tool call pairs (use/result) from the session log |

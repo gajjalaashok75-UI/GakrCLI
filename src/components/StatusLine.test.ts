@@ -4,6 +4,7 @@ import { getUnreportedSessionUsage } from '../utils/tokens.js'
 import {
   buildStatusLineCommandInput,
   resolveStatusLineTokenTotals,
+  shouldStatusLineIntervalRefresh,
 } from './StatusLine.js'
 import type { AssistantMessage, Message } from '../types/message.js'
 
@@ -67,6 +68,29 @@ describe('resolveStatusLineTokenTotals', () => {
       totalOutputTokens: 320,
       totalTokensAreEstimated: true,
     })
+  })
+})
+
+describe('shouldStatusLineIntervalRefresh', () => {
+  it('schedules a tick while visible and idle', () => {
+    expect(
+      shouldStatusLineIntervalRefresh({ active: true, hasPendingUpdate: false }),
+    ).toBe(true)
+  })
+
+  it('skips while a run is in flight or a debounce is pending', () => {
+    expect(
+      shouldStatusLineIntervalRefresh({ active: true, hasPendingUpdate: true }),
+    ).toBe(false)
+  })
+
+  it('never ticks while the status line row is hidden', () => {
+    expect(
+      shouldStatusLineIntervalRefresh({ active: false, hasPendingUpdate: false }),
+    ).toBe(false)
+    expect(
+      shouldStatusLineIntervalRefresh({ active: false, hasPendingUpdate: true }),
+    ).toBe(false)
   })
 })
 

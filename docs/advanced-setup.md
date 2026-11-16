@@ -631,6 +631,18 @@ export OPENAI_MODEL=gpt-4o
 | `OPENAI_MODEL` | Optional | Override model for OpenAI-compatible providers (takes priority over `ANTHROPIC_MODEL`) |
 | `GAKR_DISABLE_CO_AUTHORED_BY` | No | Suppress the `Co-Authored-By` trailer in generated git commits |
 
+### Idle compaction
+
+A session left idle for roughly 54 minutes with at least 200,000 estimated
+tokens compacts automatically, posting a notice when it does. Any activity (a
+new turn) resets the timer, and a session already compacted at its current
+size is not compacted again until new content arrives.
+
+Idle compaction is on by default. Turn it off with the **Idle compact** option
+in `/config`, or set `"idleCompaction": false` in `~/.gakrcli.json`.
+`DISABLE_COMPACT` disables it along with the other compaction paths. Lower or
+raise the size threshold with `GAKR_CODE_IDLE_COMPACT_MIN_TOKENS`.
+
 ## Runtime Hardening
 
 Run the development diagnostics under Bun. Their subprocess probes capture output and
