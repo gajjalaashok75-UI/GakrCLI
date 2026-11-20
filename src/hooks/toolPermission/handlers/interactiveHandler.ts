@@ -14,6 +14,7 @@ import {
 } from '../../../services/mcp/channelNotification.js'
 import type { ChannelPermissionCallbacks } from '../../../services/mcp/channelPermissions.js'
 import {
+  channelPermissionRequestId,
   filterPermissionRelayClients,
   shortRequestId,
   truncateForPreview,
@@ -41,6 +42,7 @@ import {
 } from '../../../utils/interruptionTrace.js'
 import type { PermissionContext } from '../PermissionContext.js'
 import { createResolveOnce } from '../PermissionContext.js'
+import { isPermissionSessionActive } from '../permissionSessionOwnership.js'
 
 type InteractivePermissionParams = {
   ctx: PermissionContext
@@ -151,6 +153,8 @@ function handleInteractivePermission(
     bridgeCallbacks,
     channelCallbacks,
   } = params
+  const permissionSessionIsActive = () =>
+    isPermissionSessionActive(ctx.toolUseContext.options.permissionSessionId)
 
     // Suspend the watchdog for the dialog window so human think-time isn't counted
   // toward the idle/hard-max timeout. Scoped here, not around the whole
@@ -262,6 +266,9 @@ function handleInteractivePermission(
     input: displayInput,
     toolUseContext: ctx.toolUseContext,
     toolUseID: ctx.toolUseID,
+    ...(ctx.toolUseContext.options?.permissionSessionId && {
+      permissionSessionId: ctx.toolUseContext.options.permissionSessionId,
+    }),
     permissionResult: result,
     permissionPromptStartTimeMs,
     ...(feature('BASH_CLASSIFIER')
@@ -329,6 +336,7 @@ function handleInteractivePermission(
       feedback?: string,
       contentBlocks?: ContentBlockParam[],
     ) {
+      if (!permissionSessionIsActive()) return
       if (!claim()) return // atomic check-and-mark before await
       forgetPipePermission('Permission request was approved locally in sub.')
 
@@ -350,10 +358,12 @@ function handleInteractivePermission(
           permissionPromptStartTimeMs,
           contentBlocks,
           result.decisionReason,
+          true,
         ),
       )
     },
     onReject(feedback?: string, contentBlocks?: ContentBlockParam[]) {
+      if (!permissionSessionIsActive()) return
       if (!claim()) return
       forgetPipePermission('Permission request was rejected locally in sub.')
 
@@ -384,7 +394,10 @@ function handleInteractivePermission(
         ctx.assistantMessage,
         ctx.toolUseID,
       )
-      if (freshResult.behavior === 'allow') {
+      if (
+        freshResult.behavior === 'allow' &&
+        permissionSessionIsActive()
+      ) {
         // claim() (atomic check-and-mark), not isResolved() — the async
         // hasPermissionsToUseTool call above opens a window where CCR
         // could have responded in flight. Matches onAllow/onReject/hook
@@ -488,7 +501,7 @@ function handleInteractivePermission(
     const signal = ctx.toolUseContext.abortController.signal
     const unsubscribe = bridgeCallbacks.onResponse(
       bridgeRequestId,
-      response => {
+      async response => {
         if (!claim()) return // Local user/hook/classifier already responded
         forgetPipePermission(
           'Permission request was resolved by bridge before pipe response.',
@@ -500,20 +513,17 @@ function handleInteractivePermission(
         channelUnsubscribe?.()
 
         if (response.behavior === 'allow') {
-          if (response.updatedPermissions?.length) {
-            void ctx.persistPermissions(response.updatedPermissions)
-          }
-          ctx.logDecision(
-            {
-              decision: 'accept',
-              source: {
-                type: 'user',
-                permanent: !!response.updatedPermissions?.length,
-              },
-            },
-            { permissionPromptStartTimeMs },
+          resolveOnce(
+            await ctx.handleUserAllow(
+              response.updatedInput ?? displayInput,
+              response.updatedPermissions ?? [],
+              undefined,
+              permissionPromptStartTimeMs,
+              undefined,
+              undefined,
+              true,
+            ),
           )
-          resolveOnce(ctx.buildAllow(response.updatedInput ?? displayInput))
         } else {
           ctx.logDecision(
             {
@@ -554,7 +564,11 @@ function handleInteractivePermission(
     channelCallbacks &&
     !ctx.tool.requiresUserInteraction?.()
   ) {
-    const channelRequestId = shortRequestId(ctx.toolUseID)
+    const channelRequestId = channelPermissionRequestId(
+      ctx.toolUseID,
+      ctx.toolUseContext.options.permissionSessionId,
+      ctx.toolUseContext.agentId,
+    )
     const allowedChannels = getAllowedChannels()
     const channelClients = filterPermissionRelayClients(
       ctx.toolUseContext.getAppState().mcp.clients,
@@ -609,7 +623,7 @@ function handleInteractivePermission(
       // idempotent), but it held the closure alive.
       const mapUnsub = channelCallbacks.onResponse(
         channelRequestId,
-        response => {
+        async response => {
           if (!claim()) return // Another racer won
           forgetPipePermission(
             'Permission request was resolved by channel before pipe response.',
@@ -624,14 +638,17 @@ function handleInteractivePermission(
           }
 
           if (response.behavior === 'allow') {
-            ctx.logDecision(
-              {
-                decision: 'accept',
-                source: { type: 'user', permanent: false },
-              },
-              { permissionPromptStartTimeMs },
+            resolveOnce(
+              await ctx.handleUserAllow(
+                displayInput,
+                [],
+                undefined,
+                permissionPromptStartTimeMs,
+                undefined,
+                undefined,
+                true,
+              ),
             )
-            resolveOnce(ctx.buildAllow(displayInput))
           } else {
             ctx.logDecision(
               {
@@ -658,7 +675,7 @@ function handleInteractivePermission(
   }
 
   // Skip hooks if they were already awaited in the coordinator branch above
-  if (!awaitAutomatedChecksBeforeDialog) {
+  if (!awaitAutomatedChecksBeforeDialog && permissionSessionIsActive()) {
     // Execute PermissionRequest hooks asynchronously
     // If hook returns a decision before user responds, apply it
     void (async () => {
@@ -688,7 +705,8 @@ function handleInteractivePermission(
     feature('BASH_CLASSIFIER') &&
     result.pendingClassifierCheck &&
     ctx.tool.name === BASH_TOOL_NAME &&
-    !awaitAutomatedChecksBeforeDialog
+    !awaitAutomatedChecksBeforeDialog &&
+    permissionSessionIsActive()
   ) {
     // UI indicator for "classifier running" — set here (not in
     // toolExecution.ts) so commands that auto-allow via prefix rules

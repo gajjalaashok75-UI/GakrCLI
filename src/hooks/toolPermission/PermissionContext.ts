@@ -33,13 +33,16 @@ import {
 } from '../../utils/messages.js'
 import type { PermissionDecision } from '../../utils/permissions/PermissionResult.js'
 import {
+  checkWriteBoundaryForAskRule,
   checkPlanModePermissions,
   checkRuleBasedPermissions,
   revalidatePlanModePermissionAllowWithRaceGuard,
   samePermissionAskConstraint,
+  suppressPromptIfConfigured,
 } from '../../utils/permissions/permissions.js'
 import {
   applyPermissionUpdate,
+  applyPermissionUpdates,
   filterPermissionRequestHookUpdates,
   persistPermissionUpdates,
   supportsPersistence,
@@ -54,6 +57,10 @@ import {
   logPermissionDecision,
   type PermissionDecisionArgs,
 } from './permissionLogging.js'
+import {
+  buildInactivePermissionSessionDecision,
+  isPermissionSessionActive,
+} from './permissionSessionOwnership.js'
 
 type PermissionApprovalSource =
   | { type: 'hook'; permanent?: boolean }
@@ -69,8 +76,33 @@ type PermissionRejectionSource =
 // In the REPL, these are backed by React state.
 type PermissionQueueOps = {
   push(item: ToolUseConfirm): void
-  remove(toolUseID: string): void
-  update(toolUseID: string, patch: Partial<ToolUseConfirm>): void
+  remove(
+    toolUseID: string,
+    permissionSessionId: ToolUseConfirm['permissionSessionId'],
+    agentId: ToolUseContext['agentId'],
+  ): void
+  update(
+    toolUseID: string,
+    permissionSessionId: ToolUseConfirm['permissionSessionId'],
+    agentId: ToolUseContext['agentId'],
+    patch: Partial<ToolUseConfirm>,
+  ): void
+}
+
+function isSamePermissionQueueEntry(
+  item: Pick<
+    ToolUseConfirm,
+    'toolUseID' | 'permissionSessionId' | 'toolUseContext'
+  >,
+  toolUseID: string,
+  permissionSessionId: ToolUseConfirm['permissionSessionId'],
+  agentId: ToolUseContext['agentId'],
+): boolean {
+  return (
+    item.toolUseID === toolUseID &&
+    item.permissionSessionId === permissionSessionId &&
+    item.toolUseContext.agentId === agentId
+  )
 }
 
 type ResolveOnce<T> = {
@@ -149,14 +181,31 @@ function createPermissionContext(
         toolName: sanitizeToolNameForAnalytics(tool.name),
       })
     },
-    async persistPermissions(
+    // Validation for permission updates is awaited (mode changes consult
+    // getPermissionModeChangeRequestDecision); the commit is synchronous.
+    // Splitting them lets callers run the boundary decision between the
+    // two, so the denial they most need to keep clean cannot follow a
+    // committed update. Denies that require committed state still run
+    // after: plan-mode revalidation needs a setMode update live to
+    // evaluate the input under the mode it just entered, and the update
+    // stands through that deny by design.
+    async preparePermissionUpdates(
       updates: PermissionUpdate[],
       hookPlanModeWasActive?: boolean,
     ) {
-      if (updates.length === 0) return false
-      const appState = toolUseContext.getAppState()
+      if (
+        !isPermissionSessionActive(
+          toolUseContext.options.permissionSessionId,
+        )
+      ) {
+        return null
+      }
+      if (updates.length === 0) return null
+      const validationRootState =
+        toolUseContext.getRootAppState?.() ?? toolUseContext.getAppState()
       const validatedUpdates: PermissionUpdate[] = []
-      let nextContextForValidation = appState.toolPermissionContext
+      let nextContextForValidation =
+        validationRootState.toolPermissionContext
       for (const update of updates) {
         if (update.type === 'setMode') {
           const modeDecision = await getPermissionModeChangeRequestDecision({
@@ -180,29 +229,61 @@ function createPermissionContext(
           update,
         )
       }
-      if (validatedUpdates.length === 0) return false
+      if (validatedUpdates.length === 0) return null
       const latestAppState = toolUseContext.getAppState()
-      // PermissionRequest hooks may approve the current read-only action in
-      // plan mode, but they must not persist updates that change later
-      // permission checks or leave plan mode programmatically.
+      const rootAppState =
+        toolUseContext.getRootAppState?.() ?? latestAppState
       const updatesToApply =
         hookPlanModeWasActive === undefined
           ? validatedUpdates
           : filterPermissionRequestHookUpdates(
               validatedUpdates,
               hookPlanModeWasActive ||
-                latestAppState.toolPermissionContext.mode === 'plan',
+                latestAppState.toolPermissionContext.mode === 'plan' ||
+                rootAppState.toolPermissionContext.mode === 'plan',
             )
-      if (updatesToApply.length === 0) return false
-      const updatedContext = applyPermissionUpdatesToLiveContext(
-        latestAppState.toolPermissionContext,
+      if (updatesToApply.length === 0) return null
+      if (
+        !isPermissionSessionActive(
+          toolUseContext.options.permissionSessionId,
+        )
+      ) {
+        return null
+      }
+      return {
         updatesToApply,
+        shouldPersist: updatesToApply.some(update =>
+          supportsPersistence(update.destination),
+        ),
+      }
+    },
+    commitPermissionUpdates(prepared: {
+      updatesToApply: PermissionUpdate[]
+      shouldPersist: boolean
+    }): boolean {
+      // Recompute against the live root context so concurrent updates
+      // applied since preparation are carried forward, not clobbered.
+      const latestAppState = toolUseContext.getAppState()
+      const rootAppState =
+        toolUseContext.getRootAppState?.() ?? latestAppState
+      const updatedContext = applyPermissionUpdatesToLiveContext(
+        rootAppState.toolPermissionContext,
+        prepared.updatesToApply,
       )
-      persistPermissionUpdates(updatesToApply)
+      persistPermissionUpdates(prepared.updatesToApply)
       setToolPermissionContext(updatedContext)
-      return updatesToApply.some(update =>
-        supportsPersistence(update.destination),
+      return prepared.shouldPersist
+    },
+    async persistPermissions(
+      updates: PermissionUpdate[],
+      hookPlanModeWasActive?: boolean,
+    ) {
+      const prepared = await this.preparePermissionUpdates(
+        updates,
+        hookPlanModeWasActive,
       )
+      if (!prepared) return false
+      return this.commitPermissionUpdates(prepared)
     },
     resolveIfAborted(resolve: (decision: PermissionDecision) => void) {
       if (!toolUseContext.abortController.signal.aborted) return false
@@ -299,6 +380,7 @@ function createPermissionContext(
       suggestions: PermissionUpdate[] | undefined,
       updatedInput?: Record<string, unknown>,
       permissionPromptStartTimeMs?: number,
+      ownerDecisionAuthorized = false,
     ): Promise<PermissionDecision | null> {
       const enforcePlanMode =
         toolUseContext.getAppState().toolPermissionContext.mode === 'plan'
@@ -316,7 +398,7 @@ function createPermissionContext(
       for await (const hookResult of executePermissionRequestHooks(
         tool.name,
         toolUseID,
-        input,
+        candidateInput,
         toolUseContext,
         permissionMode,
         suggestions,
@@ -326,6 +408,18 @@ function createPermissionContext(
           const decision = hookResult.permissionRequestResult
           if (decision.behavior === 'allow') {
             const finalInput = decision.updatedInput ?? updatedInput ?? input
+            // A hook can allow with an updatedInput pointing outside the
+            // working directories. Recheck the hard write boundary on the
+            // input actually being allowed; tool.checkPermissions never
+            // sees finalInput here.
+            const writeBoundary = checkWriteBoundaryForAskRule(
+              tool,
+              finalInput,
+              toolUseContext.getAppState().toolPermissionContext,
+            )
+            if (writeBoundary) {
+              return writeBoundary
+            }
             const finalPlanMode =
               enforcePlanMode ||
               toolUseContext.getAppState().toolPermissionContext.mode ===
@@ -356,15 +450,14 @@ function createPermissionContext(
                 finalRuleDecision,
               )
             ) {
-              return finalRuleDecision
+              return suppressPromptIfConfigured(tool, finalRuleDecision)
             }
             return await this.handleHookAllow(
               finalInput,
               decision.updatedPermissions ?? [],
               permissionPromptStartTimeMs,
-              enforcePlanMode ||
-                toolUseContext.getAppState().toolPermissionContext.mode ===
-                  'plan',
+              enforcePlanMode,
+              ownerDecisionAuthorized,
             )
           } else if (decision.behavior === 'deny') {
             this.logDecision(
@@ -428,7 +521,19 @@ function createPermissionContext(
       permissionPromptStartTimeMs?: number,
       contentBlocks?: ContentBlockParam[],
       decisionReason?: PermissionDecisionReason,
+      // Set only after an exact owner-scoped user/remote decision is claimed.
+      // Persistence keeps its own active-session guard; this token prevents a
+      // later UI switch from rewriting the already-authorized one-time result.
+      ownerDecisionAuthorized = false,
     ): Promise<PermissionDecision> {
+      if (
+        !ownerDecisionAuthorized &&
+        !isPermissionSessionActive(
+          toolUseContext.options.permissionSessionId,
+        )
+      ) {
+        return buildInactivePermissionSessionDecision()
+      }
       const planModeWasActive =
         toolUseContext.getAppState().toolPermissionContext.mode === 'plan'
       const revalidation =
@@ -442,8 +547,66 @@ function createPermissionContext(
       if (revalidation) {
         return revalidation
       }
-      const acceptedPermanentUpdates =
-        await this.persistPermissions(permissionUpdates, planModeWasActive)
+      if (permissionUpdates.length > 0) {
+        // A user allow can carry updates that remove the working directory
+        // containing the accepted write. Stage purely and revalidate the
+        // boundary before anything is applied or persisted.
+        const stagedContext = applyPermissionUpdates(
+          toolUseContext.getAppState().toolPermissionContext,
+          permissionUpdates,
+        )
+        const postUpdateWriteBoundary = checkWriteBoundaryForAskRule(
+          tool,
+          updatedInput,
+          stagedContext,
+        )
+        if (postUpdateWriteBoundary) {
+          return postUpdateWriteBoundary
+        }
+      }
+      const preparedUpdates = await this.preparePermissionUpdates(
+        permissionUpdates,
+        planModeWasActive,
+      )
+      if (
+        !ownerDecisionAuthorized &&
+        !isPermissionSessionActive(
+          toolUseContext.options.permissionSessionId,
+        )
+      ) {
+        return buildInactivePermissionSessionDecision()
+      }
+      const userModified = tool.inputsEquivalent
+        ? !tool.inputsEquivalent(input, updatedInput)
+        : false
+      // A user edit in the prompt UI can move the target outside the
+      // working directories; the write boundary is a hard cap, not a
+      // prompt, so it applies to user allows the same as hook allows.
+      // This is the last check that can deny before the updates commit:
+      // a directory removed during the awaited validation above must
+      // reject the allow without leaving its updates applied. Evaluate
+      // the live context merged with the prepared updates so an allow
+      // that adds the covering directory itself is not denied.
+      const writeBoundary = checkWriteBoundaryForAskRule(
+        tool,
+        updatedInput,
+        preparedUpdates
+          ? applyPermissionUpdates(
+              toolUseContext.getAppState().toolPermissionContext,
+              preparedUpdates.updatesToApply,
+            )
+          : toolUseContext.getAppState().toolPermissionContext,
+      )
+      if (writeBoundary) {
+        return writeBoundary
+      }
+      if (preparedUpdates) {
+        this.commitPermissionUpdates(preparedUpdates)
+      }
+      // Plan-mode revalidation runs after the commit on purpose: a
+      // setMode update has to be live for the check to evaluate
+      // updatedInput under the mode the approval just entered, and the
+      // mode change itself stands even when the input is denied.
       const finalRevalidation =
         await revalidatePlanModePermissionAllowWithRaceGuard(
           tool,
@@ -455,16 +618,27 @@ function createPermissionContext(
       if (finalRevalidation) {
         return finalRevalidation
       }
+      // The revalidation above is awaited; recheck the live boundary one
+      // last time in case a concurrent decision removed the covering
+      // directory during that wait.
+      const finalWriteBoundary = checkWriteBoundaryForAskRule(
+        tool,
+        updatedInput,
+        toolUseContext.getAppState().toolPermissionContext,
+      )
+      if (finalWriteBoundary) {
+        return finalWriteBoundary
+      }
       this.logDecision(
         {
           decision: 'accept',
-          source: { type: 'user', permanent: acceptedPermanentUpdates },
+          source: {
+            type: 'user',
+            permanent: preparedUpdates?.shouldPersist ?? false,
+          },
         },
         { input: updatedInput, permissionPromptStartTimeMs },
       )
-      const userModified = tool.inputsEquivalent
-        ? !tool.inputsEquivalent(input, updatedInput)
-        : false
       const trimmedFeedback = feedback?.trim()
       return this.buildAllow(updatedInput, {
         userModified,
@@ -478,9 +652,71 @@ function createPermissionContext(
       permissionUpdates: PermissionUpdate[],
       permissionPromptStartTimeMs?: number,
       planModeWasActive = false,
+      ownerDecisionAuthorized = false,
     ): Promise<PermissionDecision> {
-      const acceptedPermanentUpdates =
-        await this.persistPermissions(permissionUpdates, planModeWasActive)
+      if (
+        !ownerDecisionAuthorized &&
+        !isPermissionSessionActive(
+          toolUseContext.options.permissionSessionId,
+        )
+      ) {
+        return buildInactivePermissionSessionDecision()
+      }
+      if (permissionUpdates.length > 0) {
+        // A hook allow can carry updates that remove the working directory
+        // containing the accepted write. Stage purely and revalidate the
+        // boundary before anything is applied or persisted.
+        const stagedContext = applyPermissionUpdates(
+          toolUseContext.getAppState().toolPermissionContext,
+          permissionUpdates,
+        )
+        const postUpdateWriteBoundary = checkWriteBoundaryForAskRule(
+          tool,
+          finalInput,
+          stagedContext,
+        )
+        if (postUpdateWriteBoundary) {
+          return postUpdateWriteBoundary
+        }
+      }
+      const preparedUpdates = await this.preparePermissionUpdates(
+        permissionUpdates,
+        planModeWasActive,
+      )
+      if (
+        !ownerDecisionAuthorized &&
+        !isPermissionSessionActive(
+          toolUseContext.options.permissionSessionId,
+        )
+      ) {
+        return buildInactivePermissionSessionDecision()
+      }
+      // Recheck the boundary before committing the updates: the
+      // awaited validation above can overlap a concurrent decision that
+      // removed the directory covering finalInput, and a denied allow
+      // must not leave its updates applied. Evaluate the live context
+      // merged with the prepared updates so an allow that adds the
+      // covering directory itself is not denied.
+      const writeBoundary = checkWriteBoundaryForAskRule(
+        tool,
+        finalInput,
+        preparedUpdates
+          ? applyPermissionUpdates(
+              toolUseContext.getAppState().toolPermissionContext,
+              preparedUpdates.updatesToApply,
+            )
+          : toolUseContext.getAppState().toolPermissionContext,
+      )
+      if (writeBoundary) {
+        return writeBoundary
+      }
+      if (preparedUpdates) {
+        this.commitPermissionUpdates(preparedUpdates)
+      }
+      // Plan-mode revalidation runs after the commit on purpose: a
+      // setMode update has to be live for the check to evaluate
+      // finalInput under the mode the approval just entered, and the
+      // mode change itself stands even when the input is denied.
       const postUpdatePlanModeDecision =
         await revalidatePlanModePermissionAllowWithRaceGuard(
           tool,
@@ -493,10 +729,24 @@ function createPermissionContext(
       if (postUpdatePlanModeDecision) {
         return postUpdatePlanModeDecision
       }
+      // The revalidation above is awaited; recheck the live boundary one
+      // last time in case a concurrent decision removed the covering
+      // directory during that wait.
+      const finalWriteBoundary = checkWriteBoundaryForAskRule(
+        tool,
+        finalInput,
+        toolUseContext.getAppState().toolPermissionContext,
+      )
+      if (finalWriteBoundary) {
+        return finalWriteBoundary
+      }
       this.logDecision(
         {
           decision: 'accept',
-          source: { type: 'hook', permanent: acceptedPermanentUpdates },
+          source: {
+            type: 'hook',
+            permanent: preparedUpdates?.shouldPersist ?? false,
+          },
         },
         { input: finalInput, permissionPromptStartTimeMs },
       )
@@ -510,6 +760,13 @@ function createPermissionContext(
       permissionPromptStartTimeMs?: number,
       planModeWasActive = false,
     ): Promise<PermissionDecision> {
+      if (
+        !isPermissionSessionActive(
+          toolUseContext.options.permissionSessionId,
+        )
+      ) {
+        return buildInactivePermissionSessionDecision()
+      }
       const planModeDecision =
         await revalidatePlanModePermissionAllowWithRaceGuard(
           tool,
@@ -521,20 +778,44 @@ function createPermissionContext(
       if (planModeDecision) {
         return planModeDecision
       }
+      if (
+        !isPermissionSessionActive(
+          toolUseContext.options.permissionSessionId,
+        )
+      ) {
+        return buildInactivePermissionSessionDecision()
+      }
       this.logDecision(
         { decision: 'accept', source: { type: 'classifier' } },
         { input: finalInput, permissionPromptStartTimeMs },
       )
+      const writeBoundary = checkWriteBoundaryForAskRule(
+        tool,
+        finalInput,
+        toolUseContext.getAppState().toolPermissionContext,
+      )
+      if (writeBoundary) {
+        return writeBoundary
+      }
       return this.buildAllow(finalInput, { decisionReason })
     },
     pushToQueue(item: ToolUseConfirm) {
       queueOps?.push(item)
     },
     removeFromQueue() {
-      queueOps?.remove(toolUseID)
+      queueOps?.remove(
+        toolUseID,
+        toolUseContext.options.permissionSessionId,
+        toolUseContext.agentId,
+      )
     },
     updateQueueItem(patch: Partial<ToolUseConfirm>) {
-      queueOps?.update(toolUseID, patch)
+      queueOps?.update(
+        toolUseID,
+        toolUseContext.options.permissionSessionId,
+        toolUseContext.agentId,
+        patch,
+      )
     },
   }
   return Object.freeze(ctx)
@@ -556,22 +837,51 @@ function createPermissionQueueOps(
     push(item: ToolUseConfirm) {
       setToolUseConfirmQueue(queue => [...queue, item])
     },
-    remove(toolUseID: string) {
+    remove(
+      toolUseID: string,
+      permissionSessionId: ToolUseConfirm['permissionSessionId'],
+      agentId: ToolUseContext['agentId'],
+    ) {
       setToolUseConfirmQueue(queue =>
-        queue.filter(item => item.toolUseID !== toolUseID),
+        queue.filter(
+          item =>
+            !isSamePermissionQueueEntry(
+              item,
+              toolUseID,
+              permissionSessionId,
+              agentId,
+            ),
+        ),
       )
     },
-    update(toolUseID: string, patch: Partial<ToolUseConfirm>) {
+    update(
+      toolUseID: string,
+      permissionSessionId: ToolUseConfirm['permissionSessionId'],
+      agentId: ToolUseContext['agentId'],
+      patch: Partial<ToolUseConfirm>,
+    ) {
       setToolUseConfirmQueue(queue =>
         queue.map(item =>
-          item.toolUseID === toolUseID ? { ...item, ...patch } : item,
+          isSamePermissionQueueEntry(
+            item,
+            toolUseID,
+            permissionSessionId,
+            agentId,
+          )
+            ? { ...item, ...patch }
+            : item,
         ),
       )
     },
   }
 }
 
-export { createPermissionContext, createPermissionQueueOps, createResolveOnce }
+export {
+  createPermissionContext,
+  createPermissionQueueOps,
+  createResolveOnce,
+  isSamePermissionQueueEntry,
+}
 export type {
   PermissionContext,
   PermissionApprovalSource,
