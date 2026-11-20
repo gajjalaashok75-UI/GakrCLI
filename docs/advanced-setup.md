@@ -330,6 +330,34 @@ bun run hardening:strict   # Typecheck + hardening
 | `FIRECRAWL_API_KEY` | Firecrawl API key for web scraping | `fc-...` |
 | `GAKR_CODE_SIMPLE` | Enable simple/bare mode | `1` |
 | `GAKR_CODE_DEBUG` | Enable debug mode | `1` |
+| `GAKR_CODE_DISABLE_MCP_TASK_BACKGROUND` | Set truthy to stop advertising MCP task support, so tools/call never returns a server-side task. Tools a server marks `taskSupport: "required"` become unavailable | `1` |
+
+## MCP server tasks
+
+A server that supports the MCP tasks extension may answer a `tools/call` with
+a task handle instead of a result when the tool's listing marks it
+`execution.taskSupport`. When that happens, GakrCLI registers a
+`mcp_server` background task, returns a "task started" result immediately,
+and delivers the real result as a task notification when the server finishes.
+The task list (`/tasks` or the background-tasks dialog) shows these under
+"Server tasks"; `x` sends `tasks/cancel` to the server. If the server
+rejects the cancel, the task stays in the list with the reason and `x` can be
+pressed again. When a subagent exits, GakrCLI sends `tasks/cancel` for the
+tasks it started, since nothing remains to receive their completion. If the
+server rejects that cancel, the local task is marked failed and its
+notification is dropped, but the server may keep running it.
+
+The client polls `tasks/get` at the interval the server suggests and also
+listens for `notifications/tasks/status`. A disconnect before the task
+finishes marks the local task failed. When the server reports a task as
+failed or cancelled, GakrCLI also asks for `tasks/result` and, if the server
+returns diagnostic content, saves it to the task output file; otherwise the
+notification and output rely on the server's `statusMessage`. Set
+`GAKR_CODE_DISABLE_MCP_TASK_BACKGROUND` to disable the whole path: the
+tasks capability is then not advertised and every tool call stays synchronous.
+A tool the server marks `execution.taskSupport: "required"` is unavailable
+while the opt-out is set, because the server rejects a plain call to it; tools
+that allow plain calls still run synchronously.
 
 ## Troubleshooting
 

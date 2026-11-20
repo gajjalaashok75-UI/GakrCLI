@@ -52,12 +52,63 @@ function getHeapSizeMb() {
     : DEFAULT_HEAP_SIZE_MB
 }
 
+// Strips the launcher-only --max-memory flag so Commander in the built CLI
+// does not reject it as unknown.
+function stripLauncherHeapArgs(args) {
+  return args.filter(
+    arg => !arg.startsWith('--max-memory=') && arg !== '--max-memory',
+  )
+}
+
+// `wait` accepts a literal selector after `--` (see src/cli/bgWait.ts), so a
+// heap-like token there is a session name, not a launcher option. Strip only
+// before the delimiter and pass the tail through verbatim, so
+// `wait --json -- --max-memory=512` keeps its selector. Other commands keep
+// the whole-argv stripping.
+function stripLauncherHeapArgsPreservingWaitSelector(args) {
+  const delimiterIndex = args.indexOf('--')
+  const head = delimiterIndex === -1 ? args : args.slice(0, delimiterIndex)
+  const strippedHead = stripLauncherHeapArgs(head)
+  if (strippedHead[0] !== 'wait') return stripLauncherHeapArgs(args)
+  if (delimiterIndex === -1) return strippedHead
+  return [...strippedHead, ...args.slice(delimiterIndex)]
+}
+
+function replaceProcessArgvWithStrippedLauncherArgs() {
+  process.argv = [
+    process.argv[0],
+    process.argv[1],
+    ...stripLauncherHeapArgsPreservingWaitSelector(process.argv.slice(2)),
+  ]
+}
+
+// `gakrcli wait` must stay in the process the user launched: the heap
+// relaunch is a synchronous spawnSync, so a SIGINT/SIGTERM sent to the
+// launcher PID would kill the launcher while the inner waiter kept running.
+// This bounded local command never needs the long-session heap.
+function isWaitInvocation(args) {
+  return stripLauncherHeapArgsPreservingWaitSelector(args)[0] === 'wait'
+}
+
 function relaunchWithLongSessionHeapIfNeeded() {
-  if (process.env[DISABLE_HEAP_RELAUNCH_ENV] === '1') return
-  if (process.env[HEAP_RELAUNCHED_ENV] === '1') return
+  if (process.env[DISABLE_HEAP_RELAUNCH_ENV] === '1') {
+    replaceProcessArgvWithStrippedLauncherArgs()
+    return
+  }
+  if (process.env[HEAP_RELAUNCHED_ENV] === '1') {
+    replaceProcessArgvWithStrippedLauncherArgs()
+    return
+  }
+  if (isWaitInvocation(process.argv.slice(2))) {
+    replaceProcessArgvWithStrippedLauncherArgs()
+    return
+  }
   const hasHeapLimit = hasNodeOptionFlag('--max-old-space-size')
   const hasExplicitGc = hasNodeOptionFlag('--expose-gc')
-  if (hasHeapLimit && hasExplicitGc) return
+  if (hasHeapLimit && hasExplicitGc) {
+    replaceProcessArgvWithStrippedLauncherArgs()
+    return
+  }
 
   const execArgv = [...process.execArgv]
   if (!hasHeapLimit) {
@@ -72,9 +123,7 @@ function relaunchWithLongSessionHeapIfNeeded() {
 
   // Strip --max-memory flag before relaunching — it's a launcher-only arg
   // that Commander in the built CLI would reject as unknown.
-  const childArgs = process.argv.slice(2).filter(
-    arg => !arg.startsWith('--max-memory=') && arg !== '--max-memory',
-  )
+  const childArgs = stripLauncherHeapArgs(process.argv.slice(2))
 
   // Preserve the original argv[1] (which may be a symlink like
   // /usr/local/bin/gakrcli) instead of resolving it via import.meta.url.

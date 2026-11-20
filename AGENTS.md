@@ -240,6 +240,13 @@ This repo has intentional divergences that MUST survive any port. Before
   `src/assets` directories.
 - Branding everywhere (`CLAUDE_*` → `GAKR_*`, `claude` → `gakrcli`,
   `getClaudeConfigHomeDir` → `getGakrCLIConfigHomeDir`).
+- `src/cli/bgRegistry.ts` is a simpler registry than upstream's. It identifies
+  a launch by PID plus `processMarker`, and has no `terminalFactGeneration`
+  field, no terminal-fact publish-claim/adopt machinery, and no
+  `commitPublishHookForTesting` hooks. Port behavior, not those internals: when
+  an upstream commit's tests drive claim races or generation bookkeeping, adapt
+  them to marker-based identity or skip them with a comment. The no-hard-link
+  publish fallback (`commitPublishFile`/`commitPublishFileSync`) *is* ported.
 
 Hard constraint: openclaude does **not** unify `/usage`, `/cost`, `/stats`.
 Keep them separate in this repo too; do not merge their implementations.

@@ -209,7 +209,33 @@ Long tasks do not have to block your terminal. Start a session in the background
 gakrcli --bg --name "fix-tests" "run the test suite and fix the failures"
 gakrcli logs fix-tests -f
 gakrcli kill fix-tests
+gakrcli wait fix-tests --timeout 30m --json
 ```
+
+`wait` blocks until one local background session reaches a terminal state, for
+shell scripts and CI jobs, and prints nothing while waiting. Without `--json` it
+prints one line for the outcome (`exited with code 0`, `failed with exit code
+<code>`, `failed after <signal>`, `was killed`, or `became stale without an
+observable child outcome`); with `--json` it prints a newline-terminated JSON
+result (schema version 1) with `version`, `id`, `status`, `exitCode`, `signal`,
+`terminalReason`, `finishedAt`, `waitResult`, `error`, and `waitSignal`. If the
+waiter receives SIGINT or SIGTERM while flushing a timeout result, it appends an
+interrupted result, so read the last JSON line as the final outcome.
+
+The selector is a session ID, session name, or unambiguous ID prefix. It is
+resolved once and then pinned, so a reused name cannot retarget an active
+waiter. `--timeout` takes a positive integer duration with `ms`, `s`, `m`, or
+`h` (maximum 2147483647ms); without it, `wait` blocks until the session ends.
+Use `--` before a selector that starts with a dash.
+
+Exit codes are command-owned: 0 for a child exit code of 0; 1 for a failed,
+signalled, killed, or stale child; 2 for invalid arguments, an unknown or
+ambiguous selector, a build with background sessions disabled, or an internal
+wait error; 3 when the process state is still unreadable at the timeout
+boundary; 4 for missing, unreadable, malformed, or replaced session metadata;
+124 when the wait times out without confirming a terminal result; 130 on SIGINT
+and 143 on SIGTERM to the waiting client. There is no `--follow` flag;
+`gakrcli logs <id-or-name> -f` remains the log command.
 
 Inside the REPL, `/daemon` manages the same thing with `status`, `start`, `stop`, `bg`, `attach`, `logs`, and `kill` subcommands.
 
