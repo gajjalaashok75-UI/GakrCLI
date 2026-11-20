@@ -396,9 +396,23 @@ export function _setDependenciesForTesting(
   dependencies = { ...defaultDependencies, ...overrides }
 }
 
+/**
+ * Reload skills right away after a setting changed which skill directories
+ * load. Invalidate synchronously, before any asynchronous work, so neither
+ * cached commands nor an older scan can survive the signal.
+ */
+export async function reloadAfterSkillSourceSettingsChange(): Promise<void> {
+  if (disposed) return
+  dependencies.clearCommandsCache()
+  dependencies.resetSentSkillNames()
+  if (disposed) return
+  skillsChanged.emit()
+}
+
 export const skillChangeDetector = {
   initialize,
   dispose,
   subscribe,
+  reloadAfterSkillSourceSettingsChange,
   resetForTesting,
 }

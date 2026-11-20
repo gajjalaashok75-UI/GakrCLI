@@ -7,6 +7,7 @@ import {
   posix,
   relative,
   resolve,
+  sep,
 } from 'path'
 import { getCwd } from './cwd.js'
 import { getFsImplementation } from './fsOperations.js'
@@ -215,3 +216,16 @@ export function relativizeContentLine(
   return line
 }
 
+/**
+ * Lexical containment check: true when `child` is `dir` itself or nested
+ * inside it. Cross-drive safe: on Windows, path.relative across drives
+ * returns the target as an absolute path, which correctly reads as outside.
+ * Does not resolve symlinks; canonicalize inputs first when that matters.
+ */
+export function isPathInsideDir(child: string, dir: string): boolean {
+  const rel = relative(dir, child)
+  return (
+    rel === '' ||
+    (rel !== '..' && !rel.startsWith(`..${sep}`) && !isAbsolute(rel))
+  )
+}
