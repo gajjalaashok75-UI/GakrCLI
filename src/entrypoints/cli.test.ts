@@ -12,6 +12,7 @@ import {
   expect,
   it,
   mock,
+  spyOn,
 } from 'bun:test'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -41,6 +42,12 @@ const mockPsHandler = mock(async (_args: string[]) => {})
 const mockLogsHandler = mock(async (_args: string[]) => {})
 const mockAttachHandler = mock(async (_args: string[]) => {})
 const mockKillHandler = mock(async (_args: string[]) => {})
+const mockWaitHandler = mock(
+  async (
+    _args: string[],
+    _options?: { featureEnabled?: boolean },
+  ): Promise<number> => 0,
+)
 const mockHandleBgFlag = mock(async (_args: string[]) => {})
 const mockPrepareBackgroundSessionFinalizer = mock(async () => 'installed')
 const mockLoadEnvFile = mock((_filePath: string) => ({}))
@@ -79,6 +86,7 @@ const runtimeMocks = [
   mockLogsHandler,
   mockAttachHandler,
   mockKillHandler,
+  mockWaitHandler,
   mockHandleBgFlag,
   mockPrepareBackgroundSessionFinalizer,
   mockLoadEnvFile,
@@ -336,6 +344,7 @@ const mockImporters = {
     logsHandler: mockLogsHandler,
     attachHandler: mockAttachHandler,
     killHandler: mockKillHandler,
+    waitHandler: mockWaitHandler,
     handleBgFlag: mockHandleBgFlag,
   }),
   bgFinalizer: async () => ({
@@ -442,6 +451,71 @@ describe('cli.tsx — background routing behavior', () => {
       expect(mockValidateProviderEnvForStartupOrExit).not.toHaveBeenCalled()
       expect(mockCliMain).not.toHaveBeenCalled()
     }
+  })
+
+  it('dispatches wait through the local background fast path instead of startup', async () => {
+    await runCliEntrypoint(['wait', 'session-1', '--timeout', '30s'], bgOptions)
+
+    expect(mockWaitHandler.mock.calls).toEqual([
+      [['session-1', '--timeout', '30s'], { featureEnabled: true }],
+    ])
+    expect(mockParseProviderEnvFileArgs).not.toHaveBeenCalled()
+    expect(mockHandleBgFlag).not.toHaveBeenCalled()
+    expect(mockValidateProviderEnvForStartupOrExit).not.toHaveBeenCalled()
+    expect(mockCliMain).not.toHaveBeenCalled()
+  })
+
+  it.each([130, 143])('exits directly with wait interruption code %i on Windows', async code => {
+    const originalPlatform = Object.getOwnPropertyDescriptor(process, 'platform')!
+    const exited = new Error('process.exit')
+    const exit = spyOn(process, 'exit').mockImplementation(() => {
+      throw exited
+    })
+    const kill = spyOn(process, 'kill').mockImplementation(() => {
+      throw new Error('must not self-signal on Windows')
+    })
+    mockWaitHandler.mockResolvedValueOnce(code)
+    try {
+      Object.defineProperty(process, 'platform', {
+        ...originalPlatform,
+        value: 'win32',
+      })
+      await expect(runCliEntrypoint(['wait', 'session-1'], bgOptions)).rejects.toBe(exited)
+      expect(exit).toHaveBeenCalledWith(code)
+      expect(kill).not.toHaveBeenCalled()
+    } finally {
+      Object.defineProperty(process, 'platform', originalPlatform)
+      exit.mockRestore()
+      kill.mockRestore()
+    }
+  })
+
+  it('keeps wait on the fast path before provider validation', async () => {
+    const src = await Bun.file(`${import.meta.dir}/cli.tsx`).text()
+    const waitIndex = src.indexOf("args[0] === 'wait'")
+    const providerValidationIndex = src.indexOf(
+      'await validateProviderEnvForStartupOrExit()',
+    )
+
+    expect(waitIndex).toBeGreaterThanOrEqual(0)
+    expect(providerValidationIndex).toBeGreaterThanOrEqual(0)
+    expect(waitIndex).toBeLessThan(providerValidationIndex)
+  })
+
+  it('recognizes wait when background sessions are disabled instead of starting up', async () => {
+    const disabledOptions = {
+      bgSessionsEnabled: false,
+      importers: mockImporters,
+    } as unknown as Parameters<CliMain>[1]
+
+    await runCliEntrypoint(['wait', 'session-1'], disabledOptions)
+
+    expect(mockWaitHandler.mock.calls).toEqual([
+      [['session-1'], { featureEnabled: false }],
+    ])
+    expect(mockPsHandler).not.toHaveBeenCalled()
+    expect(mockCliMain).not.toHaveBeenCalled()
+    expect(mockValidateProviderEnvForStartupOrExit).not.toHaveBeenCalled()
   })
 
   it('establishes background finalizer ownership before any command path', async () => {
