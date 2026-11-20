@@ -87,8 +87,15 @@ import {
   applyPermissionUpdates,
   persistPermissionUpdates,
 } from '../permissions/PermissionUpdate.js'
+import { filterPermissionRequestHookUpdates } from '../permissions/PermissionUpdate.js'
 import type { PermissionUpdate } from '../permissions/PermissionUpdateSchema.js'
-import { hasPermissionsToUseTool } from '../permissions/permissions.js'
+import {
+  checkWriteBoundaryForAskRule,
+  enforceForcedAllowWriteBoundary,
+  hasPermissionsToUseTool,
+  revalidatePlanModePermissionAllowWithRaceGuard,
+  resolvePermissionPromptSuppression,
+} from '../permissions/permissions.js'
 import { emitTaskTerminatedSdk } from '../sdkEventQueue.js'
 import { sleep } from '../sleep.js'
 import { jsonStringify } from '../slowOperations.js'
@@ -149,12 +156,44 @@ export function createInProcessCanUseTool(
     toolUseID,
     forceDecision,
   ) => {
+    const guardExternalApproval = async (
+      finalInput: Record<string, unknown>,
+      permissionUpdates: PermissionUpdate[],
+    ): Promise<
+      | { decision: PermissionDecision; permissionUpdates: [] }
+      | { decision: null; permissionUpdates: PermissionUpdate[] }
+    > => {
+      const planModeWasActive =
+        toolUseContext.getAppState().toolPermissionContext.mode === 'plan'
+      const decision = await revalidatePlanModePermissionAllowWithRaceGuard(
+        tool,
+        input,
+        finalInput,
+        toolUseContext,
+        planModeWasActive,
+      )
+      const enforcePlanMode =
+        planModeWasActive ||
+        toolUseContext.getAppState().toolPermissionContext.mode === 'plan'
+      if (decision) {
+        return { decision, permissionUpdates: [] }
+      }
+      return {
+        decision: null,
+        permissionUpdates: filterPermissionRequestHookUpdates(
+          permissionUpdates,
+          enforcePlanMode ||
+            toolUseContext.getAppState().toolPermissionContext.mode === 'plan',
+        ),
+      }
+    }
+
     const shouldBypassForcedAsk =
       forceDecision?.behavior === 'ask' &&
       toolUseContext.getAppState().toolPermissionContext.mode === 'fullAccess'
     const result =
       forceDecision !== undefined && !shouldBypassForcedAsk
-        ? forceDecision
+        ? enforceForcedAllowWriteBoundary(tool, input, toolUseContext, forceDecision)
         : await hasPermissionsToUseTool(
         tool,
         input,
@@ -165,7 +204,9 @@ export function createInProcessCanUseTool(
 
     // Pass through allow/deny decisions directly
     if (result.behavior !== 'ask') {
-      return result
+      return resolvePermissionPromptSuppression(
+        tool, input, toolUseContext, toolUseID, result,
+      )
     }
 
     // For bash commands, try classifier auto-approval before showing leader dialog.
@@ -189,6 +230,15 @@ export function createInProcessCanUseTool(
         }
       }
     }
+
+    const decision = await resolvePermissionPromptSuppression(
+      tool,
+      input,
+      toolUseContext,
+      toolUseID,
+      result,
+    )
+    if (decision.behavior !== 'ask') return decision
 
     // Check if aborted before showing UI
     if (abortController.signal.aborted) {
@@ -263,24 +313,39 @@ export function createInProcessCanUseTool(
             ) {
               if (!completion.claim()) return
               reportPermissionWait()
-              persistPermissionUpdates(permissionUpdates)
+              const approval = await guardExternalApproval(
+                updatedInput,
+                permissionUpdates,
+              )
+              if (approval.decision) {
+                resolve(approval.decision)
+                return
+              }
+              const liveContext =
+                toolUseContext.getAppState().toolPermissionContext
+              const updatesToApply = filterPermissionRequestHookUpdates(
+                approval.permissionUpdates,
+                liveContext.mode === 'plan',
+              )
+              const updatedContext = applyPermissionUpdates(
+                liveContext,
+                updatesToApply,
+              )
+              const setToolPermissionContext = getLeaderSetToolPermissionContext()
+              const boundary =
+                checkWriteBoundaryForAskRule(tool, updatedInput, updatedContext) ??
+                (!setToolPermissionContext
+                  ? checkWriteBoundaryForAskRule(tool, updatedInput, liveContext)
+                  : null)
+              if (boundary) {
+                resolve(boundary)
+                return
+              }
+              persistPermissionUpdates(updatesToApply)
               // Write back permission updates to the leader's shared context
-              if (permissionUpdates.length > 0) {
-                const setToolPermissionContext =
-                  getLeaderSetToolPermissionContext()
-                if (setToolPermissionContext) {
-                  const currentAppState = toolUseContext.getAppState()
-                  const updatedContext = applyPermissionUpdates(
-                    currentAppState.toolPermissionContext,
-                    permissionUpdates,
-                  )
-                  // Preserve the leader's mode to prevent workers'
-                  // transformed 'acceptEdits' context from leaking back
-                  // to the coordinator
-                  setToolPermissionContext(updatedContext, {
-                    preserveMode: true,
-                  })
-                }
+              if (updatesToApply.length > 0 && setToolPermissionContext) {
+                // Keep the leader's mode when publishing worker updates.
+                setToolPermissionContext(updatedContext, { preserveMode: true })
               }
               const trimmedFeedback = feedback?.trim()
               resolve({
@@ -364,7 +429,7 @@ export function createInProcessCanUseTool(
       registerPermissionCallback({
         requestId: request.id,
         toolUseId: toolUseID,
-        onAllow(
+        async onAllow(
           updatedInput: Record<string, unknown> | undefined,
           permissionUpdates: PermissionUpdate[],
           _feedback?: string,
@@ -377,6 +442,33 @@ export function createInProcessCanUseTool(
             updatedInput && Object.keys(updatedInput).length > 0
               ? updatedInput
               : input
+          const approval = await guardExternalApproval(
+            finalInput,
+            permissionUpdates,
+          )
+          if (approval.decision) {
+            resolve(approval.decision)
+            return
+          }
+          const liveContext =
+            toolUseContext.getAppState().toolPermissionContext
+          const updatesToApply = filterPermissionRequestHookUpdates(
+            approval.permissionUpdates,
+            liveContext.mode === 'plan',
+          )
+          // The mailbox persists updates without publishing live directories.
+          const boundary =
+            checkWriteBoundaryForAskRule(tool, finalInput, liveContext) ??
+            checkWriteBoundaryForAskRule(
+              tool,
+              finalInput,
+              applyPermissionUpdates(liveContext, updatesToApply),
+            )
+          if (boundary) {
+            resolve(boundary)
+            return
+          }
+          persistPermissionUpdates(updatesToApply)
           resolve({
             behavior: 'allow',
             updatedInput: finalInput,
