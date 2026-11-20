@@ -12,8 +12,10 @@ import {
 import type { QuerySource } from '../../constants/querySource.js'
 import { getSystemContext, getUserContext } from '../../context.js'
 import type { CanUseToolFn } from '../../hooks/useCanUseTool.js'
+import { createPermissionSessionStateGetter } from '../../hooks/toolPermission/permissionSessionOwnership.js'
 import { query } from '../../query.js'
 import { getFeatureValue_CACHED_MAY_BE_STALE } from '../../services/analytics/growthbook.js'
+import type { AppState } from '../../state/AppStateStore.js'
 import { getDumpPromptsPath } from '../../services/api/dumpPrompts.js'
 import { cleanupAgentTracking } from '../../services/api/promptCacheBreakDetection.js'
 import {
@@ -27,6 +29,7 @@ import type {
 } from '../../services/mcp/types.js'
 import type { Tool, Tools, ToolUseContext } from '../../Tool.js'
 import { killShellTasksForAgent } from '../../tasks/LocalShellTask/killShellTasks.js'
+import { killMcpServerTasksForAgent } from '../../tasks/McpServerTask/McpServerTask.js'
 import type { Command } from '../../types/command.js'
 import type { AgentId } from '../../types/ids.js'
 import type {
@@ -78,6 +81,10 @@ import type { ContentReplacementState } from '../../utils/toolResultStorage.js'
 import { createAgentId } from '../../utils/uuid.js'
 import { resolveAgentTools } from './agentToolUtils.js'
 import { type AgentDefinition, isBuiltInAgent } from './loadAgentsDir.js'
+import {
+  canDescendantShowPermissionPrompts,
+  shouldAvoidAgentPermissionPrompts,
+} from './permissionPromptAvailability.js'
 
 /**
  * Initialize agent-specific MCP servers
@@ -265,14 +272,16 @@ export async function* runAgent({
   transcriptSubdir,
   onQueryProgress,
   agentName,
+  routingSubagentType,
+  permissionSessionState,
 }: {
   agentDefinition: AgentDefinition
   promptMessages: Message[]
   toolUseContext: ToolUseContext
   canUseTool: CanUseToolFn
   isAsync: boolean
-  /** Whether this agent can show permission prompts. Defaults to !isAsync.
-   * Set to true for in-process teammates that run async but share the terminal. */
+  /** Whether this agent can show permission prompts. When omitted, infer it
+   * from the parent session; specialized unattended callers should pass false. */
   canShowPermissionPrompts?: boolean
   forkContextMessages?: Message[]
   querySource: QuerySource
@@ -326,10 +335,37 @@ export async function* runAgent({
   onQueryProgress?: () => void
   /** Agent name (team member name) for routing resolution */
   agentName?: string
+  /** Routing key for per-agent provider resolution. In-process teammates build a
+   *  synthetic agentDefinition whose agentType is the teammate's display name,
+   *  which drops the original subagent_type that agentRouting is keyed on. Pass
+   *  the original subagent_type here so the configured route still resolves. */
+  routingSubagentType?: string
+  /** App/root permission state captured synchronously by an ordinary AgentTool
+   * before delayed or restarted execution can switch the displayed session. */
+  permissionSessionState?: {
+    appState: AppState
+    rootAppState: AppState
+  }
 }): AsyncGenerator<Message, void> {
   // Track subagent usage for feature discovery
 
-  const appState = toolUseContext.getAppState()
+  const initialAppState =
+    permissionSessionState?.appState ?? toolUseContext.getAppState()
+  const getOriginAppState = createPermissionSessionStateGetter(
+    toolUseContext.options.permissionSessionId,
+    initialAppState,
+    toolUseContext.getAppState,
+  )
+  const initialRootAppState =
+    permissionSessionState?.rootAppState ??
+    toolUseContext.getRootAppState?.() ??
+    initialAppState
+  const getOriginRootAppState = createPermissionSessionStateGetter(
+    toolUseContext.options.permissionSessionId,
+    initialRootAppState,
+    () => toolUseContext.getRootAppState?.() ?? toolUseContext.getAppState(),
+  )
+  const appState = getOriginAppState()
   const permissionMode = appState.toolPermissionContext.mode
   // Always-shared channel to the root AppState store. toolUseContext.setAppState
   // is a no-op when the *parent* is itself an async agent (nested async→async),
@@ -431,12 +467,28 @@ export async function* runAgent({
       ? systemContextNoGit
       : baseSystemContext
 
-  // Override permission mode if agent defines one
-  // However, don't override if parent is in bypassPermissions or acceptEdits mode - those should always take precedence
-  // For async agents, also set shouldAvoidPermissionPrompts since they can't show UI
+  const inheritedCanShowPermissionPrompts =
+    canShowPermissionPrompts ?? toolUseContext.options.canShowPermissionPrompts
+  const shouldAvoidAgentPrompts = shouldAvoidAgentPermissionPrompts({
+    isAsync,
+    canShowPermissionPrompts: inheritedCanShowPermissionPrompts,
+    permissionMode: agentDefinition.permissionMode,
+    isNonInteractiveSession: toolUseContext.options.isNonInteractiveSession,
+  })
+  const descendantCanShowPermissionPrompts = canDescendantShowPermissionPrompts({
+    canShowPermissionPrompts: inheritedCanShowPermissionPrompts,
+    permissionMode: agentDefinition.permissionMode,
+    isNonInteractiveSession: toolUseContext.options.isNonInteractiveSession,
+  })
+
+  // Override permission mode if agent defines one.
+  // However, don't override if parent is in bypassPermissions or acceptEdits mode - those should always take precedence.
+  // Async agents in an interactive session share the parent's permission UI;
+  // only truly non-interactive agents must auto-deny unresolved prompts.
   const agentPermissionMode = agentDefinition.permissionMode
   const agentGetAppState = () => {
-    const state = toolUseContext.getAppState()
+    const state = getOriginAppState()
+    const rootState = getOriginRootAppState()
     let toolPermissionContext = state.toolPermissionContext
 
     // Override permission mode if agent defines one (unless parent is bypassPermissions, acceptEdits, or auto)
@@ -456,24 +508,17 @@ export async function* runAgent({
       }
     }
 
-    // Set flag to auto-deny prompts for agents that can't show UI
-    // Use explicit canShowPermissionPrompts if provided, otherwise:
-    //   - dontAsk mode: avoid prompts when async (agent declares no prompts needed)
-    //   - bubble mode: never avoid (prompts bubble to parent terminal)
-    //   - default (no explicit mode): never avoid — async agents inherit the
-    //     parent's acceptEdits/permission mode, and prompts bubble via the
-    //     task-notification UI. Previously this auto-denied all prompts for
-    //     async agents, which broke Bash for verification agents and any
-    //     agent (built-in or custom) without an explicit permissionMode.
-    const shouldAvoidPrompts =
-      canShowPermissionPrompts !== undefined
-        ? !canShowPermissionPrompts
-        : agentPermissionMode === 'bubble'
-          ? false
-          : agentPermissionMode === 'dontAsk'
-            ? isAsync
-            : false
-    if (shouldAvoidPrompts) {
+    // Use an explicit caller override when present. Bubble mode always forwards
+    // to the parent terminal. Otherwise, async execution is not itself a reason
+    // to deny: in interactive sessions the inherited canUseTool callback owns
+    // the main-session permission queue.
+    if (rootState.toolPermissionContext.mode === 'dontAsk') {
+      toolPermissionContext = {
+        ...toolPermissionContext,
+        mode: 'dontAsk',
+        shouldAvoidPermissionPrompts: true,
+      }
+    } else if (shouldAvoidAgentPrompts) {
       toolPermissionContext = {
         ...toolPermissionContext,
         shouldAvoidPermissionPrompts: true,
@@ -485,7 +530,7 @@ export async function* runAgent({
     // Since these are background agents, waiting is fine — the user should
     // only be interrupted when automated checks can't resolve the permission.
     // This applies to bubble mode (always) and explicit canShowPermissionPrompts.
-    if (isAsync && !shouldAvoidPrompts) {
+    if (isAsync && !shouldAvoidAgentPrompts) {
       toolPermissionContext = {
         ...toolPermissionContext,
         awaitAutomatedChecksBeforeDialog: true,
@@ -707,6 +752,11 @@ export async function* runAgent({
       : isAsync
         ? true
         : (toolUseContext.options.isNonInteractiveSession ?? false),
+    // Preserve prompt capability independently from the child execution mode.
+    // Async children are marked non-interactive for query behavior, but their
+    // inherited canUseTool callback can still reach the interactive root.
+    canShowPermissionPrompts: descendantCanShowPermissionPrompts,
+    permissionSessionId: toolUseContext.options.permissionSessionId,
     appendSystemPrompt: toolUseContext.options.appendSystemPrompt,
     tools: allTools,
     commands: [],
@@ -743,6 +793,10 @@ export async function* runAgent({
     readFileState: agentReadFileState,
     abortController: agentAbortController,
     getAppState: agentGetAppState,
+    getRootAppState: getOriginRootAppState,
+    ...(!isAsync && toolUseContext.queryLifecycle
+      ? { queryLifecycle: toolUseContext.queryLifecycle }
+      : {}),
     // Sync agents share these callbacks with parent
     shareSetAppState: !isAsync,
     shareSetResponseLength: true, // Both sync and async contribute to response metrics
@@ -875,6 +929,13 @@ export async function* runAgent({
       agentDefinition.callback()
     }
   } finally {
+    // Cancel this agent's MCP server tasks while its connections are still
+    // open, so tasks/cancel can reach agent-specific servers.
+    await killMcpServerTasksForAgent(
+      agentId,
+      toolUseContext.getAppState,
+      rootSetAppState,
+    )
     // Clean up agent-specific MCP servers (runs on normal completion, abort, or error)
     await mcpCleanup()
     // Clean up agent's session hooks
