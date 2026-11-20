@@ -12,6 +12,10 @@ import { registerSimplifySkill } from './simplify.js'
 import { registerSkillifySkill } from './skillify.js'
 import { registerStuckSkill } from './stuck.js'
 import { registerUltracodeSkill } from './ultracode.js'
+import { registerSkillDoctorSkill } from './skillDoctor.js'
+import { registerLessPermissionPromptsSkill } from './lessPermissionPrompts.js'
+import { registerDatavizSkill } from './dataviz.js'
+import { registerAutoModeSetupSkill } from './autoModeSetup.js'
 import { registerUpdateConfigSkill } from './updateConfig.js'
 import { registerUseArtifactsSkill } from './useArtifacts.js'
 import { registerVerifySkill } from './verify.js'
@@ -42,6 +46,10 @@ export function initBundledSkills(): void {
   registerLoopSkill()
   registerCronListSkill()
   registerCronDeleteSkill()
+  registerSkillDoctorSkill()
+  registerLessPermissionPromptsSkill()
+  registerDatavizSkill()
+  registerAutoModeSetupSkill()
   if (feature('KAIROS') || feature('KAIROS_DREAM')) {
     /* eslint-disable @typescript-eslint/no-require-imports */
     const { registerDreamSkill } = require('./dream.js')

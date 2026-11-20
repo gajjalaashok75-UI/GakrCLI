@@ -1,21 +1,27 @@
 import {
   link,
+  lstat,
   mkdir,
   open,
   readFile,
   readdir,
   rename,
+  rmdir,
   stat,
   unlink,
   writeFile,
 } from 'node:fs/promises'
 import {
   closeSync,
+  constants as fsConstants,
   fsyncSync,
   linkSync,
+  lstatSync,
   mkdirSync,
   openSync,
   readFileSync,
+  renameSync,
+  rmdirSync,
   unlinkSync,
   writeFileSync,
 } from 'node:fs'
@@ -24,6 +30,7 @@ import { basename, join } from 'node:path'
 import { getGakrCLIConfigHomeDir } from '../utils/envUtils.js'
 import {
   getProcessCommand,
+  getProcessCommandAsync,
   isProcessRunning,
 } from '../utils/genericProcessUtils.js'
 import { jsonParse, jsonStringify } from '../utils/slowOperations.js'
@@ -578,6 +585,238 @@ function terminalFactTempPath(id: string): string {
   )
 }
 
+
+// Whether link() failed because the filesystem rejects hard links, in which
+// case publication falls back to a claim-serialized rename. Any other
+// failure (EEXIST, ENOENT, EACCES, ...) is a real outcome, not a capability
+// signal. Node on Linux reports a refused link() as ENOTSUP as well as
+// EOPNOTSUPP, so both enter the fallback.
+function isHardLinkUnsupported(error: unknown): boolean {
+  return (
+    isErrno(error, 'EPERM') ||
+    isErrno(error, 'ENOSYS') ||
+    isErrno(error, 'EOPNOTSUPP') ||
+    isErrno(error, 'ENOTSUP')
+  )
+}
+
+type PublishCommitOutcome = 'committed' | 'exists' | 'gone'
+
+// A commit claim older than this belongs to a dead or suspended holder, so a
+// waiter reclaims it instead of polling out the whole budget.
+const COMMIT_PUBLISH_CLAIM_STALE_MS = 10_000
+const COMMIT_PUBLISH_CLAIM_MAX_POLLS = 3000
+const COMMIT_PUBLISH_CLAIM_POLL_MS = 10
+
+// Atomics.wait is the only synchronous sleep in Bun/Node and needs a
+// shared-memory view. The buffer is never written, so waits always time out.
+const publishClaimSyncWaitBuffer = new Int32Array(new SharedArrayBuffer(4))
+
+function sleepSync(ms: number): void {
+  Atomics.wait(publishClaimSyncWaitBuffer, 0, 0, ms)
+}
+
+function commitPublishClaimDir(target: string): string {
+  return `${target}.commit`
+}
+
+type ClaimIdentity = { dev: number; ino: number }
+
+async function readClaimIdentity(
+  claimDir: string,
+): Promise<ClaimIdentity | undefined> {
+  try {
+    const stats = await lstat(claimDir)
+    return { dev: stats.dev, ino: stats.ino }
+  } catch {
+    return undefined
+  }
+}
+
+function readClaimIdentitySync(claimDir: string): ClaimIdentity | undefined {
+  try {
+    const stats = lstatSync(claimDir)
+    return { dev: stats.dev, ino: stats.ino }
+  } catch {
+    return undefined
+  }
+}
+
+function sameClaim(a: ClaimIdentity | undefined, b: ClaimIdentity): boolean {
+  return a !== undefined && a.dev === b.dev && a.ino === b.ino
+}
+
+async function isClaimStale(claimDir: string): Promise<boolean> {
+  try {
+    return Date.now() - (await lstat(claimDir)).mtimeMs > COMMIT_PUBLISH_CLAIM_STALE_MS
+  } catch {
+    return false
+  }
+}
+
+function isClaimStaleSync(claimDir: string): boolean {
+  try {
+    return Date.now() - lstatSync(claimDir).mtimeMs > COMMIT_PUBLISH_CLAIM_STALE_MS
+  } catch {
+    return false
+  }
+}
+
+/**
+ * Commits a synced temp file as a published row or terminal fact.
+ *
+ * link() is the atomic commit: it fails with EEXIST when the target already
+ * exists, so a second publisher can never replace the first one's document.
+ * On filesystems that reject hard links it falls back to a claim-serialized
+ * rename: mkdir() on `<target>.commit` is atomic, so exactly one publisher
+ * wins the claim, rechecks the target under it, and renames. A plain rename
+ * cannot stand in for link() because it overwrites an existing target,
+ * letting two publishers both succeed instead of rejecting the duplicate.
+ * The claim holder re-verifies ownership immediately before the rename: a
+ * holder stalled past the stale threshold can lose its claim to a successor,
+ * and without the check its resumed rename would overwrite the successor's
+ * publish while still reporting success.
+ */
+async function commitPublishFile(
+  tmp: string,
+  target: string,
+): Promise<PublishCommitOutcome> {
+  try {
+    await link(tmp, target)
+    return 'committed'
+  } catch (error) {
+    if (isErrno(error, 'EEXIST')) return 'exists'
+    if (isErrno(error, 'ENOENT')) return 'gone'
+    if (!isHardLinkUnsupported(error)) throw error
+  }
+  const claimDir = commitPublishClaimDir(target)
+  for (let attempt = 0; attempt < COMMIT_PUBLISH_CLAIM_MAX_POLLS; attempt++) {
+    let identity: ClaimIdentity | undefined
+    try {
+      await mkdir(claimDir)
+      identity = await readClaimIdentity(claimDir)
+    } catch (error) {
+      if (!isErrno(error, 'EEXIST')) throw error
+    }
+    if (identity === undefined) {
+      try {
+        await lstat(target)
+        return 'exists'
+      } catch (error) {
+        if (!isErrno(error, 'ENOENT')) throw error
+      }
+      if (await isClaimStale(claimDir)) {
+        await rmdir(claimDir).catch(() => {})
+        continue
+      }
+      await new Promise(resolve => setTimeout(resolve, COMMIT_PUBLISH_CLAIM_POLL_MS))
+      continue
+    }
+    try {
+      try {
+        await lstat(target)
+        return 'exists'
+      } catch (error) {
+        if (!isErrno(error, 'ENOENT')) throw error
+      }
+      if (!sameClaim(await readClaimIdentity(claimDir), identity)) {
+        try {
+          await lstat(target)
+          return 'exists'
+        } catch (error) {
+          if (!isErrno(error, 'ENOENT')) throw error
+        }
+        // The claim is gone but nothing was published: re-enter the claim
+        // loop instead of reporting a document that does not exist.
+        continue
+      }
+      try {
+        await rename(tmp, target)
+      } catch (error) {
+        if (!isErrno(error, 'ENOENT')) throw error
+        return 'gone'
+      }
+      return 'committed'
+    } finally {
+      if (sameClaim(await readClaimIdentity(claimDir), identity)) {
+        await rmdir(claimDir).catch(() => {})
+      }
+    }
+  }
+  throw new Error(`Timed out waiting for a concurrent publish to ${target}`)
+}
+
+function commitPublishFileSync(
+  tmp: string,
+  target: string,
+): PublishCommitOutcome {
+  try {
+    linkSync(tmp, target)
+    return 'committed'
+  } catch (error) {
+    if (isErrno(error, 'EEXIST')) return 'exists'
+    if (isErrno(error, 'ENOENT')) return 'gone'
+    if (!isHardLinkUnsupported(error)) throw error
+  }
+  const claimDir = commitPublishClaimDir(target)
+  for (let attempt = 0; attempt < COMMIT_PUBLISH_CLAIM_MAX_POLLS; attempt++) {
+    let identity: ClaimIdentity | undefined
+    try {
+      mkdirSync(claimDir)
+      identity = readClaimIdentitySync(claimDir)
+    } catch (error) {
+      if (!isErrno(error, 'EEXIST')) throw error
+    }
+    if (identity === undefined) {
+      try {
+        lstatSync(target)
+        return 'exists'
+      } catch (error) {
+        if (!isErrno(error, 'ENOENT')) throw error
+      }
+      if (isClaimStaleSync(claimDir)) {
+        try {
+          rmdirSync(claimDir)
+        } catch {}
+        continue
+      }
+      sleepSync(COMMIT_PUBLISH_CLAIM_POLL_MS)
+      continue
+    }
+    try {
+      try {
+        lstatSync(target)
+        return 'exists'
+      } catch (error) {
+        if (!isErrno(error, 'ENOENT')) throw error
+      }
+      if (!sameClaim(readClaimIdentitySync(claimDir), identity)) {
+        try {
+          lstatSync(target)
+          return 'exists'
+        } catch (error) {
+          if (!isErrno(error, 'ENOENT')) throw error
+        }
+        continue
+      }
+      try {
+        renameSync(tmp, target)
+      } catch (error) {
+        if (!isErrno(error, 'ENOENT')) throw error
+        return 'gone'
+      }
+      return 'committed'
+    } finally {
+      if (sameClaim(readClaimIdentitySync(claimDir), identity)) {
+        try {
+          rmdirSync(claimDir)
+        } catch {}
+      }
+    }
+  }
+  throw new Error(`Timed out waiting for a concurrent publish to ${target}`)
+}
+
 async function installTerminalFact(
   fact: BackgroundSessionTerminalFact,
   kind: 'natural' | 'killed',
@@ -592,15 +831,13 @@ async function installTerminalFact(
     await handle.sync()
     await handle.close()
     handle = undefined
-    await link(tmp, target)
-    return fact
-  } catch (error) {
-    if (isErrno(error, 'EEXIST')) {
-      const existing = await readTerminalFact(fact.id, kind)
-      if (existing) return existing
-      throw new Error(`Invalid background session ${kind} terminal fact`)
-    }
-    throw error
+    const committed = await commitPublishFile(tmp, target)
+    if (committed === 'committed') return fact
+    // Another installer published first, or adopted this temp file: the
+    // fact already at the target is authoritative.
+    const existing = await readTerminalFact(fact.id, kind)
+    if (existing) return existing
+    throw new Error(`Invalid background session ${kind} terminal fact`)
   } finally {
     await handle?.close().catch(() => {})
     await unlink(tmp).catch(() => {})
@@ -624,15 +861,11 @@ function installTerminalFactSync(
     fsyncSync(fd)
     closeSync(fd)
     fd = undefined
-    linkSync(tmp, target)
-    return fact
-  } catch (error) {
-    if (isErrno(error, 'EEXIST')) {
-      const existing = readTerminalFactSync(fact.id, kind)
-      if (existing) return existing
-      throw new Error(`Invalid background session ${kind} terminal fact`)
-    }
-    throw error
+    const committed = commitPublishFileSync(tmp, target)
+    if (committed === 'committed') return fact
+    const existing = readTerminalFactSync(fact.id, kind)
+    if (existing) return existing
+    throw new Error(`Invalid background session ${kind} terminal fact`)
   } finally {
     if (fd !== undefined) {
       try {
@@ -786,6 +1019,636 @@ export async function resolveBackgroundSession(
   throw new Error(`No background session found for "${target}"`)
 }
 
+
+/**
+ * Applies already-read terminal facts to a session. The strict `wait` path
+ * reads facts itself so a malformed fact can be reported instead of ignored.
+ */
+function applyTerminalFacts(
+  session: BackgroundSession,
+  natural: BackgroundSessionTerminalFact | null,
+  killed: BackgroundSessionTerminalFact | null,
+): BackgroundSession {
+  let effective = session
+  if (
+    natural?.pid === session.pid &&
+    (session.status === 'running' ||
+      session.status === 'unknown' ||
+      session.status === 'stale')
+  ) {
+    effective = {
+      ...session,
+      status: natural.status,
+      updatedAt: natural.finishedAt,
+      finishedAt: natural.finishedAt,
+      terminalReason: natural.terminalReason,
+      ...(natural.exitCode !== undefined
+        ? { exitCode: natural.exitCode }
+        : {}),
+      ...(natural.signal !== undefined ? { signal: natural.signal } : {}),
+    }
+  }
+  if (killed?.pid === session.pid) {
+    effective = {
+      ...effective,
+      status: 'killed',
+      updatedAt: killed.finishedAt,
+      finishedAt: effective.finishedAt ?? killed.finishedAt,
+      terminalReason: 'explicit_kill',
+    }
+  }
+  return effective
+}
+
+// ---------------------------------------------------------------------------
+// `wait`-only strict read path (issue #2162).
+//
+// The display commands (ps/logs/attach/kill) intentionally collapse missing,
+// unreadable, malformed, and invalid registry documents to null. That
+// tolerance cannot support `wait`'s exit-code contract, so `wait` reads the
+// pinned session and its terminal facts strictly instead. Nothing below is
+// used by the display commands; do not widen it into a shared reader.
+// ---------------------------------------------------------------------------
+
+export type BackgroundSessionWaitErrorCode =
+  | 'metadata_missing'
+  | 'metadata_unreadable'
+  | 'metadata_malformed'
+  | 'metadata_replaced'
+  | 'invalid_arguments'
+  | 'not_found'
+  | 'ambiguous'
+  | 'unsupported'
+
+export class BackgroundSessionWaitError extends Error {
+  readonly code: BackgroundSessionWaitErrorCode
+  readonly pinnedId: string | null
+
+  constructor(
+    code: BackgroundSessionWaitErrorCode,
+    message: string,
+    pinnedId: string | null = null,
+  ) {
+    super(message)
+    this.name = 'BackgroundSessionWaitError'
+    this.code = code
+    this.pinnedId = pinnedId
+  }
+}
+
+type StrictSessionRead =
+  | { state: 'missing' }
+  | { state: 'valid'; value: BackgroundSession; identity: FileIdentity }
+  | { state: 'unreadable' }
+  | { state: 'malformed' }
+  | { state: 'id_mismatch'; value: BackgroundSession; identity: FileIdentity }
+
+/** The (device, inode) identity of an opened registry file, used to tell
+ * whether two spellings of a path opened the same file. Kept as bigint:
+ * Node on Windows can expose 64-bit file IDs, and two distinct IDs above
+ * 2^53 round to the same JavaScript number — a collision that could drop
+ * a distinct candidate row or accept two separate files as one alias
+ * (CodeRabbit #2497 review 5957376769). The string key built from these
+ * values stays exact because bigint template interpolation never rounds. */
+type FileIdentity = { dev: bigint; ino: bigint }
+
+function sameFileIdentity(first: FileIdentity, second: FileIdentity): boolean {
+  return first.dev === second.dev && first.ino === second.ino
+}
+
+/**
+ * Reads a `wait`-path registry file without ever blocking on a
+ * non-regular file. `open()` on a FIFO blocks until a writer appears, so
+ * a plain `readFile` on a FIFO at a metadata or terminal-fact path stalls
+ * the waiter forever; under Node the timeout exit then cannot run either,
+ * because `process.exit()` waits for the blocked libuv threadpool worker
+ * (CodeRabbit #2497). Open with O_NONBLOCK so the open itself cannot
+ * block, then stat the opened handle — the type check applies to the file
+ * actually read, so a swap between the check and the open cannot retarget
+ * it — and refuse anything that is not a regular file. A non-regular file
+ * reports as unreadable metadata, the same outcome a directory already
+ * produced via EISDIR. The same guard covers the 130/143 signal path,
+ * which reads through these same strict readers.
+ */
+async function readWaitRegistryFile(
+  path: string,
+): Promise<
+  | { state: 'missing' }
+  | { state: 'unreadable' }
+  | { state: 'ok'; content: string; identity: FileIdentity }
+> {
+  let handle: Awaited<ReturnType<typeof open>>
+  try {
+    handle = await open(
+      path,
+      fsConstants.O_RDONLY | fsConstants.O_NONBLOCK,
+    )
+  } catch (error) {
+    // A path that cannot exist is missing, not unreadable: a valid long
+    // session name exceeds the 255-byte filename limit, so the
+    // speculative exact-ID metadata path fails with ENAMETOOLONG before
+    // the name/prefix scan can find the session (maintainer review
+    // 5942761094 on #2497). True unreadable errors for paths that can
+    // exist are unchanged.
+    return isErrno(error, 'ENOENT') || isErrno(error, 'ENAMETOOLONG')
+      ? { state: 'missing' }
+      : { state: 'unreadable' }
+  }
+  try {
+    const fileStat = await handle.stat({ bigint: true })
+    if (!fileStat.isFile()) return { state: 'unreadable' }
+    return {
+      state: 'ok',
+      content: await handle.readFile('utf8'),
+      identity: { dev: fileStat.dev, ino: fileStat.ino },
+    }
+  } catch {
+    return { state: 'unreadable' }
+  } finally {
+    await handle.close().catch(() => {})
+  }
+}
+
+async function readSessionFileStrict(
+  path: string,
+  id: string,
+): Promise<StrictSessionRead> {
+  const read = await readWaitRegistryFile(path)
+  if (read.state === 'missing') return { state: 'missing' }
+  if (read.state === 'unreadable') return { state: 'unreadable' }
+  let parsed: unknown
+  try {
+    parsed = jsonParse(read.content)
+  } catch {
+    return { state: 'malformed' }
+  }
+  if (isBackgroundSession(parsed, id)) {
+    return { state: 'valid', value: parsed, identity: read.identity }
+  }
+  // A structurally valid session whose stored id differs from the
+  // requested id is not a corrupt document: on a case-insensitive
+  // registry the exact-ID path can open another session's file (for
+  // example `wait BG-ab` opens `bg-ab.json`). Report it distinctly so
+  // the resolver can treat that read as missing instead of failing
+  // with a malformed-metadata error, while a file whose stored id
+  // matches but fails other validation still reports `malformed`
+  // (CodeRabbit #2497 review 5953263672).
+  const storedId =
+    parsed !== null && typeof parsed === 'object'
+      ? (parsed as Partial<BackgroundSession>).id
+      : undefined
+  if (
+    typeof storedId === 'string' &&
+    storedId !== id &&
+    isBackgroundSession(parsed, storedId)
+  ) {
+    return { state: 'id_mismatch', value: parsed, identity: read.identity }
+  }
+  return { state: 'malformed' }
+}
+
+type StrictTerminalFactRead =
+  | { state: 'missing' }
+  | { state: 'valid'; value: BackgroundSessionTerminalFact }
+  | { state: 'unreadable' }
+  | { state: 'malformed' }
+
+async function readTerminalFactStrict(
+  id: string,
+  kind: 'natural' | 'killed',
+): Promise<StrictTerminalFactRead> {
+  const read = await readWaitRegistryFile(
+    terminalFactPathForId(id, kind),
+  )
+  if (read.state === 'missing') return { state: 'missing' }
+  if (read.state === 'unreadable') return { state: 'unreadable' }
+  let parsed: unknown
+  try {
+    parsed = jsonParse(read.content)
+  } catch {
+    return { state: 'malformed' }
+  }
+  return isBackgroundSessionTerminalFact(parsed, id, kind)
+    ? { state: 'valid', value: parsed }
+    : { state: 'malformed' }
+}
+
+function throwWaitMetadataError(
+  state: 'unreadable' | 'malformed',
+  what: string,
+  pinnedId: string | null,
+): never {
+  if (state === 'unreadable') {
+    throw new BackgroundSessionWaitError(
+      'metadata_unreadable',
+      `${what} could not be read`,
+      pinnedId,
+    )
+  }
+  throw new BackgroundSessionWaitError(
+    'metadata_malformed',
+    `${what} is malformed`,
+    pinnedId,
+  )
+}
+
+async function readEffectiveSessionStrict(
+  session: BackgroundSession,
+  pinnedId: string | null,
+): Promise<BackgroundSession> {
+  const natural = await readTerminalFactStrict(session.id, 'natural')
+  if (natural.state === 'unreadable' || natural.state === 'malformed') {
+    throwWaitMetadataError(
+      natural.state,
+      `Terminal fact for background session ${session.id}`,
+      pinnedId,
+    )
+  }
+  const killed = await readTerminalFactStrict(session.id, 'killed')
+  if (killed.state === 'unreadable' || killed.state === 'malformed') {
+    throwWaitMetadataError(
+      killed.state,
+      `Terminal fact for background session ${session.id}`,
+      pinnedId,
+    )
+  }
+  const naturalFact = natural.state === 'valid' ? natural.value : null
+  const killedFact = killed.state === 'valid' ? killed.value : null
+  // A fact published by another PID is not this session's outcome:
+  // applyTerminalFacts ignores pid-mismatched facts, matching the
+  // non-strict registry reader, so name resolution can still select the
+  // session. Actual metadata replacement is reported by the separate
+  // pinned-PID check in readPinnedBackgroundSessionForWait, which stays
+  // (CodeRabbit #2497).
+  return applyTerminalFacts(session, naturalFact, killedFact)
+}
+
+/**
+ * Strict `wait`-only selector resolution. Preserves the display commands'
+ * selection order (exact ID, one live session with the exact name, one
+ * unambiguous ID prefix, one terminal session with the exact name) but
+ * distinguishes the failure modes `wait` must report: a missing exact-ID
+ * file still allows name or prefix matching, while an unreadable or
+ * malformed entry that could change matching fails with exit code 4.
+ */
+export type ResolveBackgroundSessionForWaitOptions = {
+  isProcessAlive?: (pid: number) => boolean
+  signalProcess?: (pid: number, signal: 0) => unknown
+  getProcessCommandAsync?: (
+    pid: number,
+    options: { signal?: AbortSignal },
+  ) => Promise<string | null>
+  // Cancels the exact-name liveness probes: the waiter's client-or-
+  // deadline signal aborts the in-flight probe, and no further probe
+  // starts once it has fired (CodeRabbit #2497 review 5950772048).
+  signal?: AbortSignal
+  // Test-only hooks for the alias identity checks below: invoked when
+  // an alias read disagrees with its canonical read (before the retry
+  // re-reads) and after an alias is verified (before the candidate is
+  // recorded). They let a test place a filesystem change at the exact
+  // point the resolver observes it, instead of racing a timer
+  // (CodeRabbit #2497 review 5961433156).
+  _onAliasIdentityMismatchForTesting?: (attempt: number) => Promise<void>
+  _afterAliasVerifiedForTesting?: () => Promise<void>
+}
+
+export async function resolveBackgroundSessionForWait(
+  target: string,
+  options?: ResolveBackgroundSessionForWaitOptions,
+): Promise<BackgroundSession> {
+  if (SAFE_ID_RE.test(target)) {
+    const exact = await readSessionFileStrict(
+      metadataPathForId(target),
+      target,
+    )
+    if (exact.state === 'unreadable' || exact.state === 'malformed') {
+      throwWaitMetadataError(
+        exact.state,
+        `Background session ${target} metadata`,
+        null,
+      )
+    }
+    if (exact.state === 'valid') {
+      return await readEffectiveSessionStrict(exact.value, null)
+    }
+    // A missing exact-ID file — or one whose stored id differs from
+    // the requested id (a case-insensitive registry opening another
+    // session's file) — can still allow name or prefix matching.
+  }
+
+  let entries: string[]
+  try {
+    entries = await readdir(getBackgroundSessionMetadataDir())
+  } catch (error) {
+    if (isErrno(error, 'ENOENT')) {
+      throw new BackgroundSessionWaitError(
+        'not_found',
+        `No background session found for "${target}"`,
+      )
+    }
+    throw new BackgroundSessionWaitError(
+      'metadata_unreadable',
+      'Background session metadata could not be read',
+    )
+  }
+
+  const candidates: BackgroundSession[] = []
+  // One row per file: on a case-insensitive registry the same file can
+  // be enumerated under two spellings (bg-other.json and BG-other.json),
+  // and the mismatch branch below retains the verified row, so a second
+  // spelling of the same file must not add a duplicate candidate — two
+  // identical name rows would report an ambiguous name (CodeRabbit #2497
+  // review 5956497652).
+  const seenCandidateIdentities = new Set<string>()
+  // One row per validated stored ID: a verified alias and its canonical
+  // entry are the same session, but a metadata update can replace the
+  // canonical file between the alias check and the canonical entry's
+  // read, so the two rows carry different file identities for one
+  // stored ID. Record only the first row — two rows for one id would
+  // report an ambiguous name for a single session (CodeRabbit #2497
+  // review 5961433156).
+  const seenCandidateIds = new Set<string>()
+  const addCandidateOnce = (
+    session: BackgroundSession,
+    identity: FileIdentity,
+  ): void => {
+    if (seenCandidateIds.has(session.id)) return
+    const key = `${identity.dev}:${identity.ino}`
+    if (seenCandidateIdentities.has(key)) return
+    seenCandidateIdentities.add(key)
+    seenCandidateIds.add(session.id)
+    candidates.push(session)
+  }
+  for (const entry of entries) {
+    if (!entry.endsWith('.json')) continue
+    const id = entry.slice(0, -'.json'.length)
+    if (!SAFE_ID_RE.test(id)) continue
+    const read = await readSessionFileStrict(metadataPathForId(id), id)
+    if (read.state === 'missing') continue
+    if (read.state === 'id_mismatch') {
+      // A stored-id mismatch is an alias only when the stored id names
+      // a valid canonical row: on a case-insensitive registry the same
+      // file is reachable under both spellings, and the canonical row
+      // is enumerated under its real filename. A mismatch with no valid
+      // canonical row is a stray document whose stored name or id could
+      // match the target, so it fails the lookup instead of being
+      // skipped silently — skipping it could pin the wrong session
+      // (CodeRabbit #2497 review 5954753623).
+      const canonical = await readSessionFileStrict(
+        metadataPathForId(read.value.id),
+        read.value.id,
+      )
+      if (canonical.state !== 'valid') {
+        throwWaitMetadataError(
+          canonical.state === 'unreadable' ? 'unreadable' : 'malformed',
+          `Background session ${id} metadata`,
+          null,
+        )
+      }
+      // A valid canonical row makes the mismatch an alias only when
+      // both reads opened the same file. A row in a different file
+      // that claims the canonical id is a stray document, not an
+      // alias: skipping it could pin the wrong session, so it fails
+      // the lookup instead. When the identities match, the canonical
+      // row may be enumerated only under its case variant on a
+      // case-insensitive registry, so retain the verified row once
+      // instead of discarding it — discarding it would let an
+      // unrelated prefix match win over a live named session
+      // (CodeRabbit #2497 review 5956497652).
+      //
+      // The two reads can disagree without the row being stray:
+      // replaceSessionFile can rename a valid update into place
+      // between them, so the alias read returns the old inode and
+      // the canonical read the new one. Re-read both paths and retry
+      // the comparison while either identity keeps changing; a stable
+      // mismatch is still a genuinely different file and fails the
+      // lookup. Refreshing only the alias read would compare a fresh
+      // alias identity against a stale canonical one, so a second
+      // update landing during the retry could still fail a row whose
+      // two paths now agree (CodeRabbit #2497 reviews 5957376769 and
+      // 5961433156). The retry is bounded so a file replaced on every
+      // read cannot spin the resolver.
+      const MAX_ALIAS_IDENTITY_RETRIES = 2
+      let aliasRead = read
+      let canonicalRead = canonical
+      let aliasVerified = false
+      for (
+        let attempt = 0;
+        attempt <= MAX_ALIAS_IDENTITY_RETRIES;
+        attempt++
+      ) {
+        if (sameFileIdentity(aliasRead.identity, canonicalRead.identity)) {
+          aliasVerified = true
+          break
+        }
+        if (attempt === MAX_ALIAS_IDENTITY_RETRIES) break
+        // Test hook (see ResolveBackgroundSessionForWaitOptions): lets
+        // a test place the repoint between the mismatch and the retry's
+        // re-reads.
+        await options?._onAliasIdentityMismatchForTesting?.(attempt)
+        const reread = await readSessionFileStrict(
+          metadataPathForId(id),
+          id,
+        )
+        if (
+          reread.state !== 'id_mismatch' ||
+          reread.value.id !== read.value.id
+        ) {
+          // The enumerated row changed shape while it was being
+          // verified (for example it was replaced by a row for
+          // another id): fail closed rather than guess which row
+          // it is now.
+          throwWaitMetadataError(
+            reread.state === 'unreadable' ? 'unreadable' : 'malformed',
+            `Background session ${id} metadata`,
+            null,
+          )
+        }
+        const rereadCanonical = await readSessionFileStrict(
+          metadataPathForId(read.value.id),
+          read.value.id,
+        )
+        if (rereadCanonical.state !== 'valid') {
+          // The canonical row changed shape while it was being
+          // verified: fail closed rather than guess which row it
+          // is now.
+          throwWaitMetadataError(
+            rereadCanonical.state === 'unreadable' ? 'unreadable' : 'malformed',
+            `Background session ${id} metadata`,
+            null,
+          )
+        }
+        aliasRead = reread
+        canonicalRead = rereadCanonical
+      }
+      if (!aliasVerified) {
+        throwWaitMetadataError(
+          'malformed',
+          `Background session ${id} metadata`,
+          null,
+        )
+      }
+      // Test hook (see ResolveBackgroundSessionForWaitOptions): lets a
+      // test replace the canonical file after verification and before
+      // the scan reads the canonical entry.
+      await options?._afterAliasVerifiedForTesting?.()
+      addCandidateOnce(aliasRead.value, aliasRead.identity)
+      continue
+    }
+    if (read.state === 'unreadable' || read.state === 'malformed') {
+      // The name lives inside the file, so any entry could be the named or
+      // prefix-matched session; it cannot be skipped safely.
+      throwWaitMetadataError(
+        read.state,
+        `Background session ${id} metadata`,
+        null,
+      )
+    }
+    addCandidateOnce(read.value, read.identity)
+  }
+
+  const exactId = candidates.filter(s => s.id === target)
+  if (exactId.length === 1) {
+    return await readEffectiveSessionStrict(exactId[0], null)
+  }
+
+  // Liveness is an effective-status property, so name candidates need their
+  // terminal facts applied strictly before the live/terminal split — but
+  // only for rows that could still be live. A row whose recorded status
+  // is already terminal cannot become live, regardless of its terminal
+  // facts, so its facts are read only when selection reaches it: an old
+  // exited row with a malformed fact must not block a newer live row
+  // with the same name (CodeRabbit #2497 review 5963778469). The
+  // deferred rows are strict-read in the terminal-name fallback below,
+  // where a malformed fact still reports exit 4 when the row is
+  // selected.
+  const byName = candidates.filter(s => s.name === target)
+  const effectiveByName: BackgroundSession[] = []
+  const deferredTerminalByName: BackgroundSession[] = []
+  for (const session of byName) {
+    if (isTerminalBackgroundSession(session)) {
+      deferredTerminalByName.push(session)
+    } else {
+      effectiveByName.push(await readEffectiveSessionStrict(session, null))
+    }
+  }
+  // A `status: running` row whose child is already gone must not win
+  // exact-name resolution over a unique live ID-prefix match: a name
+  // candidate counts as live only when read-only inspection says its
+  // pinned PID is still alive and its recorded command still matches
+  // (maintainer review 5948202472 on #2497). This reuses the async
+  // process-identity verifier with the caller's cancellation signal,
+  // writes nothing, and never refreshes registry status from `wait`.
+  // A cancelled probe stops the scan: further candidates are not probed
+  // once the waiter is gone (CodeRabbit #2497 review 5950772048).
+  // Terminal candidates are unaffected — they fall through to the
+  // terminal-name match below.
+  const liveByName: BackgroundSession[] = []
+  for (const session of effectiveByName) {
+    if (isTerminalBackgroundSession(session)) continue
+    if (options?.signal?.aborted) break
+    const identity = await verifyBackgroundSessionProcessIdentityAsync(
+      session,
+      {
+        isProcessAlive: options?.isProcessAlive,
+        signalProcess: options?.signalProcess,
+        getProcessCommandAsync: options?.getProcessCommandAsync,
+        signal: options?.signal,
+      },
+    )
+    if (identity.state === 'matches') liveByName.push(session)
+  }
+  if (liveByName.length === 1) return liveByName[0]
+  if (liveByName.length > 1) {
+    throw new BackgroundSessionWaitError(
+      'ambiguous',
+      `Background session name "${target}" is ambiguous`,
+    )
+  }
+
+  const idPrefix = candidates.filter(s => s.id.startsWith(target))
+  if (idPrefix.length === 1) {
+    return await readEffectiveSessionStrict(idPrefix[0], null)
+  }
+  if (idPrefix.length > 1) {
+    throw new BackgroundSessionWaitError(
+      'ambiguous',
+      `Background session id "${target}" is ambiguous`,
+    )
+  }
+
+  // Terminal-name fallback: only now are the deferred terminal rows'
+  // facts read, in scan order, so a malformed fact still reports exit 4
+  // when its row is the selected one (CodeRabbit #2497 review 5963778469).
+  for (const session of deferredTerminalByName) {
+    effectiveByName.push(await readEffectiveSessionStrict(session, null))
+  }
+  if (effectiveByName.length === 1) return effectiveByName[0]
+  if (effectiveByName.length > 1) {
+    throw new BackgroundSessionWaitError(
+      'ambiguous',
+      `Background session name "${target}" is ambiguous`,
+    )
+  }
+
+  throw new BackgroundSessionWaitError(
+    'not_found',
+    `No background session found for "${target}"`,
+  )
+}
+
+export type BackgroundSessionWaitIdentity = Pick<
+  BackgroundSession,
+  'id' | 'pid' | 'processMarker'
+>
+
+/**
+ * Strict `wait`-only re-read of an already-pinned session. A missing or
+ * invalid record or a changed launch identity fails with exit code 4.
+ */
+export async function readPinnedBackgroundSessionForWait(
+  pinned: BackgroundSessionWaitIdentity,
+): Promise<BackgroundSession> {
+  const read = await readSessionFileStrict(
+    metadataPathForId(pinned.id),
+    pinned.id,
+  )
+  if (read.state === 'missing') {
+    throw new BackgroundSessionWaitError(
+      'metadata_missing',
+      `Background session ${pinned.id} metadata is missing`,
+      pinned.id,
+    )
+  }
+  if (
+    read.state === 'unreadable' ||
+    read.state === 'malformed' ||
+    read.state === 'id_mismatch'
+  ) {
+    // A pinned re-read whose stored id differs is a replaced document,
+    // not an absent one: fail with the metadata error, never retarget.
+    throwWaitMetadataError(
+      read.state === 'id_mismatch' ? 'malformed' : read.state,
+      `Background session ${pinned.id} metadata`,
+      pinned.id,
+    )
+  }
+  // A launch is identified by its PID plus, when the launch recorded one,
+  // its process marker; unmarked sessions use ID and PID alone.
+  const pinnedMarker = pinned.processMarker
+  if (
+    read.value.pid !== pinned.pid ||
+    (pinnedMarker !== undefined && read.value.processMarker !== pinnedMarker)
+  ) {
+    throw new BackgroundSessionWaitError(
+      'metadata_replaced',
+      `Background session ${pinned.id} metadata was replaced`,
+      pinned.id,
+    )
+  }
+  return await readEffectiveSessionStrict(read.value, pinned.id)
+}
+
 export async function refreshBackgroundSessionStatuses(options?: {
   isProcessAlive?: (pid: number) => boolean
   getProcessCommand?: (pid: number) => string | null
@@ -835,7 +1698,7 @@ export async function refreshBackgroundSessionStatuses(options?: {
 }
 
 export type BackgroundSessionProcessIdentity = {
-  state: 'not-running' | 'matches' | 'mismatch' | 'unreadable'
+  state: 'not-running' | 'matches' | 'mismatch' | 'unreadable' | 'aborted'
   backgroundSessionId: string
   pid: number
 }
@@ -850,6 +1713,15 @@ export type BackgroundSessionProcessIdentityOptions = {
   signalProcess?: (pid: number, signal: 0) => unknown
   getProcessCommand?: (pid: number) => string | null
 }
+
+export type BackgroundSessionProcessIdentityAsyncOptions =
+  Omit<BackgroundSessionProcessIdentityOptions, 'getProcessCommand'> & {
+    signal?: AbortSignal
+    getProcessCommandAsync?: (
+      pid: number,
+      options: { signal?: AbortSignal },
+    ) => Promise<string | null>
+  }
 
 // A spaced path or prompt is a single argv entry, but the raw command line
 // quotes it, so a whitespace split fuses a quote onto the edge tokens. Windows
@@ -973,6 +1845,68 @@ export function verifyBackgroundSessionProcessIdentity(
   }
   const latestLiveness = getLiveness()
   if (latestLiveness !== 'alive') return result(latestLiveness)
+  if (command == null || command.trim() === '') {
+    return result('unreadable')
+  }
+  if (session.processMarker !== undefined) {
+    return result(
+      markedCommandLineIdentity(command, session, session.processMarker),
+    )
+  }
+  return result(
+    commandLineMatchesBackgroundSession(command, session)
+      ? 'matches'
+      : 'mismatch',
+  )
+}
+
+/**
+ * Async form of {@link verifyBackgroundSessionProcessIdentity} for repeated
+ * polling: the process-command lookup runs through the abortable async
+ * wrapper instead of the synchronous `ps`/PowerShell call, so a slow lookup
+ * cannot block signal handling. Liveness itself stays a synchronous
+ * `kill(pid, 0)` probe, and the command-line matching rules are identical.
+ * Injected lookups come only through `getProcessCommandAsync`: the
+ * synchronous `getProcessCommand` override is excluded from the async
+ * options, so a caller cannot supply an override this verifier would
+ * silently ignore in favour of the real process.
+ */
+export async function verifyBackgroundSessionProcessIdentityAsync(
+  session: BackgroundSession,
+  options?: BackgroundSessionProcessIdentityAsyncOptions,
+): Promise<BackgroundSessionProcessIdentity> {
+  const result = (
+    state: BackgroundSessionProcessIdentity['state'],
+  ): BackgroundSessionProcessIdentity => ({
+    state,
+    backgroundSessionId: session.id,
+    pid: session.pid,
+  })
+  const getLiveness = () =>
+    getBackgroundSessionProcessLiveness(session.pid, options)
+  const liveness = getLiveness()
+  if (liveness !== 'alive') return result(liveness)
+
+  const readCommand =
+    options?.getProcessCommandAsync ?? getProcessCommandAsync
+  // A lookup cut short by the caller's abort signal is not an unreadable
+  // process: the command was never observed, so callers (notably the wait
+  // timeout boundary) must not classify it as unknown state. The real
+  // lookup returns null on abort rather than throwing, so the aborted
+  // check runs on both the throw and the null paths below.
+  const isAborted = () => options?.signal?.aborted === true
+  if (isAborted()) return result('aborted')
+  let command: string | null
+  try {
+    command = await readCommand(session.pid, { signal: options?.signal })
+  } catch {
+    const latestLiveness = getLiveness()
+    if (latestLiveness !== 'alive') return result(latestLiveness)
+    return result(isAborted() ? 'aborted' : 'unreadable')
+  }
+  const latestLiveness = getLiveness()
+  if (latestLiveness !== 'alive') return result(latestLiveness)
+  if (isAborted()) return result('aborted')
   if (command == null || command.trim() === '') {
     return result('unreadable')
   }
