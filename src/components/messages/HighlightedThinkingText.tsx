@@ -4,7 +4,7 @@ import { useContext } from 'react';
 import { useQueuedMessage } from '../../context/QueuedMessageContext.js';
 import { Box, Text } from '../../ink.js';
 import { formatBriefTimestamp } from '../../utils/formatBriefTimestamp.js';
-import { findThinkingTriggerPositions, getRainbowColor, isUltrathinkEnabled } from '../../utils/thinking.js';
+import { findThinkingTriggerPositions, getRainbowColor, isUltrathinkKeywordArmed } from '../../utils/thinking.js';
 import { MessageActionsSelectedContext } from '../messageActions.js';
 
 type Props = {
@@ -33,7 +33,7 @@ export function HighlightedThinkingText({ text, useBriefLayout, timestamp }: Pro
     );
   }
 
-  const triggers = isUltrathinkEnabled() ? findThinkingTriggerPositions(text) : [];
+  const triggers = isUltrathinkKeywordArmed() ? findThinkingTriggerPositions(text) : [];
 
   if (triggers.length === 0) {
     return (
