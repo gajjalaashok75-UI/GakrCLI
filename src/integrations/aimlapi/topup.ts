@@ -240,7 +240,7 @@ export async function runAimlapiTopup(options: AimlapiTopupOptions): Promise<voi
   console.log(`    base URL ${chalk.dim(endpoints.inferenceBaseUrl)}`)
   console.log(`    model    ${chalk.dim(model)}`)
   console.log(`    profile  ${chalk.dim(profilePath)}`)
-  console.log(chalk.dim(`\n  Run ${chalk.bold('openclaude')} to start coding on AI/ML API.\n`))
+  console.log(chalk.dim(`\n  Run ${chalk.bold('gakrcli')} to start coding on AI/ML API.\n`))
 }
 
 export async function provisionAimlapiKey(
