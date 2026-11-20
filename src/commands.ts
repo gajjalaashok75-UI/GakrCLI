@@ -44,6 +44,7 @@ import clearContextWindow from './commands/clear-context-window/index.js'
 import replay from './commands/replay/index.js'
 import repomap from './commands/repomap/index.js'
 import setContextWindow from './commands/set-context-window/index.js'
+import cd from './commands/cd/index.js'
 import mcp from './commands/mcp/index.js'
 import mobile from './commands/mobile/index.js'
 import onboarding from './commands/onboarding/index.js'
@@ -66,6 +67,7 @@ import skillSearch from './commands/skill-search/index.js'
 import skillStoreCommand from './commands/skill-store/index.js'
 import status from './commands/status/index.js'
 import tasks from './commands/tasks/index.js'
+import todos from './commands/todos/index.js'
 import teleport from './commands/teleport/index.js'
 import tui, { tuiNonInteractive } from './commands/tui/index.js'
 /* eslint-disable @typescript-eslint/no-require-imports */
@@ -215,6 +217,7 @@ import agents from './commands/agents/index.js'
 import autoFix from './commands/auto-fix.js'
 import plugin from './commands/plugin/index.js'
 import reloadPlugins from './commands/reload-plugins/index.js'
+import reloadSkills from './commands/reload-skills/index.js'
 import rewind from './commands/rewind/index.js'
 import heapDump from './commands/heapdump/index.js'
 import mockLimits from './commands/mock-limits/index.js'
@@ -357,6 +360,7 @@ const COMMANDS = memoize((): Command[] => [
   btw,
   cacheProbe,
   cacheStats,
+  cd,
   chrome,
   clear,
   clearContextWindow,
@@ -406,6 +410,7 @@ const COMMANDS = memoize((): Command[] => [
   repomap,
   reloadPlugins,
   recap,
+  reloadSkills,
   rename,
   requestSize,
   requestSizeNonInteractive,
@@ -478,6 +483,7 @@ const COMMANDS = memoize((): Command[] => [
   ...(historyCmd ? [historyCmd] : []),
   ...(claimMainCmd ? [claimMainCmd] : []),
   tasks,
+  todos,
   ...(workflowsCmd ? [workflowsCmd] : []),
   ...(torch ? [torch] : []),
   ...(process.env.USER_TYPE === 'ant' && !process.env.IS_DEMO
