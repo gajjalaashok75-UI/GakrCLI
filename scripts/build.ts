@@ -68,7 +68,7 @@ const featureFlags: Record<string, boolean> = {
   AGENT_MEMORY_SNAPSHOT: true,        // Agent memory snapshot (experimental)
   ALLOW_TEST_VERSIONS: true,          // Allow test/alpha version checks
   ANTI_DISTILLATION_CC: true,         // Anti-distillation content checks (Anthropic internal)
-  AUTO_THEME: true,                   // Auto theme detection
+  AUTO_THEME: true,                   // Live light/dark switching via OSC 11 polling while theme is 'auto'
   BASH_CLASSIFIER: true,              // Bash command safety classifier
   BREAK_CACHE_COMMAND: true,          // /break-cache command
   BUILDING_GAKR_APPS: false,          // GakrApps build mode (experimental)
@@ -87,7 +87,7 @@ const featureFlags: Record<string, boolean> = {
   IS_LIBC_MUSL: false,                // Runtime musl detection
   KAIROS_DREAM: false,                // KAIROS dream mode sub-feature
   LAN_PIPES: true,                    // LAN pipe IPC (experimental)
-  LODESTONE: false,                   // Lodestone integration (Anthropic internal)
+  LODESTONE: true,                    // gakrcli-cli:// deep links: OS protocol registration + --handle-uri entry; opt-out via disableDeepLinkRegistration setting
   MCP_RICH_OUTPUT: true,              // MCP rich output formatting
   MEMORY_RETRIEVAL: true,             // Memory recall into system prompt via memory.db FTS5 index (memdir/retrieval.ts)
   MEMORY_SHAPE_TELEMETRY: true,       // Memory shape telemetry
@@ -100,7 +100,7 @@ const featureFlags: Record<string, boolean> = {
   REVIEW_ARTIFACT: false,             // Review artifact feature (gated) — missing bundled/hunter.ts
   RUN_SKILL_GENERATOR: false,         // Skill generator runner
   SELF_HOSTED_RUNNER: false,          // Self-hosted runner (requires external infra)
-  SKILL_IMPROVEMENT: false,           // Skill improvement suggestions
+  SKILL_IMPROVEMENT: true,            // Post-sampling hook that proposes skill file rewrites; opt-in via GAKR_CODE_SKILL_IMPROVEMENT
   SKILL_LEARNING: false,              // Skill learning system
   SLOW_OPERATION_LOGGING: true,       // Slow operation debug logging
   SSH_REMOTE: false,                  // SSH remote sessions (SSH agent infra)
