@@ -2,6 +2,44 @@
 
 All notable changes to GakrCLI VS Code are documented here.
 
+## [1.5.0] - 2026-11-21
+
+### Fixed — terminal reliability
+
+- **"Restart" did nothing.** The handler used `window.confirm`, which VS Code webviews block, so every click was silently swallowed. The button is now **New Conversation** and confirmation is a host-side VS Code modal.
+- **Clear button removed.** It could never work against a full-screen TUI — the CLI repaints over anything the webview clears.
+- **Resizing duplicated the transcript.** A sidebar drag fired dozens of PTY resizes and the CLI redraws its entire screen for each one, stacking copies in scrollback. Resizes and xterm fits are now debounced, degenerate sizes are ignored, and the CLI spawns at the webview's real size instead of 80×24.
+- **Reconnect garbled the screen.** The saved output was replayed at the current width rather than the width that produced it, which re-wrapped every line into broken copies.
+- **`/exit` left a dead terminal.** After the CLI exited the panel kept a blinking cursor and swallowed keystrokes. It now shows `Session ended (code N)` with a start button, drops input, and starts a new conversation on `Enter`.
+- **False "CLI unavailable" warning.** `gakrcli --version` takes ~7s warm and can exceed the old 10s probe timeout on a cold start; the timeout is now 30s, and a resolved executable is never reported as missing.
+- **View registration race.** Disposing a re-created view could remove the new one from the provider map, leaving it unresponsive.
+- **Stale sessions could be driven.** A resize from a replaced webview could reach the new PTY, and output that arrived before `init` was written and then replayed again.
+
+### Changed
+
+- **Documentation re-checked against the terminal-only extension**: every `.md` file, including the removed `Open in New Tab` command reference, dangling anchors, and the `--no-dependencies` packaging note.
+
+## [1.1.0] - 2026-11-14
+
+### Changed — terminal-only rewrite
+
+- **The extension is now a terminal host.** The sidebar runs the real GakrCLI TUI in a `node-pty` session. Everything the CLI does — prompts, slash commands, permissions, plan mode, MCP — works unchanged, with no extension-side reimplementation.
+- **Removed the Chat UI entirely**: streaming chat panel, markdown renderer, tool-call blocks, diff viewer, @-mentions, session browser, status bar, permission dialogs, checkpoint/rewind, worktree manager, plugin manager, and the NDJSON `--print` process bridge.
+- **Removed 14 host modules and the entire chat webview tree.** Host source is now 9 files; the webview has a single entry (`terminal.html`).
+- **Settings reduced to the five the terminal actually reads**: `gakrcliProcessWrapper`, `terminalHeapSizeMb`, `terminalFontSize`, `terminalFontFamily`, `terminalScrollback`. Model, credentials, and permission mode now live in the CLI where they cannot drift.
+- **Commands reduced to four**: focus terminal, focus terminal (keyboard), restart session, show logs. `gakrcli.terminal.open` now focuses the existing view instead of spawning a second terminal surface.
+- **Dependencies pruned**: dropped Tailwind, PostCSS, `react-markdown`, `rehype-highlight`, `remark-gfm`, and `highlight.js`. `node-pty` is the only runtime dependency.
+
+### Fixed
+
+- **Orphaned CLI processes on window reload.** The PTY manager was declared inside `activate()`, so `deactivate()` could not reach it. It is now module-scoped and disposed on deactivation, escalating SIGTERM → SIGKILL.
+
+### Verified
+
+- Typecheck, lint, and build are clean; the webview bundle is one self-contained JS file plus one CSS file, matching the nonce-based CSP.
+- 102 unit tests pass across the 9 modules that remain.
+- End-to-end against the real CLI binary: detection reports `0.6.1`, the TUI renders ANSI output in a PTY, arrow keys and `Enter` drive the onboarding menus, keystrokes reach the child TTY, and resize is applied.
+
 ## [1.0.0] - 2026-07-16
 
 ### Fixed (2026-07-16)

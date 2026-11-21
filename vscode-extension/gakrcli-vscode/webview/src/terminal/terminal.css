@@ -1,0 +1,257 @@
+:root {
+  --gakr-toolbar-height: 26px;
+}
+
+html,
+body {
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+}
+
+body {
+  background: var(--vscode-sideBar-background, var(--vscode-editor-background));
+  color: var(--vscode-foreground);
+  font-family: var(--vscode-font-family);
+}
+
+#root {
+  height: 100vh;
+  display: flex;
+  flex-direction: column;
+}
+
+/* Toolbar ------------------------------------------------------------------ */
+
+.terminal-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  flex: 0 0 auto;
+  height: var(--gakr-toolbar-height);
+  padding: 0 4px;
+  border-bottom: 1px solid var(--vscode-panel-border, rgba(128, 128, 128, 0.35));
+  background: var(--vscode-sideBar-background, transparent);
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.terminal-toolbar::-webkit-scrollbar {
+  display: none;
+}
+
+.terminal-action {
+  flex: 0 0 auto;
+  height: 20px;
+  padding: 0 6px;
+  font-family: inherit;
+  font-size: 11px;
+  line-height: 1;
+  color: var(--vscode-foreground);
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 3px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.terminal-action:hover {
+  background: var(--vscode-toolbar-hoverBackground, rgba(90, 93, 94, 0.31));
+}
+
+.terminal-action:active {
+  background: var(--vscode-toolbar-activeBackground, rgba(99, 102, 103, 0.31));
+}
+
+.terminal-action:focus-visible {
+  outline: 1px solid var(--vscode-focusBorder);
+  outline-offset: -1px;
+}
+
+/* Terminal ---------------------------------------------------------------- */
+
+.terminal-body {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.terminal-surface {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: hidden;
+  padding: 2px 0 0 4px;
+  background: transparent;
+}
+
+.terminal-surface:focus-within {
+  outline: none;
+}
+
+.terminal-surface .xterm {
+  height: 100%;
+}
+
+.terminal-surface .xterm-viewport {
+  background: transparent !important;
+  scrollbar-color: var(--vscode-scrollbarSlider-background) transparent;
+}
+
+/* Exited session banner --------------------------------------------------- */
+
+.terminal-ended {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  flex: 0 0 auto;
+  padding: 6px 8px;
+  font-size: 11px;
+  color: var(--vscode-descriptionForeground);
+  background: var(--vscode-editorWidget-background, rgba(128, 128, 128, 0.12));
+  border-top: 1px solid var(--vscode-panel-border, rgba(128, 128, 128, 0.35));
+}
+
+.terminal-ended-hint {
+  opacity: 0.75;
+}
+
+/* Status footer ----------------------------------------------------------- */
+
+.terminal-status {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 0 0 auto;
+  min-height: 20px;
+  padding: 2px 8px;
+  font-size: 11px;
+  color: var(--vscode-descriptionForeground);
+  border-top: 1px solid var(--vscode-panel-border, rgba(128, 128, 128, 0.35));
+  white-space: nowrap;
+  overflow: hidden;
+}
+
+.terminal-dot {
+  flex: 0 0 auto;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--vscode-descriptionForeground);
+}
+
+.terminal-dot.running {
+  background: var(--vscode-testing-iconPassed, #3fb950);
+}
+
+.terminal-dot.starting {
+  background: var(--vscode-editorWarning-foreground, #d29922);
+  animation: gakr-pulse 1.2s ease-in-out infinite;
+}
+
+.terminal-dot.exited {
+  background: var(--vscode-testing-iconFailed, #f85149);
+}
+
+.terminal-dot.error {
+  background: var(--vscode-errorForeground, #f85149);
+}
+
+.terminal-dot.disconnected {
+  background: var(--vscode-disabledForeground, rgba(128, 128, 128, 0.7));
+}
+
+@keyframes gakr-pulse {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.35;
+  }
+}
+
+.terminal-meta {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  opacity: 0.8;
+}
+
+.terminal-error {
+  color: var(--vscode-errorForeground, #f85149);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Install screen ---------------------------------------------------------- */
+
+.terminal-install {
+  flex: 0 0 auto;
+  max-height: 45%;
+  overflow-y: auto;
+  padding: 12px 14px;
+  border-top: 1px solid var(--vscode-panel-border, rgba(128, 128, 128, 0.35));
+  background: var(--vscode-editorWidget-background, transparent);
+  font-size: 12px;
+}
+
+.terminal-install h2 {
+  margin: 0 0 6px;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.terminal-install p {
+  margin: 0 0 8px;
+  color: var(--vscode-descriptionForeground);
+  line-height: 1.45;
+}
+
+.terminal-install pre {
+  margin: 0 0 10px;
+  padding: 6px 8px;
+  overflow-x: auto;
+  background: var(--vscode-textCodeBlock-background, rgba(128, 128, 128, 0.15));
+  border-radius: 3px;
+}
+
+.terminal-install code {
+  font-family: var(--vscode-editor-font-family, monospace);
+  font-size: 11px;
+  user-select: all;
+}
+
+.terminal-install-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.terminal-install-actions button {
+  padding: 4px 10px;
+  font-family: inherit;
+  font-size: 11px;
+  color: var(--vscode-button-foreground);
+  background: var(--vscode-button-background);
+  border: none;
+  border-radius: 2px;
+  cursor: pointer;
+}
+
+.terminal-install-actions button:hover {
+  background: var(--vscode-button-hoverBackground);
+}
+
+.terminal-install-actions button:focus-visible {
+  outline: 1px solid var(--vscode-focusBorder);
+  outline-offset: 1px;
+}
+
+.terminal-install-detail {
+  margin: 8px 0 0 !important;
+  font-size: 11px;
+  opacity: 0.75;
+  word-break: break-word;
+}

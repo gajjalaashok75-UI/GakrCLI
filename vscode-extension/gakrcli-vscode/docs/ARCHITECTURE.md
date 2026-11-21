@@ -1,137 +1,70 @@
 # Architecture
 
-GakrCLI VS Code is a **thin UI wrapper** around the [GakrCLI CLI](https://www.npmjs.com/package/@gakr-gakr/gakrcli). The CLI handles all intelligence; the extension provides VS Code-native UI.
+GakrCLI VS Code is a **terminal host** for the [GakrCLI CLI](https://www.npmjs.com/package/@gakr-gakr/gakrcli). The CLI owns all intelligence — tool use, provider routing, MCP, slash commands, sessions. The extension owns exactly one thing: giving that CLI a real terminal inside VS Code.
+
+There is no chat UI. The TUI you see is the CLI's own interface, rendered from its raw terminal output.
 
 ## High-Level Overview
 
 ```
-┌─────────────────────────────────────────────┐
-│  Webview (React + Tailwind + TypeScript)     │
-│  ┌─────────────────────────────────────────┐ │
-│  │  ChatPanel        PermissionDialog      │ │
-│  │  ModeSelector     SessionsList          │ │
-│  │  DiffViewer       SettingsPanel         │ │
-│  └──────────────────┬──────────────────────┘ │
-│                     │ postMessage             │
-├─────────────────────┼─────────────────────────┤
-│  Extension Host     │                         │
-│  ┌──────────────────▼──────────────────────┐  │
-│  │  Activate()                             │  │
-│  │  ├─ ProcessManager (spawns CLI process) │  │
-│  │  ├─ PermissionHandler (mode + rules)    │  │
-│  │  ├─ DiffManager (file edit handling)    │  │
-│  │  ├─ AuthManager (provider credentials)  │  │
-│  │  ├─ SessionManager (history + resume)   │  │
-│  │  └─ WebviewManager (IPC bridge)         │  │
-│  └──────────────────┬──────────────────────┘  │
-│                     │ stdin/stdout NDJSON      │
-├─────────────────────┼─────────────────────────┤
-│  GakrCLI CLI        │                         │
-│  ┌──────────────────▼──────────────────────┐  │
-│  │  Tool Execution                         │  │
-│  │  Provider Routing                       │  │
-│  │  MCP Server Management                  │  │
-│  │  Slash Commands                         │  │
-│  │  Session Persistence                    │  │
-│  └──────────────────┬──────────────────────┘  │
-│                     │ OpenAI Chat Completions  │
-├─────────────────────┼─────────────────────────┤
-│  LLM Provider       │                         │
-│  ┌──────────────────▼──────────────────────┐  │
-│  │  OpenAI / Anthropic / Gemini / Ollama   │  │
-│  │  AWS Bedrock / Vertex AI / Custom       │  │
-│  └─────────────────────────────────────────┘  │
-└─────────────────────────────────────────────┘
+┌────────────────────────────────────────────────┐
+│  Webview (React + xterm.js)                    │
+│  ┌────────────────────────────────────────────┐│
+│  │  TerminalApp — renders PTY bytes, sends    ││
+│  │  keystrokes, resizes, handles copy/paste   ││
+│  └───────────────────┬────────────────────────┘│
+│                      │ postMessage (nonce CSP) │
+├──────────────────────┼─────────────────────────┤
+│  Extension Host      │                         │
+│  ┌───────────────────▼────────────────────────┐│
+│  │  activate()                                ││
+│  │  ├─ TerminalViewProvider (webview + HTML)  ││
+│  │  ├─ PtySessionManager  (owns the PTY)      ││
+│  │  ├─ cliDetection       (is the CLI there?) ││
+│  │  ├─ cliLaunch          (node flags, cwd)   ││
+│  │  └─ McpIdeServer       (IDE tools lockfile)││
+│  └───────────────────┬────────────────────────┘│
+│                      │ node-pty (PTY master)   │
+├──────────────────────┼─────────────────────────┤
+│  GakrCLI CLI (child process, real TTY)         │
+│  └─ Tool Execution · Provider Routing · MCP    │
+└────────────────────────────────────────────────┘
 ```
 
-## Layers
+## Why a PTY and not a chat bridge
 
-### 1. Webview Layer
+An earlier design spawned the CLI in `--print` mode and exchanged NDJSON messages, re-rendering the conversation as a React chat UI. That required reimplementing every CLI surface — permissions, diffs, plan review, sessions, slash commands — in the extension, and it drifted from the CLI on every release.
 
-A React + Tailwind application running in a VS Code webview panel. Components:
+The PTY design inverts that: the extension allocates a real terminal and forwards bytes. Anything the CLI can do in a terminal, it can do here, with no extension change.
 
-- **ChatPanel** — Main chat interface with streaming markdown output
-- **PermissionDialog** — Tool approval dialog matching CLI UX
-- **ModeSelector** — Permission mode dropdown
-- **SessionsList** — Past conversation browser
-- **DiffViewer** — Inline diff display for file edits
+## Module responsibilities
 
-Communication with the extension host happens via `postMessage()` / `onDidReceiveMessage()`.
+| Module | Responsibility |
+| --- | --- |
+| `src/extension.ts` | Activation: registers the terminal view, commands, config listener, MCP IDE server, and the install check. Holds the module-scoped PTY manager so `deactivate()` can kill the CLI. |
+| `src/terminal/terminalViewProvider.ts` | Implements `WebviewViewProvider`. Builds the nonce-CSP HTML, validates inbound messages, brokers PTY ↔ webview traffic. |
+| `src/terminal/ptySessionManager.ts` | Creates, tracks, and terminates `node-pty` sessions. Escalates SIGTERM → SIGKILL after a grace period. |
+| `src/terminal/cliLaunch.ts` | Resolves the executable and builds the launch spec (Node heap flags, extra args, cwd). |
+| `src/terminal/cliDetection.ts` | Runs `--version` to distinguish "not installed" from "crashed on start", since node-pty reports a missing binary as a normal exit. |
+| `src/terminal/protocol.ts` | The message contract plus validators. Every message carries a `sessionId` so a stale webview cannot drive a newer session. |
+| `src/terminal/htmlGenerator.ts` | Generates the CSP nonce. |
+| `src/settings/cliExecutable.ts` | Parses the `gakrcliProcessWrapper` setting, which may be a full command (`node /path/cli.mjs`, `npx gakrcli`) rather than a bare path. |
+| `src/mcp/mcpIdeServer.ts` | Serves IDE tools (diagnostics, code execution) over localhost and writes the `~/.gakrcli/ide/*.json` lockfile the CLI discovers. |
+| `webview/src/terminal/*` | The xterm.js surface: `TerminalApp`, keymap translation, theme sync. |
 
-### 2. Extension Host Layer
+## Session lifetime
 
-TypeScript code running in VS Code's extension host process. Key modules:
+The PTY lives in the extension host, not the webview. Collapsing the sidebar, switching views, or re-creating the webview never disturbs the running CLI — the webview replays the scrollback buffer on reattach. The CLI process is terminated only by an explicit restart or by extension deactivation.
 
-- **ProcessManager** — Spawns and manages the CLI child process (stdin/stdout NDJSON transport)
-- **PermissionHandler** — Routes permission checks, manages modes and session rules
-- **DiffHandler** — Routes file edits to DiffManager for diff-based approvals
-- **DiffManager** — Applies file edits directly (acceptEdits mode) or opens diff view
-- **AuthManager** — Manages provider credentials, builds environment for the CLI
-- **SessionManager** — Tracks conversation history, resume/fork support
-- **WebviewManager** — Bridge for webview-to-host IPC
-- **PermissionRules** — In-memory store for "Always Allow for Session" rules
+If the CLI exits on its own (`/exit`, a crash, an unconfigured provider), the manager marks the session `exited`, the host reports that state, and the webview shows an ended banner with a start button. Keystrokes are dropped from that point on rather than sent to a process that no longer exists.
 
-### 3. CLI Layer
+## Resize and replay
 
-The GakrCLI CLI runs as a child process. It handles:
+Both are deliberately debounced and size-aware:
 
-- Tool execution (Read, Write, Edit, Bash, Grep, etc.)
-- LLM provider routing and model selection
-- MCP server lifecycle
-- Slash command processing
-- Session persistence (JSONL transcripts)
+- A sidebar drag fires dozens of resize events per second and the CLI redraws its whole screen for each one, so the webview waits for the drag to settle, re-fits xterm once, and sends a single resize to the PTY.
+- The saved output is replayed at the width that produced it. Replaying at a different width re-wraps every line and leaves the screen full of broken copies of the transcript.
 
-Communication is via NDJSON (newline-delimited JSON) over stdin/stdout.
+## Trust boundary
 
-## Communication Protocol
-
-```
-Webview → Extension Host:  postMessage (typed messages)
-Extension Host → CLI:      stdin NDJSON (control_request, user_input)
-CLI → Extension Host:      stdout NDJSON (assistant_message, control_response)
-Extension Host → Webview:  postMessage (typed messages)
-```
-
-### Message Types
-
-**Webview → Host:**
-- `user_input` — User's chat prompt
-- `permission_response` — Tool approval/denial
-- `set_permission_mode` — Mode change
-- `set_model` / `set_provider` — Provider/model selection
-- `resume_session` / `delete_session` — Session management
-
-**Host → Webview:**
-- `assistant_message` — AI response with text and tool calls
-- `permission_request` — Tool approval prompt
-- `settings_state` — Current provider/model/mode state
-- `sessions_list` — Past conversation list
-- `runtime_status` — CLI process state (Starting/Active/Error)
-
-**CLI ↔ Host (NDJSON):**
-- `control_request` — Permission checks, settings queries
-- `control_response` — Permission decisions, settings data
-- `user_input` — Forwarded user prompts
-- `assistant_message` — AI response chunks
-
-## Permission System Architecture
-
-The permission system has 3 tiers:
-
-1. **Mode-based auto-approve** (fast path, no user interaction)
-2. **Session rules** (in-memory, per-session)
-3. **Interactive dialog** (user prompt)
-
-See [PERMISSIONS.md](PERMISSIONS.md) for the full flow.
-
-## Windows Compatibility
-
-On Windows, the extension resolves the CLI binary through `APPDATA`/`LOCALAPPDATA` npm paths and spawns Node.js directly (bypassing `cmd.exe`) to ensure reliable stdin piping. The `GAKR_DISABLE_HEAP_RELAUNCH=1` flag suppresses an extra process layer.
-
-## Key Design Decisions
-
-- **CLI is the source of truth**: Provider config, permissions, sessions — all live in the CLI. The extension is a pass-through UI.
-- **No workspaceState persistence for rules**: Session rules are in-memory only. Each restart starts fresh, preventing silent auto-approval carry-over.
-- **Diff as a first-class UI**: File edits open in VS Code's native diff editor, not inline replacements.
-- **MCP servers managed by CLI**: The extension forwards MCP commands to the CLI; the CLI handles server lifecycle.
-- **NDJSON transport**: Simple, line-based protocol replaces WebSocket for the extension-CLI bridge.
+The webview is the least trusted component. Inbound messages pass through `parseTerminalToHostMessage`, which drops anything unrecognised or malformed before it can reach the PTY. The HTML allows scripts by nonce only, with no `unsafe-eval` and no external origins.

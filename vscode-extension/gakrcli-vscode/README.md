@@ -18,7 +18,7 @@ OpenAI · Anthropic · Google Gemini · DeepSeek · Ollama · AWS Bedrock · Ver
 
 ## What is GakrCLI?
 
-GakrCLI is a **full-featured VS Code extension** that wraps the open-source [GakrCLI CLI](https://www.npmjs.com/package/@gakr-gakr/gakrcli) — an AI coding assistant that works with any LLM provider. The CLI handles all intelligence (tool use, provider routing, MCP, slash commands); the extension gives you a first-class editor experience: streaming chat panel, native diff viewer, @-mentions, session history, and more.
+GakrCLI is a **VS Code extension** that hosts the open-source [GakrCLI CLI](https://www.npmjs.com/package/@gakr-gakr/gakrcli) — an AI coding assistant that works with any LLM provider. The CLI handles all intelligence (tool use, provider routing, MCP, slash commands, permissions). The extension gives that CLI a real terminal in your sidebar, so the interface you already know from your shell works unchanged inside the editor.
 
 Unlike assistants locked to a single provider, GakrCLI lets you **bring your own model** — or switch between them mid-session.
 
@@ -26,22 +26,21 @@ Unlike assistants locked to a single provider, GakrCLI lets you **bring your own
 
 ## Features
 
-### Chat & Conversation
-- **Streaming chat panel** with markdown rendering and syntax-highlighted code blocks
-- **Tool-call visualization** — collapsible blocks showing what the AI reads, edits, and runs
-- **Session history** — browse, resume, or fork past conversations
-- **Stop / interrupt** generation at any time
-- **Conversation compacting** to manage token usage
+### A real terminal, not a reimplementation
+- **The GakrCLI TUI itself**, running in a real PTY inside VS Code — the same interface you get in your shell
+- **Full interactivity** — arrow-key menus, `Tab` completion, `Ctrl+C` interrupts, and full-screen redraws all work
+- **Session survives view changes** — collapsing the sidebar or switching views never disturbs the running CLI
+- **A toolbar for the basics** — New Conversation, Copy, Paste, and Reconnect, so the common actions do not need CLI keys
+- **No dead-end states** — when the CLI exits (`/exit`), the panel says so and `Enter` starts a fresh conversation
 
 ### Native VS Code Integration
-- **Diff viewer** — AI-proposed changes open in VS Code's built-in diff editor with Accept/Reject buttons
-- **@-mentions** — reference files, folders, symbols, and line ranges for context
-- **Status bar** with live provider/model info and token usage
-- **5 permission modes** — Default, Accept Edits, Plan, Bypass, Full Access
-- **Git worktree support** — parallel AI sessions on the same repo
+- **Editor-matching fonts** — the terminal follows `editor.fontFamily` unless you override it
+- **Live settings** — font size and scrollback changes apply without restarting the session
+- **IDE tools for the CLI** — the extension serves diagnostics and code execution over localhost, which the CLI discovers automatically
+- **One-click install prompt** when the CLI is missing from `PATH`
 
 ### Multi-Provider
-Switch providers on the fly via `/provider`, the provider badge, or environment variables:
+Provider setup belongs to the CLI. Switch with `/provider` or environment variables:
 
 | Provider | Setup |
 |---|---|
@@ -57,9 +56,8 @@ Switch providers on the fly via `/provider`, the provider badge, or environment 
 
 ### Developer Tools
 - **MCP (Model Context Protocol)** server integration
-- **Plugin manager** — install, update, manage MCP plugins
-- **Slash commands** — `/commit`, `/review`, `/diff`, `/resume`, `/compact`, `/mcp`, and more
-- **Onboarding walkthrough** for new users
+- **Slash commands** — `/provider`, `/model`, `/commit`, `/review`, `/diff`, `/resume`, `/compact`, `/mcp`, and more
+- **Everything the CLI does**, with no extension update required
 
 ---
 
@@ -110,17 +108,9 @@ Or use `/provider` interactively inside GakrCLI.
 
 ---
 
-## Permission Modes
+## Permissions
 
-| Mode | Behavior |
-|---|---|
-| **Default** | Standard behavior; prompts for dangerous operations |
-| **Accept Edits** | Auto-accepts file edit operations in the workspace |
-| **Plan** | Analysis only; tool execution is blocked |
-| **Bypass** | Skips normal permission prompts while preserving hard safety prompts |
-| **Full Access** | Skips normal and hard safety-check prompts |
-
-Change modes via the footer dropdown or the initial `gakrcli.initialPermissionMode` setting.
+Permission modes and rules belong to the CLI, so prompts appear in the terminal exactly as the CLI draws them. Answer them with normal keystrokes. See [Permissions](https://github.com/gajjalaashok75-UI/gakrcli-vscode/blob/main/docs/PERMISSIONS.md).
 
 ---
 
@@ -129,9 +119,10 @@ Change modes via the footer dropdown or the initial `gakrcli.initialPermissionMo
 | Action | macOS | Windows / Linux |
 |---|---|---|
 | Open / Focus GakrCLI | `Cmd+Escape` | `Ctrl+Escape` |
-| Open in new tab | `Cmd+Shift+Escape` | `Ctrl+Shift+Escape` |
-| Insert @-mention | `Alt+K` | `Alt+K` |
-| New conversation | `Cmd+N` (opt-in) | `Ctrl+N` (opt-in) |
+| New conversation | Toolbar or Command Palette | Toolbar or Command Palette |
+| Copy / paste | Toolbar, or `Cmd+C` / `Cmd+V` | Toolbar, or `Ctrl+C` / `Ctrl+V` |
+
+Everything else — completion, history, interrupts — is handled by the CLI's own keybindings inside the terminal.
 
 ---
 
@@ -156,23 +147,25 @@ Change modes via the footer dropdown or the initial `gakrcli.initialPermissionMo
 
 See [Configuration Reference](https://github.com/gajjalaashok75-UI/gakrcli-vscode/blob/main/docs/CONFIGURATION.md) for the full settings reference, or browse `gakrcli.*` settings in VS Code's Settings UI.
 
-Key settings: `gakrcli.selectedModel`, `gakrcli.initialPermissionMode`, `gakrcli.preferredLocation`, `gakrcli.autosave`, `gakrcli.environmentVariables`, `gakrcli.apiKey`, `gakrcli.baseUrl`.
+Key settings: `gakrcli.gakrcliProcessWrapper`, `gakrcli.terminalFontSize`, `gakrcli.terminalFontFamily`, `gakrcli.terminalScrollback`, `gakrcli.terminalHeapSizeMb`.
+
+Model choice, credentials, and permission modes are configured in the CLI, not in VS Code.
 
 ---
 
 ## Architecture
 
 ```
-Webview (React + Tailwind)     ← UI: chat panel, diff, mentions
-        │ postMessage
-Extension Host (TypeScript)    ← VS Code integration, permissions, sessions
-        │ stdin/stdout NDJSON
-GakrCLI CLI (child process)    ← Intelligence: tools, providers, MCP, plugins
+Webview (React + xterm.js)     ← renders PTY bytes, sends keystrokes
+        │ postMessage (nonce CSP)
+Extension Host (TypeScript)    ← owns the PTY, VS Code integration, IDE tools
+        │ node-pty
+GakrCLI CLI (child process)    ← Intelligence: tools, providers, MCP, permissions
         │ OpenAI Chat Completions API
 Any LLM provider               ← OpenAI / Anthropic / Gemini / Ollama / …
 ```
 
-The extension is deliberately thin — all provider logic, tool execution, MCP, and slash-commands live in the CLI. Upgrading the brain means `npm install -g @gakr-gakr/gakrcli@latest` with no VS Code reinstall.
+The extension is deliberately thin. It allocates a real terminal and forwards bytes, so every CLI feature works without an extension change. Upgrading the brain means `npm install -g @gakr-gakr/gakrcli@latest` with no VS Code reinstall.
 
 See [Architecture](https://github.com/gajjalaashok75-UI/gakrcli-vscode/blob/main/docs/ARCHITECTURE.md) for details.
 

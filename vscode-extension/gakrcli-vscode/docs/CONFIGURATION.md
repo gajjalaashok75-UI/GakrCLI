@@ -1,81 +1,27 @@
 # Configuration Reference
 
-GakrCLI settings are in VS Code's settings under `gakrcli.*`. Open Settings (`Ctrl+,`) and search for "GakrCLI" to browse them.
-
-## General Settings
+All settings live under `gakrcli.*`. Open Settings (`Ctrl+,`) and search "GakrCLI".
 
 | Setting | Type | Default | Description |
 |---|---|---|---|
-| `gakrcli.selectedProvider` | string | `"auto"` | The AI provider. `"auto"` means "don't override — use the CLI's own config." |
-| `gakrcli.selectedModel` | string | `"default"` | The AI model to use. |
-| `gakrcli.apiKey` | string | `""` | API key for the selected provider. |
-| `gakrcli.baseUrl` | string | `""` | Base URL for the provider (for custom/OpenAI-compatible endpoints). |
-| `gakrcli.environmentVariables` | array | `[]` | Environment variables to set when launching the CLI. Array of `{ name, value }` objects. |
+| `gakrcli.gakrcliProcessWrapper` | string | `""` | Full command used to launch the CLI. Empty means `gakrcli` from `PATH`. Accepts arguments, e.g. `node /path/to/bin/gakrcli` or `npx gakrcli`. |
+| `gakrcli.terminalHeapSizeMb` | number | `8192` | Node old-space heap size, in MB, for the CLI process. |
+| `gakrcli.terminalFontSize` | number | `12` | Terminal font size in pixels. |
+| `gakrcli.terminalFontFamily` | string | `""` | Terminal font family. Empty follows `editor.fontFamily`. |
+| `gakrcli.terminalScrollback` | number | `10000` | Lines of scrollback kept in the terminal buffer. |
 
-## Permission Settings
-
-| Setting | Type | Default | Description |
-|---|---|---|---|
-| `gakrcli.initialPermissionMode` | enum | `"default"` | Initial permission mode for new conversations. Options: `default`, `acceptEdits`, `plan`, `bypassPermissions`, `fullAccess`. |
-| `gakrcli.allowDangerouslySkipPermissions` | boolean | `false` | Allow Bypass and Full Access modes. Recommended only for sandboxes with no internet access. |
-
-## UI Settings
-
-| Setting | Type | Default | Description |
-|---|---|---|---|
-| `gakrcli.preferredLocation` | enum | `"panel"` | Where GakrCLI opens: `"sidebar"` (right sidebar) or `"panel"` (new tab). Auto-updates when you move the panel. |
-| `gakrcli.useTerminal` | boolean | `false` | Launch GakrCLI in a terminal instead of the webview UI. |
-| `gakrcli.useCtrlEnterToSend` | boolean | `false` | Require `Ctrl+Enter` to send prompts. When enabled, `Enter` creates new lines. |
-| `gakrcli.hideOnboarding` | boolean | `false` | Hide the onboarding checklist. |
-| `gakrcli.enableNewConversationShortcut` | boolean | `false` | Enable `Ctrl+N` / `Cmd+N` to start a new conversation when GakrCLI is focused. |
-
-## Editor Integration
-
-| Setting | Type | Default | Description |
-|---|---|---|---|
-| `gakrcli.autosave` | boolean | `true` | Automatically save files before the AI reads or writes them. |
-| `gakrcli.respectGitIgnore` | boolean | `true` | Respect `.gitignore` patterns when performing file searches. |
-| `gakrcli.usePythonEnvironment` | boolean | `true` | Auto-activate the workspace Python environment. Requires the VS Code Python extension. |
-
-## Advanced Settings
-
-| Setting | Type | Default | Description |
-|---|---|---|---|
-| `gakrcli.disableLoginPrompt` | boolean | `false` | Never prompt for login/authentication. Use when auth is handled externally. |
-| `gakrcli.gakrcliProcessWrapper` | string | `""` | Custom executable path to launch the CLI process. |
-| `gakrcli.useTerminal` | boolean | `false` | Launch in terminal mode. |
-
-## Example settings.json
+## Example
 
 ```json
 {
-  "gakrcli.selectedProvider": "openai",
-  "gakrcli.selectedModel": "gpt-4o",
-  "gakrcli.apiKey": "sk-...",
-  "gakrcli.initialPermissionMode": "acceptEdits",
-  "gakrcli.preferredLocation": "panel",
-  "gakrcli.autosave": true,
-  "gakrcli.useCtrlEnterToSend": false
+  "gakrcli.gakrcliProcessWrapper": "node /home/me/gakrcli/bin/gakrcli",
+  "gakrcli.terminalFontSize": 13,
+  "gakrcli.terminalFontFamily": "JetBrains Mono",
+  "gakrcli.terminalScrollback": 20000,
+  "gakrcli.terminalHeapSizeMb": 4096
 }
 ```
 
-## Environment Variables
+## Settings that are not here
 
-The CLI also respects these environment variables (set in your shell profile or via `gakrcli.environmentVariables`):
-
-| Variable | Purpose |
-|---|---|
-| `OPENAI_API_KEY` | OpenAI provider API key |
-| `OPENAI_MODEL` | OpenAI model name |
-| `OPENAI_BASE_URL` | Custom OpenAI-compatible base URL |
-| `ANTHROPIC_API_KEY` | Anthropic provider API key |
-| `GOOGLE_API_KEY` | Google Gemini API key |
-| `GEMINI_MODEL` | Gemini model name |
-| `GAKR_CODE_USE_OPENAI` | Force OpenAI provider |
-| `GAKR_CODE_USE_GEMINI` | Force Gemini provider |
-| `GAKR_CODE_USE_BEDROCK` | Force AWS Bedrock provider |
-| `AWS_REGION` | AWS region for Bedrock |
-
-## CLI Settings File
-
-The CLI has its own settings at `~/.gakrcli/settings.json` and `~/.gakrcli/settings.local.json`. These are managed by the CLI itself, but the extension can sync certain values (like provider and model). See the [GakrCLI documentation](https://github.com/gajjalaashok75-UI/gakrcli) for CLI-specific settings.
+Model choice, provider credentials, permission modes, and MCP servers are configured **in the CLI**, not in VS Code. Use the CLI's own slash commands (`/provider`, `/model`, `/permissions`) or its config files. The extension deliberately does not duplicate them — a second copy would drift from the CLI's actual behaviour.

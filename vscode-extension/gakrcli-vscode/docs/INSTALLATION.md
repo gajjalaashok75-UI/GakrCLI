@@ -26,7 +26,7 @@ code --install-extension gakr-gakr.gakrcli-vscode
 Download the latest `.vsix` from the [Releases page](https://github.com/gajjalaashok75-UI/gakrcli-vscode/releases):
 
 ```bash
-code --install-extension gakrcli-vscode-1.0.0.vsix
+code --install-extension gakrcli-vscode-1.5.0.vsix
 ```
 
 ## Quick Setup
@@ -62,11 +62,11 @@ export OPENAI_MODEL=llama3
 
 - Press `Ctrl+Escape` (Windows/Linux) or `Cmd+Escape` (macOS)
 - Click the GakrCLI icon in the Activity Bar
-- Or run `GakrCLI: Open in New Tab` from the Command Palette
+- Or run `GakrCLI: Focus Terminal` from the Command Palette
 
 ## Verify Installation
 
-Open GakrCLI and type a prompt. If the CLI is properly installed and a provider is configured, you should see a streaming response.
+Open GakrCLI and type a prompt. If the CLI is properly installed, the GakrCLI TUI renders in the sidebar and answers — exactly as it does in a shell. If the panel instead shows "GakrCLI is not installed", the CLI is not on your `PATH`; see the troubleshooting section below.
 
 ## Troubleshooting
 
@@ -81,8 +81,8 @@ gakrcli --version
 
 ### "Not logged in" or provider errors
 
-Configure a provider via `/provider` in the chat or set the appropriate environment variables. See [USAGE.md](USAGE.md#provider-setup) for provider-specific setup.
+Configure a provider via `/provider` in the terminal or set the appropriate environment variables. See [USAGE.md](USAGE.md) for how the view behaves, and the [CLI documentation](https://www.npmjs.com/package/@gakr-gakr/gakrcli) for provider-specific setup.
 
 ### Extension fails to start
 
-Check the GakrCLI output channel: run `GakrCLI: Show Logs` from the Command Palette. Common issues include missing CLI, provider configuration, or Windows path resolution (see [ARCHITECTURE.md](ARCHITECTURE.md#windows-compatibility)).
+Check the GakrCLI output channel: run `GakrCLI: Show Logs` from the Command Palette. The log shows CLI detection, the resolved executable, and the exact launch command, which is where Windows path problems surface (see [ARCHITECTURE.md](ARCHITECTURE.md)).

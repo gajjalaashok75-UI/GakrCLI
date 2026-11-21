@@ -1,149 +1,70 @@
 # Usage Guide
 
-## Opening GakrCLI
+## Opening the terminal
+
+The GakrCLI view lives in the sidebar. Open it from the Activity Bar, or:
 
 | Method | Action |
 |---|---|
-| Keyboard | `Ctrl+Escape` (Win/Linux) / `Cmd+Escape` (macOS) |
+| Command Palette | `GakrCLI: Focus Terminal` |
+| Keyboard | `Ctrl+Escape` (`Cmd+Escape` on macOS) |
 | Activity Bar | Click the GakrCLI icon |
-| Command Palette | `GakrCLI: Open in New Tab` |
 
-If `gakrcli.useTerminal` is enabled, the keyboard shortcut opens a terminal instead.
+On VS Code 1.106+ the view opens in the **secondary sidebar**; older versions use the Activity Bar.
 
-## Chat Basics
+## What you are looking at
 
-Type a prompt in the input box and press Enter. The AI responds in the chat panel with streaming output.
+The view is the GakrCLI CLI itself, running in a real PTY. Everything the CLI does in a terminal works here unchanged: the prompt, slash commands, provider selection, tool approvals, plan mode, and MCP servers. The extension does not re-implement any of it.
 
-- **@-mentions**: Type `@` to reference files, folders, symbols, or line ranges for context
-- **Slash commands**: Type `/` to browse available commands
-- **Stop**: Click the stop button to interrupt generation
-- **New conversation**: `GakrCLI: New Conversation` from Command Palette (or `Ctrl+N` with setting enabled)
+Because it is a real TTY, keyboard shortcuts behave as the CLI expects — arrow keys navigate menus, `Tab` completes, `Ctrl+C` interrupts, and full-screen redraws work.
 
-## Provider Setup
+## Toolbar
 
-Use `/provider` in the chat to configure providers interactively, or set environment variables:
+The view has four buttons above the terminal:
 
-### OpenAI
-
-```bash
-export OPENAI_API_KEY=sk-...
-export OPENAI_MODEL=gpt-4o
-```
-
-### Anthropic
-
-```bash
-export ANTHROPIC_API_KEY=sk-ant-...
-```
-
-Or use Claude Code OAuth if already signed in.
-
-### Google Gemini
-
-```bash
-export GOOGLE_API_KEY=AIza-...
-export GEMINI_MODEL=gemini-2.0-flash
-```
-
-### Ollama (Local)
-
-```bash
-ollama serve
-export OPENAI_BASE_URL=http://localhost:11434/v1
-export OPENAI_MODEL=llama3
-```
-
-### AWS Bedrock
-
-```bash
-export AWS_REGION=us-east-1
-```
-
-Uses standard AWS credential chain (env vars, `~/.aws/credentials`, IAM role).
-
-### Custom / OpenAI-compatible
-
-```bash
-export OPENAI_BASE_URL=https://api.deepseek.com/v1
-export OPENAI_MODEL=deepseek-chat
-```
-
-Works with DeepSeek, Together AI, Fireworks, OpenRouter, and any OpenAI-compatible endpoint.
-
-## Permission Modes
-
-The permission mode controls which tools the AI can execute without prompting. Set it via the footer dropdown or the `gakrcli.initialPermissionMode` setting.
-
-| Mode | Behavior |
+| Button | What it does |
 |---|---|
-| **Default** | Standard behavior; prompts for dangerous operations |
-| **Accept Edits** | Auto-accepts file edit operations in the workspace |
-| **Plan** | Analysis only; tool execution is blocked |
-| **Bypass** | Skips normal permission prompts while preserving hard safety prompts |
-| **Full Access** | Skips normal permission prompts and hard safety-check prompts |
+| **New Conversation** | Starts a fresh CLI process, discarding the current conversation. Confirms first. Reads **Start** when no CLI is running. |
+| **Copy** | Copies the current selection to the clipboard. |
+| **Paste** | Pastes the clipboard into the CLI at the cursor. `Ctrl+V` / `Cmd+V` works too. |
+| **Reconnect** | Reattaches to the running session and replays its output, for when the panel looks frozen or empty. |
 
-### Permission Dialog
+## Keeping a session alive
 
-When the AI requests to use a tool (e.g., Read, Write, Bash), a permission dialog appears with these options:
+The PTY is owned by the extension host, not the webview. Collapsing the sidebar, switching views, or reloading the webview leaves the CLI running. When the view comes back, the scrollback buffer is replayed so you see where you left off.
 
-1. **Yes** — Allow this one time
-2. **Yes, allow all during this session** — Always allow this tool for the current session
-3. **Yes, and enable Full Access for this session** — Allow this tool and switch to Full Access mode
-4. **No, provide reason** — Deny with a custom reason sent to the AI
-5. **No** — Deny without explanation
+## Starting a new conversation
 
-See [PERMISSIONS.md](PERMISSIONS.md) for the detailed permission architecture.
+**New Conversation** terminates the current CLI process and starts a fresh one, after a confirmation prompt. Use it to start over, to clear a stuck session, or after changing the CLI executable. The same action is available as `GakrCLI: Restart Terminal Session` in the Command Palette.
 
-## Slash Commands
+When the CLI exits on its own — for example after `/exit` — the panel shows `Session ended (code N)` with a **Start a new conversation** button, and `Enter` starts a new conversation. Keystrokes are dropped at that point because there is no process left to receive them. The CLI prints a `gakrcli --resume <id>` hint on exit; copy it from the terminal to resume that session from a shell.
 
-| Command | Description |
-|---|---|
-| `/help` | Show all available commands |
-| `/provider` | Set up and switch LLM providers |
-| `/model` | Switch between models for the current provider |
-| `/compact` | Compact conversation context to save tokens |
-| `/resume` | Browse and resume past sessions |
-| `/diff` | Show current git diff |
-| `/commit` | Create a git commit with AI-generated message |
-| `/review` | Review code, a diff, or a PR |
-| `/mcp` | Manage MCP servers |
-| `/plugins` | Manage GakrCLI plugins |
-| `/fast` | Toggle Fast mode (cached system prompts) |
-| `/repomap` | Generate a repository structure map |
+## Resizing
 
-## Keyboard Shortcuts
+Resizing the panel or the sidebar re-fits the terminal and tells the CLI once, after you stop dragging, so it redraws a single time instead of once per pixel.
 
-| Action | macOS | Windows / Linux |
+## Fonts and scrollback
+
+The terminal follows your `editor.fontFamily` unless you override it:
+
+| Setting | Default | Meaning |
 |---|---|---|
-| Open / Focus GakrCLI | `Cmd+Escape` | `Ctrl+Escape` |
-| Open in new tab | `Cmd+Shift+Escape` | `Ctrl+Shift+Escape` |
-| Insert @-mention | `Alt+K` | `Alt+K` |
-| Insert @-mention from context | `Cmd+Alt+K` | `Ctrl+Alt+K` |
-| New conversation | `Cmd+N` (opt-in) | `Ctrl+N` (opt-in) |
+| `gakrcli.terminalFontSize` | `12` | Terminal font size in pixels |
+| `gakrcli.terminalFontFamily` | `""` | Font family; empty follows the editor |
+| `gakrcli.terminalScrollback` | `10000` | Lines of scrollback retained |
 
-Enable the new conversation shortcut via `gakrcli.enableNewConversationShortcut`.
+Changes apply live, without restarting the session.
 
-## Diff Viewer
+## Installing the CLI
 
-When the AI proposes file edits, they open in VS Code's native diff viewer:
-- **Accept**: Click the checkmark in the editor title bar or run `GakrCLI: Accept Proposed Changes`
-- **Reject**: Click the X or run `GakrCLI: Reject Proposed Changes`
+The extension needs the `gakrcli` CLI on your `PATH`. If it is missing, activation shows a notification with the install command. The terminal view also detects this and offers the same command.
 
-In **Accept Edits**, **Bypass**, or **Full Access** modes, file edits are auto-approved without diff review.
+If you run the CLI from a source checkout or a custom path, point the extension at it:
 
-## Session Management
+```json
+{
+  "gakrcli.gakrcliProcessWrapper": "node /path/to/gakrcli/bin/gakrcli"
+}
+```
 
-- **Resume**: Use `/resume` or click the Past Conversations button to browse and resume sessions
-- **Fork**: Resume a session as a new conversation
-- **Refresh**: Click the Refresh button to restart the CLI while preserving the current session
-- **Logs**: Run `GakrCLI: Show Logs` from the Command Palette
-
-## MCP Servers
-
-Manage MCP (Model Context Protocol) servers via `/mcp` or the Plugins panel. GakrCLI supports:
-- **STDIO servers** — Local process-based MCP servers
-- **Streamable HTTP servers** — Remote MCP servers
-
-## Walkthrough
-
-If this is your first time, run `GakrCLI: Open Walkthrough` from the Command Palette for a guided tour.
+The setting accepts a full command, not just a path, so wrappers like `npx gakrcli` work too.

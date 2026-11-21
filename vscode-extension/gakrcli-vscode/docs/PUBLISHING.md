@@ -35,18 +35,18 @@ This builds both the extension host (`esbuild`) and webview UI (`vite`). Verify 
 npm run package
 ```
 
-This runs `npx @vscode/vsce package --no-dependencies` and creates `gakrcli-vscode-<version>.vsix`.
+This runs `npx @vscode/vsce package` and creates `gakrcli-vscode-<version>.vsix`.
 
-**Note**: `--no-dependencies` is used because the SDK dependency is bundled at build time, not installed separately.
+**Note**: `node-pty` is the only runtime dependency, and it must be packaged — it is a native module that cannot be bundled by esbuild. Everything else (React, xterm.js, TypeScript) is either bundled into `dist/` or excluded by `.vscodeignore`, so the VSIX stays small.
 
 ### 3. Verify the VSIX
 
 ```bash
 # Check contents
-unzip -l gakrcli-vscode-1.0.0.vsix
+unzip -l gakrcli-vscode-1.5.0.vsix
 
 # Install locally to test
-code --install-extension gakrcli-vscode-1.0.0.vsix
+code --install-extension gakrcli-vscode-1.5.0.vsix
 ```
 
 ### 4. Publish
@@ -60,14 +60,14 @@ npx @vscode/vsce publish
 
 ```bash
 # Create release and upload VSIX
-gh release create v1.0.0 gakrcli-vscode-1.0.0.vsix \
-  --title "v1.0.0" \
+gh release create v1.5.0 gakrcli-vscode-1.5.0.vsix \
+  --title "v1.5.0" \
   --notes "Release notes here"
 ```
 
 ## Version Bumping
 
-Update the `version` field in `package.json` before publishing. Follow [semver](https://semver.org/):
+Run `npm version <x.y.z> --no-git-tag-version` before publishing; it updates `package.json` and `package-lock.json` together, then add a matching entry to `CHANGELOG.md`. Follow [semver](https://semver.org/):
 
 - **Patch** (`1.0.0` → `1.0.1`): Bug fixes
 - **Minor** (`1.0.0` → `1.1.0`): New features, backward compatible
@@ -75,13 +75,11 @@ Update the `version` field in `package.json` before publishing. Follow [semver](
 
 ## CI/CD Publishing
 
-### GitHub Actions
-
-The repository includes a publish workflow. On tag push (`v*`), it:
+The repository does **not** currently commit a publish workflow, so publishing is manual (steps 1–5 above). If you add one, the usual shape is a `v*` tag trigger that:
 
 1. Builds the extension
 2. Packages the `.vsix`
-3. Publishes to VS Code Marketplace
+3. Publishes to VS Code Marketplace with a `VSCE_PAT` secret
 4. Creates a GitHub Release with the `.vsix` attached
 
 ## Troubleshooting
