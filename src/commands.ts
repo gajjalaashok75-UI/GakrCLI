@@ -334,8 +334,6 @@ export const INTERNAL_ONLY_COMMANDS = [
   onboarding,
   share,
   teleport,
-  tui,
-  tuiNonInteractive,
   antTrace,
   perfIssue,
   env,
@@ -488,6 +486,8 @@ const COMMANDS = memoize((): Command[] => [
   todos,
   ...(workflowsCmd ? [workflowsCmd] : []),
   ...(torch ? [torch] : []),
+  tui,
+  tuiNonInteractive,
   ...(process.env.USER_TYPE === 'ant' && !process.env.IS_DEMO
     ? INTERNAL_ONLY_COMMANDS
     : []),
