@@ -98,6 +98,14 @@ Ensure the CLI is installed: `npm install -g @gakr-gakr/gakrcli`. The extension 
 - Verify the publisher name matches `package.json`'s `publisher` field
 - Check for marketplace naming conflicts
 
+### "The provided icon image exceeds the maximum allowed file size of 1024 KB"
+
+The marketplace rejects an icon larger than 1 MB, independently of the VSIX size. `resources/gakrcli-logo.png` is kept at 512×512 (~300 KB), which is well inside the limit. To re-derive it from a larger source:
+
+```bash
+python -c "from PIL import Image; Image.open('resources/gakrcli-logo.png').resize((512, 512), Image.LANCZOS).save('resources/gakrcli-logo.png', format='PNG', optimize=True)"
+```
+
 ### VSIX size concerns
 
 The `.vsix` includes the bundled webview (JS + CSS). If size is a concern:
