@@ -32,6 +32,7 @@ import { collapseReadSearchGroups } from '../utils/collapseReadSearch.js';
 import { collapseTeammateShutdowns } from '../utils/collapseTeammateShutdowns.js';
 import { getGlobalConfig } from '../utils/config.js';
 import { isEnvTruthy } from '../utils/envUtils.js';
+import { assembleFocusRows, selectFocusView, unseenDividerIndex } from '../utils/focusView.js';
 import { isFullscreenEnvEnabled } from '../utils/fullscreen.js';
 import { applyGrouping, type MessageWithoutProgress } from '../utils/groupToolUses.js';
 import {
@@ -267,6 +268,8 @@ type Props = {
   streamingText?: string | null;
   /** When true, only show Brief tool output (hide everything else) */
   isBriefOnly?: boolean;
+  /** Fullscreen focus view: show only the latest prompt, a tool summary and the final response. */
+  isFocusView?: boolean;
   /** Fullscreen-mode "─── N new ───" divider. Renders before the first
    *  renderableMessage derived from firstUnseenUuid (matched by the 24-char
    *  prefix that deriveUUID preserves). */
@@ -392,6 +395,7 @@ const MessagesImpl = ({
   streamingThinking,
   streamingText,
   isBriefOnly = false,
+  isFocusView = false,
   unseenDivider,
   scrollRef,
   trackStickyPrompt,
@@ -585,11 +589,28 @@ const MessagesImpl = ({
             : messagesToShowNotTruncated
         : messagesToShowNotTruncated;
 
-    const messagesToShow = shouldTruncate
-      ? briefFiltered.slice(-MAX_MESSAGES_TO_SHOW_IN_TRANSCRIPT_MODE)
-      : briefFiltered;
+    // Focus view runs after the brief tier and before truncation and grouping,
+    // and never in the ctrl+o transcript, which stays unfiltered.
+    const focusFiltered =
+      isFocusView && !isTranscriptMode
+        ? assembleFocusRows(
+            selectFocusView(briefFiltered as Parameters<typeof selectFocusView>[0], {
+              isLoading,
+              replyToolNames: new Set(dropTextToolNames),
+              syntheticToolUseIds: new Set(
+                syntheticStreamingToolUseMessages.flatMap(m =>
+                  m.message.content.flatMap(b => (b.type === 'tool_use' ? [b.id] : [])),
+                ),
+              ),
+            }),
+          )
+        : briefFiltered;
 
-    const hasTruncatedMessages = shouldTruncate && briefFiltered.length > MAX_MESSAGES_TO_SHOW_IN_TRANSCRIPT_MODE;
+    const messagesToShow = shouldTruncate
+      ? focusFiltered.slice(-MAX_MESSAGES_TO_SHOW_IN_TRANSCRIPT_MODE)
+      : focusFiltered;
+
+    const hasTruncatedMessages = shouldTruncate && focusFiltered.length > MAX_MESSAGES_TO_SHOW_IN_TRANSCRIPT_MODE;
 
     const { messages: groupedMessages } = applyGrouping(messagesToShow as MessageWithoutProgress[], tools, verbose);
 
@@ -668,6 +689,8 @@ const MessagesImpl = ({
     shouldTruncate,
     tools,
     isBriefOnly,
+    isFocusView,
+    isLoading,
   ]);
 
   // Cheap slice — only runs when scroll range or slice config changes.
@@ -702,12 +725,31 @@ const MessagesImpl = ({
     const prefix = unseenDivider?.firstUnseenUuid.slice(0, 24);
     for (let i = 0; i < renderableMessages.length; i++) {
       const m = renderableMessages[i];
-      if (dIdx === -1 && prefix && m.uuid.slice(0, 24) === prefix) dIdx = i;
+      // Focus marker/summary rows derive their uuid from the boundary
+      // prompt and would otherwise steal an unseen prompt's position.
+      if (
+        dIdx === -1 &&
+        prefix &&
+        m.uuid.slice(0, 24) === prefix &&
+        !(m.type === 'system' && (m.subtype === 'focus_marker' || m.subtype === 'focus_summary'))
+      ) {
+        dIdx = i;
+      }
       if (sIdx === -1 && cursor && m.uuid === cursor.uuid) sIdx = i;
       if (dIdx !== -1 && sIdx !== -1) break;
     }
+    if (dIdx === -1 && prefix && isFocusView) {
+      // Focus view can hide the first unseen row; anchor on the first
+      // rendered row at or after it in the full list.
+      dIdx = unseenDividerIndex(
+        renderableMessages,
+        normalizedMessages,
+        unseenDivider!.firstUnseenUuid,
+        isFocusView,
+      );
+    }
     return { dividerBeforeIndex: dIdx, selectedIdx: sIdx };
-  }, [unseenDivider, cursor, renderableMessages]);
+  }, [unseenDivider, cursor, renderableMessages, isFocusView, normalizedMessages]);
 
   // Fullscreen: click a message to toggle verbose rendering for it. Keyed by
   // tool_use_id where available so a tool_use and its tool_result (separate
@@ -948,6 +990,7 @@ const MessagesImpl = ({
             scanElement={scanElement}
             setPositions={setPositions}
             extractSearchText={extractSearchText}
+            rekeyOnChange={isFocusView}
           />
         </InVirtualListContext.Provider>
       ) : (
@@ -1097,7 +1140,9 @@ export function shouldRenderStatically(
     case 'system': {
       // api errors always render dynamically, since we hide
       // them as soon as we see another non-error message.
-      return message.subtype !== 'api_error';
+      // The focus summary updates in place under a stable uuid, so it must
+      // keep re-rendering.
+      return message.subtype !== 'api_error' && message.subtype !== 'focus_summary';
     }
     case 'grouped_tool_use': {
       const allResolved = message.messages.every(msg => {
