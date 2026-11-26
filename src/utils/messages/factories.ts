@@ -200,6 +200,7 @@ export function createUserMessage({
   isVirtual,
   isCompactSummary,
   isCollapseSummary,
+  isLocalNotice,
   summarizeMetadata,
   toolUseResult,
   isAgentStepLimitToolResult,
@@ -217,6 +218,7 @@ export function createUserMessage({
   isVirtual?: boolean
   isCompactSummary?: boolean
   isCollapseSummary?: boolean
+  isLocalNotice?: boolean
   toolUseResult?: unknown // Matches tool's `Output` type
   isAgentStepLimitToolResult?: boolean
   /** MCP protocol metadata to pass through to SDK consumers (never sent to model) */
@@ -255,6 +257,7 @@ export function createUserMessage({
     isVirtual,
     isCompactSummary,
     isCollapseSummary,
+    isLocalNotice,
     summarizeMetadata,
     uuid: (uuid as UUID | undefined) || randomUUID(),
     timestamp: timestamp ?? new Date().toISOString(),

@@ -17,7 +17,7 @@
 import { createHash } from 'crypto'
 import { userInfo } from 'os'
 import { getOauthConfig } from 'src/constants/oauth.js'
-import { getGakrCLIConfigHomeDir } from '../envUtils.js'
+import { getGakrCLIConfigHomeDir, resolveGakrCLIConfigHomeDir } from '../envUtils.js'
 import type { SecureStorageData } from './index.js'
 
 // Suffix distinguishing the OAuth credentials keychain entry from the legacy
@@ -33,8 +33,14 @@ export const CREDENTIALS_SERVICE_SUFFIX = '-credentials'
 export function getSecureStorageServiceName(
   serviceSuffix: string = '',
 ): string {
-  const configDir = getGakrCLIConfigHomeDir()
-  const isDefaultDir = !process.env.GAKR_CONFIG_DIR
+  // GAKR_CONFIG_DIR wins over the test override: a session that hands its
+  // own config dir to the process must address that dir's vault entry, even
+  // while tests pin a default home.
+  const configDirEnv = process.env.GAKR_CONFIG_DIR
+  const configDir = configDirEnv
+    ? resolveGakrCLIConfigHomeDir({ configDirEnv })
+    : getGakrCLIConfigHomeDir()
+  const isDefaultDir = !configDirEnv
 
   // Use a hash of the config dir path to create a unique but stable suffix
   // Only add suffix for non-default directories to maintain backwards compatibility
