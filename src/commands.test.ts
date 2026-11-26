@@ -41,6 +41,10 @@ describe('builtInCommandNames', () => {
     expect(builtInCommandNames()).toContain('commit-message')
   })
 
+  test('includes the focus command', () => {
+    expect(builtInCommandNames()).toContain('focus')
+  })
+
   test('includes the request-size diagnostic command', () => {
     expect(builtInCommandNames()).toContain('request-size')
   })
