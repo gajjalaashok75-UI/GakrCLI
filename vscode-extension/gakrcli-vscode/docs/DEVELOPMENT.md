@@ -6,6 +6,7 @@
 - npm
 - VS Code
 - GakrCLI root checkout (for CLI integration)
+- Git for Windows (only needed to run the PTY tests on Windows)
 
 ## Setup
 
@@ -48,6 +49,8 @@ npm run lint             # ESLint over src/ and webview/src/
 npm test              # Run test suite
 npm run test:watch    # Watch mode
 ```
+
+The PTY tests drive a real terminal, so they need a POSIX shell: `/bin/sh` on Linux and macOS, or the `bash.exe` that ships with Git for Windows. Without one the PTY suites are skipped rather than failed, and output assertions ignore the escape sequences ConPTY emits.
 
 ## Project Structure
 

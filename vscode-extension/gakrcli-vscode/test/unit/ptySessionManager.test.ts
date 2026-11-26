@@ -1,12 +1,34 @@
 import { describe, it, expect, afterEach } from 'vitest';
+import { existsSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { PtySessionManager } from '../../src/terminal/ptySessionManager';
 import type { CliLaunchSpec } from '../../src/terminal/cliLaunch';
 
+/**
+ * These tests drive a real PTY, so they need a POSIX shell. Linux and macOS
+ * always have one at /bin/sh; stock Windows does not, so fall back to the
+ * shell Git for Windows ships. Without either, the suite is skipped rather
+ * than failing on a host that cannot run it.
+ */
+const WINDOWS_POSIX_SHELLS = [
+  'C:/Program Files/Git/bin/bash.exe',
+  'C:/Program Files/Git/usr/bin/bash.exe',
+  'C:/Program Files (x86)/Git/bin/bash.exe',
+];
+
+const shellPath =
+  process.platform === 'win32'
+    ? WINDOWS_POSIX_SHELLS.find((candidate) => existsSync(candidate))
+    : '/bin/sh';
+
+/** /tmp is a POSIX path; node-pty needs a real directory on Windows. */
+const cwd = process.platform === 'win32' ? tmpdir() : '/tmp';
+
 const shell = (script: string): CliLaunchSpec => ({
-  file: '/bin/sh',
+  file: shellPath ?? '/bin/sh',
   args: ['-c', script],
   env: { ...process.env, TERM: 'xterm-256color' } as NodeJS.ProcessEnv,
-  cwd: '/tmp',
+  cwd,
 });
 
 function waitFor(
@@ -28,7 +50,7 @@ function waitFor(
   });
 }
 
-describe('PtySessionManager', () => {
+describe.skipIf(!shellPath)('PtySessionManager', () => {
   let manager: PtySessionManager | undefined;
 
   afterEach(() => {
@@ -42,7 +64,7 @@ describe('PtySessionManager', () => {
       onData: (_id, data) => chunks.push(data),
     });
 
-    const session = manager.createSession('/tmp', 80, 24, shell('echo PTY_HELLO'));
+    const session = manager.createSession(cwd, 80, 24, shell('echo PTY_HELLO'));
     expect(session.state).toBe('running');
 
     await waitFor(() => chunks.join('').includes('PTY_HELLO'));
@@ -55,7 +77,7 @@ describe('PtySessionManager', () => {
       onExit: (id, code) => exits.push({ id, code }),
     });
 
-    const session = manager.createSession('/tmp', 80, 24, shell('exit 7'));
+    const session = manager.createSession(cwd, 80, 24, shell('exit 7'));
     await waitFor(() => exits.length === 1);
 
     expect(exits[0].code).toBe(7);
@@ -70,7 +92,7 @@ describe('PtySessionManager', () => {
 
     // `read` blocks until the manager writes a line into the PTY.
     const session = manager.createSession(
-      '/tmp',
+      cwd,
       80,
       24,
       shell('read line; echo "GOT:$line"'),
@@ -90,7 +112,7 @@ describe('PtySessionManager', () => {
     });
 
     const session = manager.createSession(
-      '/tmp',
+      cwd,
       80,
       24,
       shell('sleep 0.3; stty size'),
@@ -107,7 +129,7 @@ describe('PtySessionManager', () => {
 
   it('ignores redundant resizes', () => {
     manager = new PtySessionManager();
-    const session = manager.createSession('/tmp', 80, 24, shell('sleep 5'));
+    const session = manager.createSession(cwd, 80, 24, shell('sleep 5'));
 
     expect(manager.resize(session.id, 80, 24)).toBe(false);
     expect(manager.resize(session.id, 100, 30)).toBe(true);
@@ -119,7 +141,7 @@ describe('PtySessionManager', () => {
       onData: (_id, data) => chunks.push(data),
     });
 
-    const session = manager.createSession('/tmp', 80, 24, shell('echo BUFFERED_LINE'));
+    const session = manager.createSession(cwd, 80, 24, shell('echo BUFFERED_LINE'));
     await waitFor(() => chunks.join('').includes('BUFFERED_LINE'));
 
     // A fresh webview gets the same bytes from the host-owned buffer.
@@ -129,7 +151,7 @@ describe('PtySessionManager', () => {
   it('keeps the buffer bounded', async () => {
     manager = new PtySessionManager({ bufferLimit: 200 });
     const session = manager.createSession(
-      '/tmp',
+      cwd,
       80,
       24,
       shell('printf "x%.0s" $(seq 1 5000); sleep 0.2'),
@@ -142,8 +164,8 @@ describe('PtySessionManager', () => {
 
   it('keeps sessions isolated by id', async () => {
     manager = new PtySessionManager();
-    const first = manager.createSession('/tmp', 80, 24, shell('sleep 5'));
-    const second = manager.createSession('/tmp', 80, 24, shell('sleep 5'));
+    const first = manager.createSession(cwd, 80, 24, shell('sleep 5'));
+    const second = manager.createSession(cwd, 80, 24, shell('sleep 5'));
 
     expect(first.id).not.toBe(second.id);
     expect(manager.size).toBe(2);
@@ -161,23 +183,30 @@ describe('PtySessionManager', () => {
       onExit: (_id, code) => exits.push(code),
     });
 
-    // node-pty starts a process even for a missing path and exits 1; the view
-    // provider guards this by resolving the executable before spawning.
-    const session = manager.createSession('/tmp', 80, 24, {
+    // POSIX: node-pty starts a process even for a missing path and exits 1.
+    // Windows: ConPTY refuses to start it and node-pty throws, which the
+    // manager reports through onError. Either way the view provider guards
+    // this by resolving the executable before spawning.
+    const session = manager.createSession(cwd, 80, 24, {
       file: '/nonexistent/definitely-not-a-binary',
       args: [],
       env: process.env as NodeJS.ProcessEnv,
-      cwd: '/tmp',
+      cwd,
     });
 
-    expect(errors).toHaveLength(0);
     await waitFor(() => manager!.getSession(session.id)?.state === 'exited');
-    expect(exits[0]).toBe(1);
+    if (process.platform === 'win32') {
+      expect(errors).toHaveLength(1);
+      expect(exits).toHaveLength(0);
+    } else {
+      expect(errors).toHaveLength(0);
+      expect(exits[0]).toBe(1);
+    }
   });
 
   it('refuses writes to a session that has exited', async () => {
     manager = new PtySessionManager();
-    const session = manager.createSession('/tmp', 80, 24, shell('exit 0'));
+    const session = manager.createSession(cwd, 80, 24, shell('exit 0'));
 
     await waitFor(() => manager!.getSession(session.id)?.state === 'exited');
     expect(manager.write(session.id, 'ignored')).toBe(false);
@@ -185,7 +214,7 @@ describe('PtySessionManager', () => {
 
   it('kills the process when a session is disposed', async () => {
     manager = new PtySessionManager();
-    const session = manager.createSession('/tmp', 80, 24, shell('sleep 30'));
+    const session = manager.createSession(cwd, 80, 24, shell('sleep 30'));
 
     manager.disposeSession(session.id);
     expect(manager.getSession(session.id)).toBeUndefined();
@@ -194,16 +223,16 @@ describe('PtySessionManager', () => {
 
   it('disposes every session at once', () => {
     manager = new PtySessionManager();
-    manager.createSession('/tmp', 80, 24, shell('sleep 30'));
-    manager.createSession('/tmp', 80, 24, shell('sleep 30'));
+    manager.createSession(cwd, 80, 24, shell('sleep 30'));
+    manager.createSession(cwd, 80, 24, shell('sleep 30'));
 
     manager.dispose();
     expect(manager.size).toBe(0);
-    expect(() => manager!.createSession('/tmp')).toThrow(/disposed/);
+    expect(() => manager!.createSession(cwd)).toThrow(/disposed/);
   });
 });
 
-describe('PtySessionManager (Phase 2 lifecycle)', () => {
+describe.skipIf(!shellPath)('PtySessionManager (Phase 2 lifecycle)', () => {
   let manager: PtySessionManager | undefined;
 
   afterEach(() => {
@@ -218,7 +247,7 @@ describe('PtySessionManager (Phase 2 lifecycle)', () => {
       flushIntervalMs: 16,
     });
     const session = manager.createSession(
-      '/tmp',
+      cwd,
       80,
       24,
       shell('for i in $(seq 1 200); do printf "line-%s\\n" "$i"; done'),
@@ -240,14 +269,22 @@ describe('PtySessionManager (Phase 2 lifecycle)', () => {
       flushIntervalMs: 5,
     });
     manager.createSession(
-      '/tmp',
+      cwd,
       80,
       24,
       shell('printf "A"; sleep 0.05; printf "B"; sleep 0.05; printf "C"'),
     );
 
-    await waitFor(() => chunks.join('').includes('C'));
-    expect(chunks.join('').replace(/[^ABC]/g, '')).toBe('ABC');
+    // ConPTY prepends escape sequences (including an OSC title with the shell
+    // path) that contain A/B/C, so strip them before waiting or comparing.
+    const plain = (): string =>
+      chunks
+        .join('')
+        .replace(/\u001b\][^\u0007]*\u0007/g, '')
+        .replace(/\u001b\[[0-9;?]*[a-zA-Z]/g, '');
+
+    await waitFor(() => plain().replace(/[^ABC]/g, '') === 'ABC');
+    expect(plain().replace(/[^ABC]/g, '')).toBe('ABC');
   });
 
   it('reports the exit code and signal once', async () => {
@@ -255,7 +292,7 @@ describe('PtySessionManager (Phase 2 lifecycle)', () => {
     manager = new PtySessionManager({
       onExit: (_id, exitCode, signal) => exits.push({ code: exitCode, signal }),
     });
-    const session = manager.createSession('/tmp', 80, 24, shell('exit 7'));
+    const session = manager.createSession(cwd, 80, 24, shell('exit 7'));
 
     await waitFor(() => exits.length > 0);
     expect(exits).toHaveLength(1);
@@ -270,7 +307,7 @@ describe('PtySessionManager (Phase 2 lifecycle)', () => {
       onExit: () => order.push('exit'),
       flushIntervalMs: 50,
     });
-    manager.createSession('/tmp', 80, 24, shell('printf "bye"; exit 0'));
+    manager.createSession(cwd, 80, 24, shell('printf "bye"; exit 0'));
 
     await waitFor(() => order.includes('exit'));
     expect(order.indexOf('data')).toBeLessThan(order.indexOf('exit'));
@@ -278,7 +315,7 @@ describe('PtySessionManager (Phase 2 lifecycle)', () => {
 
   it('removes the session and its process on disposeSession', async () => {
     manager = new PtySessionManager();
-    const session = manager.createSession('/tmp', 80, 24, shell('sleep 60'));
+    const session = manager.createSession(cwd, 80, 24, shell('sleep 60'));
     await waitFor(() => manager?.getSession(session.id)?.state === 'running');
     const pid = manager.getSession(session.id)?.pty?.pid;
 
@@ -286,7 +323,9 @@ describe('PtySessionManager (Phase 2 lifecycle)', () => {
     expect(manager.getSession(session.id)).toBeUndefined();
     expect(manager.size).toBe(0);
 
-    if (pid !== undefined) {
+    // ConPTY reports pid 0, which process.kill treats as the current process
+    // group, so there is no per-process liveness check to make there.
+    if (pid !== undefined && pid > 0) {
       await waitFor(() => {
         try {
           process.kill(pid, 0);
@@ -300,10 +339,18 @@ describe('PtySessionManager (Phase 2 lifecycle)', () => {
 
   it('clears scrollback without killing the process', async () => {
     manager = new PtySessionManager({ onData: () => undefined });
-    const session = manager.createSession('/tmp', 80, 24, shell('sleep 60'));
+    // `read` keeps the shell alive and answering; ConPTY does not echo writes
+    // for a child that never reads stdin, so the output must come from the
+    // shell itself.
+    const session = manager.createSession(
+      cwd,
+      80,
+      24,
+      shell('while read line; do echo "seen:$line"; done'),
+    );
     await waitFor(() => manager?.getSession(session.id)?.state === 'running');
-    manager.write(session.id, 'echo hello\r');
-    await waitFor(() => (manager?.getBuffer(session.id) ?? '').includes('hello'));
+    manager.write(session.id, 'hello\r');
+    await waitFor(() => (manager?.getBuffer(session.id) ?? '').includes('seen:hello'));
 
     manager.clearBuffer(session.id);
     expect(manager.getBuffer(session.id)).toBe('');
@@ -312,7 +359,7 @@ describe('PtySessionManager (Phase 2 lifecycle)', () => {
 
   it('ignores writes and resizes for an exited session', async () => {
     manager = new PtySessionManager();
-    const session = manager.createSession('/tmp', 80, 24, shell('exit 0'));
+    const session = manager.createSession(cwd, 80, 24, shell('exit 0'));
     await waitFor(() => manager?.getSession(session.id)?.state === 'exited');
 
     expect(manager.write(session.id, 'x')).toBe(false);
@@ -327,7 +374,7 @@ describe('PtySessionManager (Phase 2 lifecycle)', () => {
 
   it('tracks the last requested size', async () => {
     manager = new PtySessionManager();
-    const session = manager.createSession('/tmp', 80, 24, shell('sleep 60'));
+    const session = manager.createSession(cwd, 80, 24, shell('sleep 60'));
     await waitFor(() => manager?.getSession(session.id)?.state === 'running');
 
     expect(manager.resize(session.id, 120, 40)).toBe(true);
@@ -339,7 +386,7 @@ describe('PtySessionManager (Phase 2 lifecycle)', () => {
 
   it('clamps nonsensical resize values', async () => {
     manager = new PtySessionManager();
-    const session = manager.createSession('/tmp', 80, 24, shell('sleep 60'));
+    const session = manager.createSession(cwd, 80, 24, shell('sleep 60'));
     await waitFor(() => manager?.getSession(session.id)?.state === 'running');
 
     expect(manager.resize(session.id, 0, 0)).toBe(true);
@@ -349,34 +396,42 @@ describe('PtySessionManager (Phase 2 lifecycle)', () => {
 
   it('disposes every session on manager dispose', async () => {
     const local = new PtySessionManager();
-    const a = local.createSession('/tmp', 80, 24, shell('sleep 60'));
+    const a = local.createSession(cwd, 80, 24, shell('sleep 60'));
     await waitFor(() => local.getSession(a.id)?.state === 'running');
     local.dispose();
     expect(local.size).toBe(0);
-    expect(() => local.createSession('/tmp')).toThrow(/disposed/);
+    expect(() => local.createSession(cwd)).toThrow(/disposed/);
   });
 
-  // node-pty does not throw for a missing binary: it starts and exits with
-  // code 1. This is why callers must resolve the executable before spawning.
-  it('reports a missing binary as a non-zero exit, not a throw', async () => {
+  // On POSIX node-pty does not throw for a missing binary: it starts and exits
+  // with code 1. On Windows ConPTY rejects it synchronously, so the manager
+  // reports onError instead. This is why callers must resolve the executable
+  // before spawning.
+  it('reports a missing binary without throwing', async () => {
     const exits: number[] = [];
+    const errors: Error[] = [];
     manager = new PtySessionManager({
       onExit: (_id, exitCode) => exits.push(exitCode),
+      onError: (_id, error) => errors.push(error),
     });
-    const session = manager.createSession('/tmp', 80, 24, {
+    const session = manager.createSession(cwd, 80, 24, {
       file: '/nonexistent/definitely-not-here',
       args: [],
       env: process.env,
-      cwd: '/tmp',
+      cwd,
     });
     await waitFor(() => manager?.getSession(session.id)?.state === 'exited');
-    expect(exits).toEqual([1]);
+    if (process.platform === 'win32') {
+      expect(errors).toHaveLength(1);
+    } else {
+      expect(exits).toEqual([1]);
+    }
   });
 
   it('bounds stored scrollback to the configured limit', async () => {
     manager = new PtySessionManager({ bufferLimit: 256, onData: () => undefined });
     const session = manager.createSession(
-      '/tmp',
+      cwd,
       80,
       24,
       shell('for i in $(seq 1 100); do printf "abcdefghij"; done'),

@@ -42,11 +42,13 @@ This runs `npx @vscode/vsce package` and creates `gakrcli-vscode-<version>.vsix`
 ### 3. Verify the VSIX
 
 ```bash
+VERSION=$(node -p "require('./package.json').version")
+
 # Check contents
-unzip -l gakrcli-vscode-1.5.0.vsix
+unzip -l "gakrcli-vscode-$VERSION.vsix"
 
 # Install locally to test
-code --install-extension gakrcli-vscode-1.5.0.vsix
+code --install-extension "gakrcli-vscode-$VERSION.vsix"
 ```
 
 ### 4. Publish
@@ -59,9 +61,11 @@ npx @vscode/vsce publish
 ### 5. Create a GitHub Release
 
 ```bash
+VERSION=$(node -p "require('./package.json').version")
+
 # Create release and upload VSIX
-gh release create v1.5.0 gakrcli-vscode-1.5.0.vsix \
-  --title "v1.5.0" \
+gh release create "v$VERSION" "gakrcli-vscode-$VERSION.vsix" \
+  --title "v$VERSION" \
   --notes "Release notes here"
 ```
 

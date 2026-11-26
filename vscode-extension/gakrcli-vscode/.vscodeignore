@@ -8,10 +8,11 @@ webview/vite.config.ts
 webview/tsconfig.json
 test/**
 docs/**
+references/**
 .github/**
 .vscode/**
 .freebuff/**
-test_cmd.ps1
+*.zip
 .gakrcli/**
 .gakrcli-profile.json
 .eslintrc.json
@@ -22,7 +23,9 @@ esbuild.config.mjs
 vitest.config.ts
 package-lock.json
 **/*.map
-dist/sdk.mjs
+# Vite's HTML output is a build intermediate; the view provider writes its own
+# nonce-CSP document and only loads terminal.js and terminal.css.
+dist/webview/terminal.html
 **/*.vsix
 *.vsix
 node_modules/**/.env
@@ -36,6 +39,15 @@ node_modules/**/tests/**
 node_modules/**/__tests__/**
 node_modules/**/*.map
 node_modules/**/*.pdb
+# node-pty ships sources and build inputs that are only needed to compile it;
+# the packaged prebuilt binaries under prebuilds/ and build/Release/ are enough.
+node_modules/node-pty/src/**
+node_modules/node-pty/third_party/**
+node_modules/node-pty/scripts/**
+node_modules/node-pty/binding.gyp
+node_modules/node-pty/**/*.cc
+node_modules/node-pty/**/*.h
+node_modules/node-pty/node_modules/**
 node_modules/bun/**
 node_modules/@oven/**
 node_modules/typescript/**

@@ -2,7 +2,7 @@
 
 All notable changes to GakrCLI VS Code are documented here.
 
-## [1.5.0] - 2026-11-21
+## [1.5.0] - 2026-11-26
 
 ### Fixed — terminal reliability
 
@@ -14,10 +14,14 @@ All notable changes to GakrCLI VS Code are documented here.
 - **False "CLI unavailable" warning.** `gakrcli --version` takes ~7s warm and can exceed the old 10s probe timeout on a cold start; the timeout is now 30s, and a resolved executable is never reported as missing.
 - **View registration race.** Disposing a re-created view could remove the new one from the provider map, leaving it unresponsive.
 - **Stale sessions could be driven.** A resize from a replaced webview could reach the new PTY, and output that arrived before `init` was written and then replayed again.
+- **Disposing a terminal could kill the extension host.** ConPTY reports `pid: 0` for its sessions, and the SIGKILL escalation after the grace period signalled that pid. `process.kill(0, …)` targets the current process group, so the escalation took the host down instead of the terminal. The escalation now skips any non-positive pid. Regression test: `test/unit/ptySessionPidGuard.test.ts`.
+- **The PTY test suite only ran on POSIX.** The tests hardcoded `/bin/sh` and `/tmp`, so all 19 real-PTY cases failed on Windows. They now resolve a POSIX shell (Linux/macOS `/bin/sh`, Git for Windows `bash.exe` on Windows), spawn in `os.tmpdir()`, and assert the platform-specific behaviour of a missing binary (Windows throws, POSIX exits 1). Output comparisons strip ConPTY's escape sequences, which contain the shell path.
 
 ### Changed
 
 - **Documentation re-checked against the terminal-only extension**: every `.md` file, including the removed `Open in New Tab` command reference, dangling anchors, and the `--no-dependencies` packaging note.
+- **VSIX slimmed:** `.vscodeignore` now drops `references/`, the stale packaging zip, and node-pty's compile-only inputs (`src/`, `third_party/`, `scripts/`, `binding.gyp`, `node-addon-api`). Only the prebuilt binaries ship.
+- **Removed `test_cmd.ps1`**, a one-line placeholder that was committed by mistake.
 
 ## [1.1.0] - 2026-11-14
 

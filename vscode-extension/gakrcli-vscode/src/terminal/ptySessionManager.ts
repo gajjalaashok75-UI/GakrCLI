@@ -293,7 +293,10 @@ export class PtySessionManager {
     } catch {
       // Already dead.
     }
-    if (this.killGraceMs <= 0 || pid === undefined) {
+    // A non-positive pid has no process to escalate to. ConPTY reports pid 0,
+    // and signalling 0 targets the current process group, which would kill
+    // the extension host instead of the terminal.
+    if (this.killGraceMs <= 0 || typeof pid !== 'number' || pid <= 0) {
       return;
     }
     // If the process is still alive after the grace period, force it down.
