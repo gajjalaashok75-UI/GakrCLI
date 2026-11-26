@@ -259,3 +259,31 @@ cross-repo failures. Always mirror the `test` script's ignore flags, or pass
 the flags explicitly. Also note `tests/sdk/package-consumer-types.test.ts` and
 `stub-leak-detect.test.ts` require a build artifact and fail on a clean
 checkout — that is pre-existing, not a regression.
+
+### Test gotcha: sanitized-env failures in sandboxes
+
+`execFileNoThrowWithCwd` calls `sanitizeEnvironment()`, which rejects values
+containing newlines. A sandbox shell that exports a multi-line `PS1` or
+`PROMPT_COMMAND` therefore makes every child process return
+`{ code: 1, stdout: '' }` — tests that shell out fail with no useful message and
+look like logic bugs. Clear the variables before running tests:
+
+```bash
+env -u PS1 -u PROMPT_COMMAND bun test --path-ignore-patterns="references/**"
+```
+
+### Known interaction: mock.module leaks between test files
+
+Bun's `mock.module` is process-wide and `afterAll` restoration in one file
+overwrites another file's mocks. Two symptoms, both pre-existing and unrelated
+to any single change:
+
+- `src/services/mcp/auth.refreshLock.test.ts` + `src/entrypoints/sdk/mcpNeedsAuth.test.ts`
+  in one process → the two `THE HOST FLOW ...` XAA tests time out at 30s. Each
+  file alone is green (64 and 143 tests).
+- `src/services/mcp/channelNotification.test.ts` + `src/entrypoints/sdk/v2.sessionEnvTurn.test.ts`
+  → the `OAuth identity follows scoped and ambient environments` cases fail with
+  `fake-ci-token` instead of the expected token.
+
+Run these files in separate processes (or separate shards), and do not read
+these failures as regressions.
