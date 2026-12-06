@@ -11,7 +11,10 @@ import {
   createFileStateCacheWithSizeLimit,
   READ_FILE_STATE_CACHE_SIZE,
 } from '../../utils/fileStateCache.js'
-import { createUserMessage } from '../../utils/messages.js'
+import { createAssistantMessage, createUserMessage } from '../../utils/messages.js'
+import { snapshotEnv } from '../../test/envSnapshot.js'
+import { createToolFixture } from '../../test/toolFixtures.js'
+import { z } from 'zod/v4'
 import { QueryLifecycleOperationTracker } from '../../utils/queryLifecycle.js'
 import {
   resetSettingsCache,
@@ -115,6 +118,113 @@ describe('runAgent provider routing', () => {
     expect(parentContext.options.mainLoopModel).toBe('parent-model')
     expect(parentContext.options.providerOverride).toBeUndefined()
     expect(parentContext.getAppState().mainLoopModel).toBe('parent-model')
+  })
+
+  // GakrCLI only re-exposes the Agent tool to subagents for USER_TYPE=ant
+  // (see ALL_AGENT_DISALLOWED_TOOLS), so a wildcard child grant keeps REPL but
+  // never the Agent tool. Upstream's fork exposes it for every wildcard grant.
+  test('matches the REPL Agent binding to the direct child grant', async () => {
+    const restoreEnv = snapshotEnv(['GAKR_CODE_SIMPLE'], { clear: true })
+    try {
+      const { AgentTool } = await import('./AgentTool.js')
+      const { REPLTool } = await import('../REPLTool/REPLTool.js')
+      const runAgent = await importRunAgent()
+      const stop = new Error('stop after capturing child context')
+      let childContext: ToolUseContext | undefined
+      const iterator = runAgent({
+        agentDefinition: {
+          ...createAgentDefinition(),
+          tools: ['REPL', 'Agent'],
+        },
+        promptMessages: [createUserMessage({ content: 'inspect tool bindings' })],
+        toolUseContext: createToolUseContext('parent-model'),
+        canUseTool: async () => ({ behavior: 'allow' }),
+        isAsync: false,
+        querySource: 'agent:builtin:general-purpose',
+        availableTools: [AgentTool, REPLTool],
+        onCacheSafeParams: params => {
+          childContext = params.toolUseContext
+          throw stop
+        },
+      })
+
+      await expect(iterator.next()).rejects.toBe(stop)
+      if (!childContext) throw new Error('Expected the resolved child context')
+      expect(childContext.options.tools).toContain(REPLTool)
+      const result = await REPLTool.call(
+        { code: 'return typeof Agent' },
+        childContext,
+        async () => ({ behavior: 'allow' }),
+        createAssistantMessage({ content: [] }),
+        undefined,
+      )
+      expect(result.data).toMatchObject({
+        status: 'completed',
+        result: 'undefined',
+      })
+    } finally {
+      restoreEnv()
+    }
+  })
+
+  test.each([
+    ['direct Read', ['Read'], ['Read'], ['Read'], undefined, true, false],
+    ['wildcard', ['*'], ['Read'], ['REPL'], ['Read'], true, false],
+    ['empty parent grant', ['*'], [], ['REPL'], [], true, false],
+    ['narrower child grant', ['REPL', 'Write'], ['Read'], ['REPL'], [], true, false],
+    ['direct Write outside the parent grant', ['Write'], ['Read'], [], undefined, true, false],
+    ['nested direct Read', ['Read'], ['Read'], ['Read'], undefined, false, false],
+    ['nested direct Write outside the parent grant', ['Write'], ['Read'], [], undefined, false, false],
+    ['nested direct Read denied by policy', ['Read'], ['Read'], [], undefined, false, true],
+  ] as const)('resolves the foreground fork tool grant for %s', async (
+    _name, childGrant, parentGrant, expectedTools, expectedPrimitives,
+    hasRefresh, denyRead,
+  ) => {
+    const { REPLTool } = await import('../REPLTool/REPLTool.js')
+    const { getForkedCommandToolPool } = await import('./runAgent.js')
+    const read = createToolFixture(z.object({}), { name: 'Read' })
+    const write = createToolFixture(z.object({}), { name: 'Write' })
+    const refreshTools = mock(() => ({ tools: [read, write] }))
+    const parent = createToolUseContext('parent-model')
+    parent.options.tools = [REPLTool]
+    if (hasRefresh) parent.options.refreshTools = refreshTools
+    parent.options.replPrimitiveToolNames = parentGrant
+    if (denyRead) {
+      const state = parent.getAppState()
+      parent.getAppState = () => ({
+        ...state,
+        toolPermissionContext: {
+          ...state.toolPermissionContext,
+          alwaysDenyRules: { session: ['Read'] },
+        },
+      })
+    }
+    const agentDefinition = { ...createAgentDefinition(), tools: [...childGrant] }
+    const runAgent = await importRunAgent()
+    const stop = new Error('stop after capturing child context')
+    let childOptions: ToolUseContext['options'] | undefined
+    const iterator = runAgent({
+      agentDefinition,
+      promptMessages: [createUserMessage({ content: 'Inspect the selected tool pool' })],
+      toolUseContext: parent,
+      canUseTool: async () => ({ behavior: 'allow' }),
+      isAsync: false,
+      querySource: 'agent:custom',
+      ...getForkedCommandToolPool(agentDefinition, parent),
+      onCacheSafeParams: params => {
+        childOptions = params.toolUseContext.options
+        throw stop
+      },
+    })
+
+    await expect(iterator.next()).rejects.toBe(stop)
+    expect(childOptions?.tools.map(tool => tool.name)).toEqual([...expectedTools])
+    expect(childOptions?.replPrimitiveToolNames).toEqual(expectedPrimitives)
+    if (hasRefresh && expectedTools[0] !== 'REPL') {
+      expect(refreshTools).toHaveBeenCalledWith({ forceDirectToolInventory: true })
+    } else {
+      expect(refreshTools).not.toHaveBeenCalled()
+    }
   })
 
   test('rejects disallowed routed models before building child context', async () => {

@@ -1561,6 +1561,7 @@ async function* queryLoop(
               agents: toolUseContext.options.agentDefinitions.activeAgents,
               allowedAgentTypes:
                 toolUseContext.options.agentDefinitions.allowedAgentTypes,
+              replPrimitiveToolNames: toolUseContext.options.replPrimitiveToolNames,
               hasAppendSystemPrompt:
                 !!toolUseContext.options.appendSystemPrompt,
               maxOutputTokensOverride: effectiveMaxOutputTokensOverride,
@@ -3060,21 +3061,27 @@ async function* queryLoop(
 
     // Refresh tools between turns so newly-connected MCP servers become available
     if (updatedToolUseContext.options.refreshTools) {
-      const refreshed = updatedToolUseContext.options.refreshTools()
-      const refreshedTools = 'tools' in refreshed ? refreshed.tools : refreshed
-      const refreshedClients =
-        ('mcpClients' in refreshed ? refreshed.mcpClients : undefined) ??
-        updatedToolUseContext.options.mcpClients
+      const {
+        tools: refreshedTools,
+        mcpClients: refreshedClients,
+        replPrimitiveToolNames: refreshedPrimitiveToolNames,
+      } = updatedToolUseContext.options.refreshTools()
       if (
         refreshedTools !== updatedToolUseContext.options.tools ||
-        refreshedClients !== updatedToolUseContext.options.mcpClients
+        refreshedClients !== updatedToolUseContext.options.mcpClients ||
+        refreshedPrimitiveToolNames !==
+          updatedToolUseContext.options.replPrimitiveToolNames
       ) {
         updatedToolUseContext = {
           ...updatedToolUseContext,
           options: {
             ...updatedToolUseContext.options,
             tools: refreshedTools,
-            mcpClients: refreshedClients,
+            mcpClients:
+              refreshedClients ?? updatedToolUseContext.options.mcpClients,
+            replPrimitiveToolNames:
+              refreshedPrimitiveToolNames ??
+              updatedToolUseContext.options.replPrimitiveToolNames,
           },
         }
       }

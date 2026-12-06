@@ -53,7 +53,8 @@ import { BackgroundHint } from '../BashTool/UI.js';
 import { FILE_READ_TOOL_NAME } from '../FileReadTool/prompt.js';
 import { spawnTeammate } from '../shared/spawnMultiAgent.js';
 import { setAgentColor } from './agentColorManager.js';
-import { agentToolResultSchema, classifyHandoffIfNeeded, emitTaskProgress, extractPartialResult, finalizeAgentTool, getLastToolUseName, runAsyncAgentLifecycle } from './agentToolUtils.js';
+import { agentToolResultSchema, classifyHandoffIfNeeded, emitTaskProgress, extractPartialResult, finalizeAgentTool, getLastToolUseName, resolveAgentTools, runAsyncAgentLifecycle } from './agentToolUtils.js';
+import { REPL_TOOL_NAME } from '../REPLTool/constants.js';
 import { GENERAL_PURPOSE_AGENT } from './built-in/generalPurposeAgent.js';
 import { isBuiltInAgentType } from './builtInAgents.js';
 import { AGENT_TOOL_NAME, LEGACY_AGENT_TOOL_NAME, ONE_SHOT_BUILTIN_AGENT_TYPES } from './constants.js';
@@ -662,11 +663,41 @@ export const AgentTool = buildTool({
     // permission mode, so they aren't affected by the parent's tool
     // restrictions. This is computed here so that runAgent doesn't need to
     // import from tools.ts (which would create a circular dependency).
+    const replInnerExecution = toolUseContext.replInnerExecution === true;
     const workerPermissionContext = {
       ...appState.toolPermissionContext,
       mode: selectedAgent.permissionMode ?? 'acceptEdits'
     };
-    const workerTools = assembleToolPool(workerPermissionContext, appState.mcp.tools);
+    const buildWorkerTools = (mcpTools: typeof appState.mcp.tools) => {
+      const pool = assembleToolPool(workerPermissionContext, mcpTools, {
+        forceDirectToolInventory:
+          shouldRunAsync ||
+          toolUseContext.options.isNonInteractiveSession ||
+          replInnerExecution,
+      });
+      const replTool = pool.find(tool => toolMatchesName(tool, REPL_TOOL_NAME));
+      return replTool &&
+        resolveAgentTools(selectedAgent, [replTool], shouldRunAsync).resolvedTools
+          .length === 0
+        ? assembleToolPool(workerPermissionContext, mcpTools, {
+            forceDirectToolInventory: true,
+          })
+        : pool;
+    };
+    let workerMcpTools = appState.mcp.tools;
+    let workerTools = buildWorkerTools(workerMcpTools);
+    const getMcpInventory = toolUseContext.options.mcpInventory?.get;
+    const refreshAvailableTools =
+      !isForkPath && getMcpInventory
+        ? () => {
+            const inventory = getMcpInventory();
+            if (inventory.tools !== workerMcpTools) {
+              workerMcpTools = inventory.tools;
+              workerTools = buildWorkerTools(workerMcpTools);
+            }
+            return { tools: workerTools, mcpClients: inventory.clients };
+          }
+        : undefined;
 
     // Create a stable agent ID early so it can be used for worktree slug
     const earlyAgentId = createAgentId();
@@ -729,6 +760,7 @@ export const AgentTool = buildTool({
         systemPrompt: asSystemPrompt(enhancedSystemPrompt)
       } : undefined,
       availableTools: isForkPath ? filterParentToolsForFork(toolUseContext.options.tools) : workerTools,
+      refreshAvailableTools,
       // Pass parent conversation when the fork-subagent path needs full
       // context. useExactTools inherits thinkingConfig (runAgent.ts:624).
       forkContextMessages: isForkPath ? toolUseContext.messages : undefined,

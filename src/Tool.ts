@@ -214,18 +214,12 @@ export type ToolUseContext = {
     appendSystemPrompt?: string
     /** Override querySource for analytics tracking */
     querySource?: QuerySource
-    /**
-     * Optional callback to get the latest tools (e.g., after MCP servers
-     * connect mid-query). Return the pool alone, or the pool plus the clients
-     * it came from so a caller can publish a reconnect to both at once.
-     */
-    refreshTools?: (options?: { forceDirectToolInventory?: boolean }) =>
-      | Tools
-      | {
-          tools: Tools
-          mcpClients?: MCPServerConnection[]
-          replPrimitiveToolNames?: readonly string[]
-        }
+    /** Refresh the visible pool and its Code Mode primitive contract together. */
+    refreshTools?: (options?: { forceDirectToolInventory?: boolean }) => {
+      tools: Tools
+      mcpClients?: MCPServerConnection[]
+      replPrimitiveToolNames?: readonly string[]
+    }
     /** Per-agent provider override from agentRouting config */
     providerOverride?: { model: string; baseURL: string; apiKey: string }
     /** Primitive tool names the current session contract permits inside Code Mode. */
