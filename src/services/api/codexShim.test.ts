@@ -1482,3 +1482,49 @@ describe('convertSystemPrompt', () => {
     )
   })
 })
+describe('Codex stream error events', () => {
+  test('throws on a bare SSE error event instead of ending the stream silently', async () => {
+    const text = [
+      'event: error',
+      'data: {"type":"error","code":"server_error","message":"upstream exploded"}',
+      '',
+      '',
+    ].join('\n')
+    await expect(collectStreamEventTypes(text)).rejects.toThrow(
+      'upstream exploded',
+    )
+  })
+
+  test('throws on a data-only error frame with a nested error object', async () => {
+    const text = [
+      'data: {"type":"error","error":{"message":"rate limited"}}',
+      '',
+      '',
+    ].join('\n')
+    await expect(collectStreamEventTypes(text)).rejects.toThrow('rate limited')
+  })
+
+  test('preserves the diagnostic from a named error event with a response envelope', async () => {
+    const text = [
+      'event: error',
+      'data: {"response":{"error":{"message":"nested provider diagnostic"}}}',
+      '',
+      '',
+    ].join('\n')
+    await expect(collectStreamEventTypes(text)).rejects.toThrow(
+      'nested provider diagnostic',
+    )
+  })
+
+  test('skips an empty top-level message in a named error event', async () => {
+    const text = [
+      'event: error',
+      'data: {"message":"","response":{"error":{"message":"nested provider diagnostic"}}}',
+      '',
+      '',
+    ].join('\n')
+    await expect(collectStreamEventTypes(text)).rejects.toThrow(
+      'nested provider diagnostic',
+    )
+  })
+})
