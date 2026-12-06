@@ -122,7 +122,10 @@ export type SetToolJSXFn = (
 ) => void
 
 // Import tool permission types from centralized location to break import cycles
-import type { ToolPermissionRulesBySource } from './types/permissions.js'
+import type {
+  PermissionRule,
+  ToolPermissionRulesBySource,
+} from './types/permissions.js'
 
 // Re-export for backwards compatibility
 export type { ToolPermissionRulesBySource }
@@ -133,6 +136,8 @@ export type ToolPermissionContext = DeepImmutable<{
   additionalWorkingDirectories: Map<string, AdditionalWorkingDirectory>
   alwaysAllowRules: ToolPermissionRulesBySource
   alwaysDenyRules: ToolPermissionRulesBySource
+  /** Request-local denies that permission updates must not persist. */
+  workspaceDenyRules?: readonly PermissionRule[]
   alwaysAskRules: ToolPermissionRulesBySource
   isBypassPermissionsModeAvailable: boolean
   isAutoModeAvailable?: boolean
@@ -164,6 +169,20 @@ export type CompactProgressEvent =
   | { type: 'compact_end' }
   | { type: 'compact_progress'; ratio: number }
 
+/**
+ * Shared foreground-agent concurrency budget for one foreground REPL script
+ * invocation. Acquisition never queues: workers hold their slot while their own
+ * nested spawns run, so a blocking acquire could deadlock. Exactly one release
+ * per successful acquire.
+ */
+export type ReplAgentConcurrencyBudget = {
+  readonly cap: number
+  /** Throws when the cap is already saturated; never blocks. */
+  tryAcquire(): void
+  /** Exact release of a previously acquired slot. */
+  release(): void
+}
+
 export type ToolUseContext = {
   options: {
     commands: Command[]
@@ -174,6 +193,14 @@ export type ToolUseContext = {
     thinkingConfig: ThinkingConfig
     mcpClients: MCPServerConnection[]
     mcpResources: Record<string, ServerResource[]>
+    /**
+     * Host-owned MCP inventory, shared with delegated agents so a nested agent
+     * sees the same servers and can request sign-in for one that needs it.
+     */
+    mcpInventory?: {
+      get: () => Pick<AppState['mcp'], 'clients' | 'tools'>
+      requireAuthentication: (client: MCPServerConnection) => void
+    }
     isNonInteractiveSession: boolean
     /** Whether unresolved agent permission requests can reach a parent prompt. */
     canShowPermissionPrompts?: boolean
@@ -187,10 +214,22 @@ export type ToolUseContext = {
     appendSystemPrompt?: string
     /** Override querySource for analytics tracking */
     querySource?: QuerySource
-    /** Optional callback to get the latest tools (e.g., after MCP servers connect mid-query) */
-    refreshTools?: () => Tools
+    /**
+     * Optional callback to get the latest tools (e.g., after MCP servers
+     * connect mid-query). Return the pool alone, or the pool plus the clients
+     * it came from so a caller can publish a reconnect to both at once.
+     */
+    refreshTools?: (options?: { forceDirectToolInventory?: boolean }) =>
+      | Tools
+      | {
+          tools: Tools
+          mcpClients?: MCPServerConnection[]
+          replPrimitiveToolNames?: readonly string[]
+        }
     /** Per-agent provider override from agentRouting config */
     providerOverride?: { model: string; baseURL: string; apiKey: string }
+    /** Primitive tool names the current session contract permits inside Code Mode. */
+    replPrimitiveToolNames?: readonly string[]
     /**
      * @internal TEST-ONLY ESCAPE HATCH. MUST remain undefined in production.
      *
@@ -208,6 +247,12 @@ export type ToolUseContext = {
   /** Cancels work attached to discarded tool results, independently of sibling failures. */
   toolResultAbortSignal?: AbortSignal
   abortController: AbortController
+  /** True for canonical tool calls scoped inside a foreground REPL script. */
+  replInnerExecution?: boolean
+  /** Human prompt clock for the foreground REPL script that owns this call. */
+  replPromptWaitTracker?: { begin(): void; end(): void }
+  /** Shared foreground-agent concurrency budget for the owning REPL script. */
+  replAgentConcurrencyBudget?: ReplAgentConcurrencyBudget
   readFileState: FileStateCache
   getAppState(): AppState
   /** Returns untransformed root state when this context belongs to an agent. */

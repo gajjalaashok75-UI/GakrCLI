@@ -77,6 +77,10 @@ const isBackgroundTasksDisabled =
 // eslint-disable-next-line custom-rules/no-process-env-top-level -- Intentional: schema must be defined at module load
 isEnvTruthy(process.env.GAKR_CODE_DISABLE_BACKGROUND_TASKS);
 
+export function requiresBackgroundAgentExecution(backgroundRequested: boolean, forceSync: boolean): boolean {
+  return backgroundRequested && !forceSync && !isBackgroundTasksDisabled;
+}
+
 // Auto-background agent tasks after this many ms (0 = disabled)
 // Enabled by env var OR GrowthBook gate (checked lazily since GB may not be ready at module load)
 function getAutoBackgroundMs(): number {

@@ -233,4 +233,7 @@ export const INTENTIONALLY_BUNDLED: string[] = [
   'graphology-metrics',
   // Tokenizer for repo map token budgeting
   'js-tiktoken',
+  // QuickJS WASM runtime for the code-mode REPL
+  'quickjs-emscripten-core',
+  '@jitl/quickjs-singlefile-mjs-release-sync',
 ]

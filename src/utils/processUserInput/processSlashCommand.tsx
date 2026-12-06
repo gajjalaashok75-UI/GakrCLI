@@ -142,7 +142,12 @@ async function executeForkedSlashCommand(command: CommandBase & PromptCommand, a
         if (!s.mcp.clients.some(c => c.type === 'pending')) break;
         await sleep(MCP_SETTLE_POLL_MS);
       }
-      const freshTools = context.options.refreshTools?.() ?? context.options.tools;
+      const refreshed = context.options.refreshTools?.();
+      const freshTools = refreshed === undefined
+        ? context.options.tools
+        : 'tools' in refreshed
+          ? refreshed.tools
+          : refreshed;
       const agentMessages: Message[] = [];
       for await (const message of runAgent({
         agentDefinition,

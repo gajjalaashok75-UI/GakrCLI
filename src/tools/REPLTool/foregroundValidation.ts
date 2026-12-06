@@ -1,0 +1,21 @@
+import type { Tool } from '../../Tool.js'
+
+export function validateReplForegroundOnlyInput(tool: Pick<Tool, 'name' | 'isMcp'>, input: unknown): void {
+  if (typeof input !== 'object' || input === null || Array.isArray(input)) return
+  const record = input as Record<string, unknown>
+  // Test the value, not key presence: the zod 3.25 build materializes optional
+  // keys as `undefined`, so `in` would reject every Bash call.
+  if (
+    record.run_in_background !== undefined &&
+    !(tool.isMcp && record.run_in_background === false)
+  ) {
+    throw new Error(`${tool.name} run_in_background is unavailable inside REPL foreground scripts`)
+  }
+  if (tool.name === 'Agent') {
+    for (const key of ['name', 'team_name', 'mode', 'isolation', 'model'] as const) {
+      if (record[key] !== undefined) {
+        throw new Error(`Agent ${key} override is unavailable inside REPL foreground scripts`)
+      }
+    }
+  }
+}
