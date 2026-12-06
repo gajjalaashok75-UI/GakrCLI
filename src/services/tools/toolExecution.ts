@@ -44,6 +44,7 @@ import { FILE_WRITE_TOOL_NAME } from '../../tools/FileWriteTool/prompt.js'
 import { NOTEBOOK_EDIT_TOOL_NAME } from '../../tools/NotebookEditTool/constants.js'
 import { POWERSHELL_TOOL_NAME } from '../../tools/PowerShellTool/toolName.js'
 import { REPL_TOOL_NAME } from '../../tools/REPLTool/constants.js'
+import { boundReplToolUseResultForPersistence } from '../../tools/REPLTool/outputPersistence.js'
 import { SKILL_TOOL_NAME } from '../../tools/SkillTool/constants.js'
 import { parseGitCommitId } from '../../tools/shared/gitOperationTracking.js'
 import {
@@ -1679,6 +1680,28 @@ async function checkPermissionsAndCallTool(
           toolOutput === result.data ? mappedToolResultBlock : undefined,
         ),
       )
+    }
+
+    // The REPL tool result is committed after hooks above. Spill only the
+    // final post-hook output, never the original pre-hook payload, then
+    // replace the committed message in place.
+    if (tool.name === REPL_TOOL_NAME && !isMcpTool(tool)) {
+      const committedUpdate = resultingMessages[toolResultInsertionIndex]
+      if (committedUpdate?.message.type === 'user') {
+        const preserveToolUseResult =
+          !toolUseContext.agentId ||
+          toolUseContext.preserveToolUseResults === true
+        const boundedToolUseResult = preserveToolUseResult
+          ? await boundReplToolUseResultForPersistence(toolOutput, toolUseID)
+          : undefined
+        resultingMessages[toolResultInsertionIndex] = {
+          ...committedUpdate,
+          message: {
+            ...committedUpdate.message,
+            toolUseResult: boundedToolUseResult,
+          },
+        }
+      }
     }
 
     // Show PostToolUse hook timing inline below tool result when > 500ms.

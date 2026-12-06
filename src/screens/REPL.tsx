@@ -47,6 +47,9 @@ import { QueryLifecycleOperationTracker, formatQueryLifecycleAbortSignalReason, 
 import { claimBackgroundTurnBudget, canRestoreDeferredMaxTurnsCap, computeDeferredMaxTurnsCapForBackgroundHandoff, createForegroundTurnBudgetHandoff, getReplMaxTurnsWarning, releaseForegroundTurnBudget, resolveReplMaxTurnsForSession, shouldShowReplMaxTurnsUnlimitedWarning, shouldContinueBackgroundAfterForegroundQuery, waitForForegroundTurnBudgetSettlement, type ForegroundTurnBudgetHandoff } from './replMaxTurns.js';
 import { createCombinedAbortSignal } from '../utils/combinedAbortSignal.js';
 import { isEnvTruthy } from '../utils/envUtils.js';
+import { REPL_TOOL_NAME } from '../tools/REPLTool/constants.js';
+import { getReplPrimitiveTools } from '../tools/REPLTool/primitiveTools.js';
+import { resolveReplPrimitiveNames } from '../tools/REPLTool/toolWrappers.js';
 import { formatTokens, truncateToWidth } from '../utils/format.js';
 import { consumeEarlyInput } from '../utils/earlyInput.js';
 import { setMemberActive } from '../utils/swarm/teamHelpers.js';
@@ -2913,6 +2916,22 @@ export function REPL({
       if (!mainThreadAgentDefinition) return merged;
       return resolveAgentTools(mainThreadAgentDefinition, merged, false, true).resolvedTools;
     };
+    const refreshTools: NonNullable<
+      ProcessUserInputContext['options']['refreshTools']
+    > = () => {
+      const tools = computeTools();
+      return {
+        tools,
+        replPrimitiveToolNames: tools.some(tool => tool.name === REPL_TOOL_NAME)
+          ? resolveReplPrimitiveNames({
+              primitiveTools: getReplPrimitiveTools(),
+              sessionTools: tools,
+              simpleMode: isEnvTruthy(process.env.GAKR_CODE_SIMPLE),
+              mainThreadAgent: mainThreadAgentDefinition,
+            })
+          : undefined,
+      };
+    };
     const queryActivity = queryGeneration === undefined ? undefined : {
       registerActivity: (reason: string) => {
         queryGuard.registerActivity(reason, queryGeneration);
@@ -2947,7 +2966,7 @@ export function REPL({
         } : s.agentDefinitions,
         customSystemPrompt,
         appendSystemPrompt,
-        refreshTools: computeTools
+        refreshTools
       },
       getAppState: () => store.getState(),
       setAppState,
