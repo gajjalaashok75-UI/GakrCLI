@@ -13,6 +13,7 @@ import {
 } from '../../test/sharedMutationLock.js'
 import type { Message } from '../../types/message.js'
 import * as realConfig from '../../utils/config.js'
+import * as realTokens from '../../utils/tokens.js'
 import { createCompactBoundaryMessage } from '../../utils/messages/systemFactories.js'
 
 const USER_ABORT_MESSAGE = 'API Error: Request was aborted.'
@@ -20,18 +21,29 @@ const USER_ABORT_MESSAGE = 'API Error: Request was aborted.'
 type ImportAutoCompactOptions = {
   compactConversation?: ReturnType<typeof mock>
   trySessionMemoryCompaction?: ReturnType<typeof mock>
+  autoCompactEnabled?: boolean
+  tokenCount?: number
 }
 
 async function importAutoCompact(options: ImportAutoCompactOptions = {}) {
   mock.module('../../utils/config.js', () => ({
     ...realConfig,
-    getGlobalConfig: () => ({ autoCompactEnabled: true }),
+    getGlobalConfig: () => ({
+      autoCompactEnabled: options.autoCompactEnabled ?? true,
+    }),
   }))
   if (options.compactConversation) {
     mock.module('./compact.js', () => ({
       ERROR_MESSAGE_USER_ABORT: USER_ABORT_MESSAGE,
       buildPostCompactMessages: mock(() => []),
       compactConversation: options.compactConversation,
+    }))
+  }
+  if (options.tokenCount !== undefined) {
+    const tokenCount = options.tokenCount
+    mock.module('../../utils/tokens.js', () => ({
+      ...realTokens,
+      tokenCountWithEstimation: () => tokenCount,
     }))
   }
   if (options.trySessionMemoryCompaction) {
@@ -122,6 +134,12 @@ function overThresholdMessages(): Message[] {
 
 function underThresholdMessages(): Message[] {
   return [userMessage('small conversation')]
+}
+
+// ~150k tokens: above half the auto-compact threshold for a 200k-window model,
+// so the message-count token gate lets the compaction through.
+function tokenPressuredMessages(): Message[] {
+  return [userMessage('x'.repeat(600_000))]
 }
 
 function toolUseContext() {
@@ -753,5 +771,134 @@ describe('autoCompactIfNeeded circuit breaker', () => {
     expect(result.circuitBreakerActive).toBe(false)
     expect(result.consecutiveFailures).toBe(0)
     expect(result.nextRetryAtMs).toBeUndefined()
+  })
+})
+
+describe('low-usage compaction guards', () => {
+  test('defers a message-count compaction while the context is barely used', async () => {
+    const compactConversation = mock(async () => compactResult())
+    const { autoCompactIfNeeded } = await importAutoCompact({
+      compactConversation,
+    })
+
+    const messages = underThresholdMessages()
+    const result = await autoCompactIfNeeded(
+      messages,
+      toolUseContext(),
+      cacheSafeParams(messages),
+      'repl_main_thread',
+      { compacted: false, turnCounter: 10, turnId: 'turn', forceReason: 'message-count' },
+    )
+
+    expect(compactConversation).not.toHaveBeenCalled()
+    expect(result.wasCompacted).toBe(false)
+    expect(result.messageCountCompactionDeferred).toBe(true)
+  })
+
+  test('still compacts a message-count trigger at real token pressure', async () => {
+    const compactConversation = mock(async () => compactResult())
+    const { autoCompactIfNeeded } = await importAutoCompact({
+      compactConversation,
+      tokenCount: 150_000,
+    })
+
+    const messages = tokenPressuredMessages()
+    const result = await autoCompactIfNeeded(
+      messages,
+      toolUseContext(),
+      cacheSafeParams(messages),
+      'repl_main_thread',
+      { compacted: false, turnCounter: 10, turnId: 'turn', forceReason: 'message-count' },
+    )
+
+    expect(compactConversation).toHaveBeenCalledTimes(1)
+    expect(result.wasCompacted).toBe(true)
+  })
+
+  test('exempts the hard-cap safety net from the token gate', async () => {
+    const compactConversation = mock(async () => compactResult())
+    const { autoCompactIfNeeded } = await importAutoCompact({
+      compactConversation,
+    })
+
+    const messages = underThresholdMessages()
+    const result = await autoCompactIfNeeded(
+      messages,
+      toolUseContext(),
+      cacheSafeParams(messages),
+      'repl_main_thread',
+      { compacted: false, turnCounter: 10, turnId: 'turn', forceReason: 'message-count', hardCapForced: true },
+    )
+
+    expect(compactConversation).toHaveBeenCalledTimes(1)
+    expect(result.wasCompacted).toBe(true)
+  })
+
+  test('requires a few turns between proactive compactions', async () => {
+    const compactConversation = mock(async () => compactResult())
+    const { autoCompactIfNeeded } = await importAutoCompact({
+      compactConversation,
+    })
+
+    const messages = overThresholdMessages()
+    const result = await autoCompactIfNeeded(
+      messages,
+      toolUseContext(),
+      cacheSafeParams(messages),
+      'repl_main_thread',
+      { compacted: true, turnCounter: 1, turnId: 'turn' },
+    )
+
+    expect(compactConversation).not.toHaveBeenCalled()
+    expect(result.wasCompacted).toBe(false)
+  })
+
+  test('exempts provider-confirmed overflow from the turn interval', async () => {
+    const compactConversation = mock(async () => compactResult())
+    const { autoCompactIfNeeded } = await importAutoCompact({
+      compactConversation,
+    })
+
+    const messages = overThresholdMessages()
+    const result = await autoCompactIfNeeded(
+      messages,
+      toolUseContext(),
+      cacheSafeParams(messages),
+      'repl_main_thread',
+      { compacted: true, turnCounter: 0, turnId: 'turn', forceReason: 'context-overflow' },
+    )
+
+    expect(compactConversation).toHaveBeenCalledTimes(1)
+    expect(result.wasCompacted).toBe(true)
+  })
+
+  test('honors a disabled setting for memory-pressure but not message-count', async () => {
+    const compactConversation = mock(async () => compactResult())
+    const { autoCompactIfNeeded } = await importAutoCompact({
+      compactConversation,
+      autoCompactEnabled: false,
+      tokenCount: 150_000,
+    })
+
+    const messages = tokenPressuredMessages()
+    const memoryPressure = await autoCompactIfNeeded(
+      messages,
+      toolUseContext(),
+      cacheSafeParams(messages),
+      'repl_main_thread',
+      { compacted: false, turnCounter: 10, turnId: 'turn', forceReason: 'memory-pressure' },
+    )
+    expect(compactConversation).not.toHaveBeenCalled()
+    expect(memoryPressure.wasCompacted).toBe(false)
+
+    const messageCount = await autoCompactIfNeeded(
+      messages,
+      toolUseContext(),
+      cacheSafeParams(messages),
+      'repl_main_thread',
+      { compacted: false, turnCounter: 10, turnId: 'turn', forceReason: 'message-count' },
+    )
+    expect(compactConversation).toHaveBeenCalledTimes(1)
+    expect(messageCount.wasCompacted).toBe(true)
   })
 })

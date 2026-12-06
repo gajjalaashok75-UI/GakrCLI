@@ -1056,9 +1056,18 @@ async function* queryLoop(
             getMaxActiveMessagesHardCap(),
           ))
       ) {
+        // The built-in hard cap is a safety net for token-light histories.
+        // Keep it outside the configurable threshold's token-pressure gate.
+        const hardCap = getMaxActiveMessagesHardCap()
         tracking = {
           ...(tracking ?? { compacted: false, turnId: '', turnCounter: 0 }),
-          forceReason: 'message-count',
+          // A provider-confirmed overflow retry keeps its exemption from the
+          // post-compaction interval and unknown-capacity gates.
+          forceReason:
+            tracking?.forceReason === 'context-overflow'
+              ? 'context-overflow'
+              : 'message-count',
+          hardCapForced: hardCap > 0 && messagesForQuery.length > hardCap,
         }
       }
       if (consumeCompactionRequest()) {
@@ -1077,6 +1086,7 @@ async function* queryLoop(
       lastFailureAtMs,
       circuitBreakerActive,
       circuitBreakerTripped,
+      messageCountCompactionDeferred,
     } = await deps.autocompact(
       messagesForQuery,
       toolUseContext,
@@ -1404,9 +1414,12 @@ async function* queryLoop(
       messagesForQuery.length,
       getMaxActiveMessagesHardCap(),
     )
+    // A deferred message-count compaction means the context is too lightly
+    // used to justify summarizing, so do not block the turn over message count.
     const shouldEnforceActiveMessageLimit =
-      (!collapseOwnsIt && isAutoCompactEnabled()) ||
-      hasActiveMessageLimitOverride ||
+      (((!collapseOwnsIt && isAutoCompactEnabled()) ||
+        hasActiveMessageLimitOverride) &&
+        !messageCountCompactionDeferred) ||
       isAboveActiveMessageHardCap
     if (
       tracking?.consecutiveFailures !== undefined &&
@@ -3047,13 +3060,21 @@ async function* queryLoop(
 
     // Refresh tools between turns so newly-connected MCP servers become available
     if (updatedToolUseContext.options.refreshTools) {
-      const refreshedTools = updatedToolUseContext.options.refreshTools()
-      if (refreshedTools !== updatedToolUseContext.options.tools) {
+      const refreshed = updatedToolUseContext.options.refreshTools()
+      const refreshedTools = 'tools' in refreshed ? refreshed.tools : refreshed
+      const refreshedClients =
+        ('mcpClients' in refreshed ? refreshed.mcpClients : undefined) ??
+        updatedToolUseContext.options.mcpClients
+      if (
+        refreshedTools !== updatedToolUseContext.options.tools ||
+        refreshedClients !== updatedToolUseContext.options.mcpClients
+      ) {
         updatedToolUseContext = {
           ...updatedToolUseContext,
           options: {
             ...updatedToolUseContext.options,
             tools: refreshedTools,
+            mcpClients: refreshedClients,
           },
         }
       }
