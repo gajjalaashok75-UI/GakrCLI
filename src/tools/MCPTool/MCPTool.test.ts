@@ -243,3 +243,25 @@ describe('MCPTool.isResultTruncated', () => {
     )
   })
 })
+
+describe('MCPTool.outputSchema', () => {
+  test('keeps provider-specific fields on rich content blocks', () => {
+    const imageBlock = {
+      type: 'image',
+      source: {
+        type: 'base64',
+        media_type: 'image/png',
+        data: 'aW1hZ2U=',
+      },
+    }
+
+    const parsed = MCPTool.outputSchema.safeParse([imageBlock])
+
+    expect(parsed.success).toBe(true)
+    expect(parsed.data).toEqual([imageBlock])
+  })
+
+  test('still accepts plain string results', () => {
+    expect(MCPTool.outputSchema.safeParse('plain text').success).toBe(true)
+  })
+})

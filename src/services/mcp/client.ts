@@ -44,6 +44,7 @@ import memoize from 'lodash-es/memoize.js'
 import zipObject from 'lodash-es/zipObject.js'
 import pMap from 'p-map'
 import { getOriginalCwd, getSessionId } from '../../bootstrap/state.js'
+import { isWorkspaceTrusted } from '../../utils/config.js'
 import type { Command } from '../../commands.js'
 import { getOauthConfig } from '../../constants/oauth.js'
 import { PRODUCT_URL } from '../../constants/product.js'
@@ -118,6 +119,7 @@ import {
 import { buildMcpToolName } from './mcpStringUtils.js'
 import { normalizeNameForMCP } from './normalization.js'
 import { listAllMcpResources, paginateMcpList } from './pagination.js'
+import { createMcpStdioClientTransport } from './stdioTransport.js'
 import { getLoggingSafeMcpBaseUrl } from './utils.js'
 
 /* eslint-disable @typescript-eslint/no-require-imports */
@@ -188,6 +190,38 @@ class McpSessionExpiredError extends Error {
   constructor(serverName: string) {
     super(`MCP server "${serverName}" session expired`)
     this.name = 'McpSessionExpiredError'
+  }
+}
+
+function isMcpSessionLoss(
+  error: Error,
+  config: ConnectedMCPServer['config'],
+): boolean {
+  if (isMcpSessionExpiredError(error)) return true
+  if (config.type !== 'http' && config.type !== 'gakrcliai-proxy') return false
+  return (
+    error.message === 'Not connected' ||
+    ('code' in error &&
+      error.code === -32000 &&
+      error.message.includes('Connection closed'))
+  )
+}
+
+function isMcpUnauthorizedError(error: Error): boolean {
+  return (
+    error instanceof UnauthorizedError || ('code' in error && error.code === 401)
+  )
+}
+
+export function mcpAuthErrorFromUnauthorized(
+  serverName: string,
+  error: unknown,
+): McpAuthError | undefined {
+  if (error instanceof Error && isMcpUnauthorizedError(error)) {
+    return new McpAuthError(
+      serverName,
+      `MCP server "${serverName}" requires re-authorization (token expired)`,
+    )
   }
 }
 
@@ -276,6 +310,7 @@ const isComputerUseMCPServer = feature('CHICAGO_MCP')
 
 import { mkdir, readFile, unlink, writeFile } from 'fs/promises'
 import { dirname, join } from 'path'
+import { pathToFileURL } from 'url'
 import { getGakrCLIConfigHomeDir } from '../../utils/envUtils.js'
 /* eslint-enable @typescript-eslint/no-require-imports */
 import { jsonParse, jsonStringify } from '../../utils/slowOperations.js'
@@ -383,7 +418,9 @@ function handleRemoteAuthFailure(
     name,
     `Authentication required for ${label[transportType]} server`,
   )
-  setMcpAuthCacheEntry(name)
+  // The persisted hint is keyed by name alone. Workspace hosts can connect
+  // unrelated servers under the same name and must use their own connection state.
+  if (serverRef.workingDirectory === undefined) setMcpAuthCacheEntry(name)
   return { name, type: 'needs-auth', config: serverRef }
 }
 
@@ -498,23 +535,72 @@ const MCP_REQUEST_TIMEOUT_MS = 60000
 const MCP_STREAMABLE_HTTP_ACCEPT = 'application/json, text/event-stream'
 
 /**
- * Wraps a fetch function to apply a fresh timeout signal to each request.
- * This avoids the bug where a single AbortSignal.timeout() created at connection
- * time becomes stale after 60 seconds, causing all subsequent requests to fail
- * immediately with "The operation timed out." Uses a 60-second timeout.
+ * Keep fetch timeout and cancellation resources alive until a streaming
+ * response is consumed or cancelled, not merely until response headers arrive.
+ */
+function wrapResponseBodyWithCleanup(
+  response: Response,
+  cleanup: () => void,
+  signal?: AbortSignal,
+): Response {
+  if (!response.body) {
+    cleanup()
+    return response
+  }
+
+  const reader = response.body.getReader()
+  let isCleanedUp = false
+  const finish = () => {
+    if (isCleanedUp) return
+    isCleanedUp = true
+    signal?.removeEventListener('abort', cancelReader)
+    cleanup()
+  }
+  const cancelReader = () => {
+    void reader.cancel(signal?.reason).catch(() => {})
+    finish()
+  }
+  signal?.addEventListener('abort', cancelReader, { once: true })
+  if (signal?.aborted) {
+    cancelReader()
+  }
+  const body = new ReadableStream<Uint8Array>({
+    async pull(controller) {
+      try {
+        const { done, value } = await reader.read()
+        if (done) {
+          controller.close()
+          finish()
+        } else {
+          controller.enqueue(value)
+        }
+      } catch (error) {
+        controller.error(error)
+        finish()
+      }
+    },
+    async cancel(reason) {
+      try {
+        await reader.cancel(reason)
+      } finally {
+        finish()
+      }
+    },
+  })
+
+  return new Response(body, {
+    status: response.status,
+    statusText: response.statusText,
+    headers: response.headers,
+  })
+}
+
+/**
+ * Wrap a fetch function with a fresh request timeout and an MCP-compatible
+ * Accept header. The request timeout and parent abort listener stay active
+ * until a streaming response is consumed or cancelled.
  *
- * Also ensures the Accept header required by the MCP Streamable HTTP spec is
- * present on POSTs. The MCP SDK sets this inside StreamableHTTPClientTransport.send(),
- * but it is attached to a Headers instance that passes through an object spread here,
- * and some runtimes/agents have been observed dropping it before it reaches the wire.
- * See https://github.com/anthropics/gakrcli-agent-sdk-typescript/issues/202.
- * Normalizing here (the last wrapper before fetch()) guarantees it is sent.
- *
- * GET requests are excluded from the timeout since, for MCP transports, they are
- * long-lived SSE streams meant to stay open indefinitely. (Auth-related GETs use
- * a separate fetch wrapper with its own timeout in auth.ts.)
- *
- * @param baseFetch - The fetch function to wrap
+ * GET requests are excluded because MCP GET streams may stay open indefinitely.
  */
 export function wrapFetchWithTimeout(baseFetch: FetchLike): FetchLike {
   return async (url: string | URL, init?: RequestInit) => {
@@ -567,12 +653,102 @@ export function wrapFetchWithTimeout(baseFetch: FetchLike): FetchLike {
         headers,
         signal: controller.signal,
       })
-      cleanup()
-      return response
+      clearTimeout(timer)
+      return wrapResponseBodyWithCleanup(response, cleanup, controller.signal)
     } catch (error) {
       cleanup()
       throw error
     }
+  }
+}
+
+type McpRequestId = string | number
+
+/**
+ * Associate Streamable HTTP POST response bodies with MCP request IDs so
+ * notifications/cancelled can interrupt a response stream after headers arrive.
+ */
+export function wrapFetchWithRequestCancellation(
+  baseFetch: FetchLike,
+  activeRequests: Map<McpRequestId, AbortController>,
+): FetchLike {
+  return async (url, init) => {
+    let requestId: McpRequestId | undefined
+    if (
+      (init?.method ?? 'GET').toUpperCase() === 'POST' &&
+      typeof init?.body === 'string'
+    ) {
+      try {
+        const request: unknown = JSON.parse(init.body)
+        if (
+          request !== null &&
+          typeof request === 'object' &&
+          'id' in request &&
+          (typeof request.id === 'string' || typeof request.id === 'number')
+        ) {
+          requestId = request.id
+        }
+      } catch {
+        // Leave malformed/non-JSON requests to the underlying fetch unchanged.
+      }
+    }
+    if (requestId === undefined) {
+      return baseFetch(url, init)
+    }
+
+    const requestController = createAbortController()
+    activeRequests.set(requestId, requestController)
+    const { signal, cleanup } = createCombinedAbortSignal(
+      init?.signal ?? undefined,
+      {
+        signalB: requestController.signal,
+        trace: {
+          subsystem: 'mcp_http_request',
+          controllerRole: 'mcp_http_request',
+        },
+      },
+    )
+    const finish = () => {
+      cleanup()
+      if (activeRequests.get(requestId!) === requestController) {
+        activeRequests.delete(requestId!)
+      }
+    }
+    try {
+      const response = await baseFetch(url, { ...init, signal })
+      return wrapResponseBodyWithCleanup(response, finish, signal)
+    } catch (error) {
+      finish()
+      throw error
+    }
+  }
+}
+
+/**
+ * Abort the matching HTTP request body when the MCP SDK emits cancellation.
+ */
+export function attachMcpRequestCancellationHandler(
+  transport: Transport,
+  activeRequests: Map<McpRequestId, AbortController>,
+): void {
+  const send = transport.send.bind(transport)
+  transport.send = async (message, options) => {
+    if (
+      'method' in message &&
+      message.method === 'notifications/cancelled' &&
+      'params' in message &&
+      message.params !== undefined &&
+      typeof message.params === 'object' &&
+      'requestId' in message.params
+    ) {
+      const requestId = message.params.requestId
+      if (typeof requestId === 'string' || typeof requestId === 'number') {
+        activeRequests.get(requestId)?.abort(
+          new DOMException('MCP request cancelled.', 'AbortError'),
+        )
+      }
+    }
+    return send(message, options)
   }
 }
 
@@ -1535,17 +1711,25 @@ const connectToServerMemoized = memoize(
           `Proxy options: ${proxyOptions.dispatcher ? 'custom dispatcher' : 'default'}`,
         )
 
+        const activeHttpRequests = new Map<McpRequestId, AbortController>()
         const transportOptions: StreamableHTTPClientTransportOptions = {
           authProvider,
           // Use fresh timeout per request to avoid stale AbortSignal bug.
           // Step-up detection wraps innermost so the 403 is seen before the
           // SDK's handler calls auth() → tokens().
-          fetch: wrapFetchWithTimeout(
-            wrapFetchWithStepUpDetection(createFetchWithInit(), authProvider, {
-              allowUnauthorizedRefresh,
-              resourceUrl: serverRef.url,
-              providerOwnsAuthorization: allowUnauthorizedRefresh,
-            }),
+          fetch: wrapFetchWithRequestCancellation(
+            wrapFetchWithTimeout(
+              wrapFetchWithStepUpDetection(
+                createFetchWithInit(),
+                authProvider,
+                {
+                  allowUnauthorizedRefresh,
+                  resourceUrl: serverRef.url,
+                  providerOwnsAuthorization: allowUnauthorizedRefresh,
+                },
+              ),
+            ),
+            activeHttpRequests,
           ),
           requestInit: {
             ...proxyOptions,
@@ -1584,6 +1768,7 @@ const connectToServerMemoized = memoize(
           new URL(serverRef.url),
           transportOptions,
         )
+        attachMcpRequestCancellationHandler(transport, activeHttpRequests)
         logMCPDebug(name, `HTTP transport created successfully`)
       } else if (serverRef.type === 'sdk') {
         throw new Error('SDK servers should be handled in print.ts')
@@ -1607,9 +1792,13 @@ const connectToServerMemoized = memoize(
         const fetchWithAuth = createGakrCLIAiProxyFetch(globalThis.fetch)
 
         const proxyOptions = getProxyFetchOptions()
+        const activeProxyRequests = new Map<McpRequestId, AbortController>()
         const transportOptions: StreamableHTTPClientTransportOptions = {
           // Wrap fetchWithAuth with fresh timeout per request
-          fetch: wrapFetchWithTimeout(fetchWithAuth),
+          fetch: wrapFetchWithRequestCancellation(
+            wrapFetchWithTimeout(fetchWithAuth),
+            activeProxyRequests,
+          ),
           requestInit: {
             ...proxyOptions,
             headers: {
@@ -1623,6 +1812,7 @@ const connectToServerMemoized = memoize(
           new URL(proxyUrl),
           transportOptions,
         )
+        attachMcpRequestCancellationHandler(transport, activeProxyRequests)
         logMCPDebug(name, `gakrcli.ai proxy transport created successfully`)
       } else if (
         (serverRef.type === 'stdio' || !serverRef.type) &&
@@ -1660,6 +1850,15 @@ const connectToServerMemoized = memoize(
         transport = clientTransport
         logMCPDebug(name, `In-process Computer Use MCP server started`)
       } else if (serverRef.type === 'stdio' || !serverRef.type) {
+        if (
+          serverRef.workingDirectory !== undefined &&
+          !isWorkspaceTrusted(serverRef.workingDirectory)
+        ) {
+          stopConnectAbort()
+          throw new Error(
+            'Trust the workspace before starting a stdio MCP server in it',
+          )
+        }
         // Split the prefix into separate args so we hand a real array to the
         // MCP SDK's stdio transport.  Joining the server command + its args
         // into one string and putting that single string inside a one-element
@@ -1671,9 +1870,10 @@ const connectToServerMemoized = memoize(
           serverRef.args ?? [],
           process.env.GAKR_CODE_SHELL_PREFIX,
         )
-        transport = new StdioClientTransport({
+        transport = createMcpStdioClientTransport({
           command: finalCommand,
           args: finalArgs,
+          cwd: serverRef.workingDirectory,
           env: {
             ...subprocessEnv(),
             ...serverRef.env,
@@ -1739,7 +1939,10 @@ const connectToServerMemoized = memoize(
         return {
           roots: [
             {
-              uri: `file://${getOriginalCwd()}`,
+              uri:
+                serverRef.workingDirectory === undefined
+                  ? `file://${getOriginalCwd()}`
+                  : pathToFileURL(serverRef.workingDirectory).href,
             },
           ],
         }
@@ -2786,6 +2989,12 @@ export async function ensureConnectedClient(
   }
 
   const connectedClient = await connectToServer(client.name, client.config)
+  if (connectedClient.type === 'needs-auth') {
+    throw new McpAuthError(
+      client.name,
+      `MCP server "${client.name}" requires re-authorization`,
+    )
+  }
   if (connectedClient.type !== 'connected') {
     throw new TelemetrySafeError_I_VERIFIED_THIS_IS_NOT_CODE_OR_FILEPATHS(
       `MCP server "${client.name}" is not connected`,
@@ -2833,12 +3042,18 @@ export function mcpToolInputToAutoClassifierInput(
     : toolName
 }
 
+// Discovery normally returns an empty inventory on failure. Retain auth and
+// session errors by client generation so callers can recover without
+// dispatching a plain call whose contract is still unknown.
+const toolsDiscoveryRecoverableErrors = new WeakMap<Client, Error>()
+
 export const fetchToolsForClient = memoizeWithLRU(
   async (
     client: MCPServerConnection,
     options?: { signal?: AbortSignal },
   ): Promise<Tool[]> => {
     if (client.type !== 'connected') return []
+    toolsDiscoveryRecoverableErrors.delete(client.client)
 
     try {
       if (!client.capabilities?.tools) {
@@ -2869,7 +3084,11 @@ export const fetchToolsForClient = memoizeWithLRU(
               // A cancelled request is not a failure to retry: the
               // attempt is over, and the next request would abort again
               // at once after waiting out the backoff.
-              if (options?.signal?.aborted || isAbortError(err)) {
+              if (
+                options?.signal?.aborted ||
+                isAbortError(err) ||
+                (err instanceof Error && isMcpSessionLoss(err, client.config))
+              ) {
                 break
               }
               if (attempt < 2) {
@@ -3266,6 +3485,12 @@ export const fetchToolsForClient = memoizeWithLRU(
         return []
       }
       logMCPError(client.name, `Failed to fetch tools: ${errorMessage(error)}`)
+      if (
+        error instanceof Error &&
+        (isMcpUnauthorizedError(error) || isMcpSessionLoss(error, client.config))
+      ) {
+        toolsDiscoveryRecoverableErrors.set(client.client, error)
+      }
       // Discovery did not record support for this connection. Support is
       // keyed by the connection's SDK client, so this only ever clears this
       // connection's own entry.
@@ -3284,7 +3509,22 @@ export const fetchToolsForClient = memoizeWithLRU(
   MCP_FETCH_CACHE_SIZE,
 )
 
-export const fetchResourcesForClient = memoizeWithLRU(
+/**
+ * Discovery for a connection the caller is about to install. A handshake can
+ * succeed and the follow-up tools/list still 401, so surface that as an auth
+ * failure instead of an empty inventory the caller would install as healthy.
+ */
+async function fetchToolsForInventory(client: ConnectedMCPServer): Promise<Tool[]> {
+  const tools = await fetchToolsForClient(client)
+  const authError = mcpAuthErrorFromUnauthorized(
+    client.name,
+    toolsDiscoveryRecoverableErrors.get(client.client),
+  )
+  if (authError) throw authError
+  return tools
+}
+
+const fetchResourceDiscovery = memoizeWithLRU(
   async (
     client: MCPServerConnection,
     options?: { signal?: AbortSignal },
@@ -3300,9 +3540,11 @@ export const fetchResourcesForClient = memoizeWithLRU(
     } catch (error) {
       // Same cache-poisoning guard as fetchToolsForClient above.
       if (options?.signal?.aborted || isAbortError(error)) {
-        fetchResourcesForClient.cache.delete(getDiscoveryCacheKey(client))
+        fetchResourceDiscovery.cache.delete(getDiscoveryCacheKey(client))
         return []
       }
+      const authError = mcpAuthErrorFromUnauthorized(client.name, error)
+      if (authError) throw authError
       logMCPError(
         client.name,
         `Failed to fetch resources: ${errorMessage(error)}`,
@@ -3313,6 +3555,28 @@ export const fetchResourcesForClient = memoizeWithLRU(
   (client: MCPServerConnection, _options?: { signal?: AbortSignal }) =>
     getDiscoveryCacheKey(client),
   MCP_FETCH_CACHE_SIZE,
+)
+
+export const fetchResourcesForClient = Object.assign(
+  async (
+    client: MCPServerConnection,
+    options?: { signal?: AbortSignal; reportAuthError?: boolean },
+  ): Promise<ServerResource[]> => {
+    const discovery = fetchResourceDiscovery(client, options)
+    try {
+      return await discovery
+    } catch (error) {
+      if (!(error instanceof McpAuthError)) throw error
+      const key = getDiscoveryCacheKey(client)
+      if (fetchResourceDiscovery.cache.get(key) === discovery) {
+        fetchResourceDiscovery.cache.delete(key)
+      }
+      if (options?.reportAuthError) throw error
+      // Prefetch and notifications have always tolerated unavailable resources.
+      return []
+    }
+  },
+  { cache: fetchResourceDiscovery.cache },
 )
 
 export const fetchCommandsForClient = memoizeWithLRU(
@@ -3532,7 +3796,7 @@ export async function reconnectMcpServerImpl(
       Promise<Command[]>,
       Promise<ServerResource[]>,
     ] = [
-      fetchToolsForClient(client),
+      fetchToolsForInventory(client),
       fetchCommandsForClient(client),
       feature('MCP_SKILLS') && supportsResources
         ? fetchMcpSkillsForClient!(client)
@@ -3590,18 +3854,14 @@ export async function reconnectMcpServerImpl(
     // Handle errors gracefully - connection might have closed during fetch.
     // A cancelled reconnect is not an error to report: the caller already
     // knows it aborted.
-    if (!signal?.aborted && !isAbortError(error)) {
+    const cancelled = signal?.aborted || isAbortError(error)
+    const needsAuth = !cancelled && error instanceof McpAuthError
+    if (!cancelled) {
       logMCPError(name, `Error during reconnection: ${errorMessage(error)}`)
     }
 
-    // A cancelled discovery leaves a connected client no session adopted:
-    // release it, or its transport stays open in the cache until the next
-    // reconnect clears it. A failure that is not a cancellation keeps the
-    // client cached for the next connection.
-    if (
-      (signal?.aborted || isAbortError(error)) &&
-      connected !== undefined
-    ) {
+    // Release an unusable transport without closing it under another owner.
+    if ((cancelled || needsAuth) && connected !== undefined) {
       // The release is attempted before the reservation goes: while the
       // reservation is held it declines and records the block, and the
       // reservation's release below re-runs it exactly once — the other
@@ -3616,10 +3876,9 @@ export async function reconnectMcpServerImpl(
       releaseMcpClientSetupReservation(reservedClient, owner)
     }
 
-    // Return with failed status
     return {
-      client: { name, type: 'failed' as const, config },
-      tools: [],
+      client: { name, type: needsAuth ? 'needs-auth' : 'failed', config },
+      tools: needsAuth ? [createMcpAuthTool(name, config)] : [],
       commands: [],
     }
   }
@@ -3647,18 +3906,19 @@ export async function getMcpToolsCommandsAndResources(
     resources?: ServerResource[]
   }) => void,
   mcpConfigs?: Record<string, ScopedMcpServerConfig>,
+  workingDirectory?: string,
 ): Promise<void> {
   let resourceToolsAdded = false
 
   const allConfigEntries = Object.entries(
-    mcpConfigs ?? (await getAllMcpConfigs()).servers,
+    mcpConfigs ?? (await getAllMcpConfigs(workingDirectory)).servers,
   )
 
   // Partition into disabled and active entries — disabled servers should
   // never generate HTTP connections or flow through batch processing
   const configEntries: typeof allConfigEntries = []
   for (const entry of allConfigEntries) {
-    if (isMcpServerDisabled(entry[0])) {
+    if (isMcpServerDisabled(entry[0], workingDirectory)) {
       onConnectionAttempt({
         client: { name: entry[0], type: 'disabled', config: entry[1] },
         tools: [],
@@ -3695,13 +3955,20 @@ export async function getMcpToolsCommandsAndResources(
     wsIdeCount,
   }
 
-  const processServer = async ([name, config]: [
+  const processServer = async ([name, serverConfig]: [
     string,
     ScopedMcpServerConfig,
   ]): Promise<void> => {
+    // Carry the directory in the connection identity so reconnects, tool calls
+    // and server-initiated requests resolve it outside this load.
+    const config =
+      workingDirectory === undefined
+        ? serverConfig
+        : { ...serverConfig, workingDirectory }
+    let client: MCPServerConnection | undefined
     try {
       // Check if server is disabled - if so, just add it to state without connecting
-      if (isMcpServerDisabled(name)) {
+      if (isMcpServerDisabled(name, workingDirectory)) {
         onConnectionAttempt({
           client: {
             name,
@@ -3724,7 +3991,7 @@ export async function getMcpToolsCommandsAndResources(
         (config.type === 'gakrcliai-proxy' ||
           config.type === 'http' ||
           config.type === 'sse') &&
-        ((await isMcpAuthCached(name)) ||
+        ((workingDirectory === undefined && (await isMcpAuthCached(name))) ||
           ((config.type === 'http' || config.type === 'sse') &&
             hasMcpDiscoveryButNoToken(name, config)))
       ) {
@@ -3737,7 +4004,7 @@ export async function getMcpToolsCommandsAndResources(
         return
       }
 
-      const client = await connectToServer(name, config, serverStats)
+      client = await connectToServer(name, config, serverStats)
 
       if (client.type !== 'connected') {
         onConnectionAttempt({
@@ -3758,7 +4025,7 @@ export async function getMcpToolsCommandsAndResources(
       const supportsResources = !!client.capabilities?.resources
 
       const [tools, mcpCommands, mcpSkills, resources] = await Promise.all([
-        fetchToolsForClient(client),
+        fetchToolsForInventory(client),
         fetchCommandsForClient(client),
         // Discover skills from skill:// resources
         feature('MCP_SKILLS') && supportsResources
@@ -3792,10 +4059,13 @@ export async function getMcpToolsCommandsAndResources(
         `Error fetching tools/commands/resources: ${errorMessage(error)}`,
       )
 
-      // Still update with the client but no tools/commands
+      const needsAuth = error instanceof McpAuthError
+      if (needsAuth && client?.type === 'connected') {
+        await releaseUnownedMcpClient(name, config, client)
+      }
       onConnectionAttempt({
-        client: { name, type: 'failed' as const, config },
-        tools: [],
+        client: { name, type: needsAuth ? 'needs-auth' : 'failed', config },
+        tools: needsAuth ? [createMcpAuthTool(name, config)] : [],
         commands: [],
       })
     }
@@ -4769,17 +5039,14 @@ async function callMCPTool({
     // Check for 401 errors indicating expired/invalid OAuth tokens
     // The MCP SDK's StreamableHTTPError has a `code` property with the HTTP status
     if (e instanceof Error) {
-      const errorCode = 'code' in e ? (e.code as number | undefined) : undefined
-      if (errorCode === 401 || e instanceof UnauthorizedError) {
+      const authError = mcpAuthErrorFromUnauthorized(name, e)
+      if (authError) {
         logMCPDebug(
           name,
           `Tool call returned 401 Unauthorized - token may have expired`,
         )
         logEvent('tengu_mcp_tool_call_auth_error', {})
-        throw new McpAuthError(
-          name,
-          `MCP server "${name}" requires re-authorization (token expired)`,
-        )
+        throw authError
       }
 
       // Check for session expiry — two error shapes can surface here:
@@ -4795,22 +5062,13 @@ async function callMCPTool({
       // requests already running on it. When the cache already holds a
       // different generation, the clear leaves it intact and the retry
       // uses it (CodeRabbit #2493 review 5961865068).
-      const isSessionExpired = isMcpSessionExpiredError(e)
-      const isConnectionClosedOnHttp =
-        'code' in e &&
-        (e as Error & { code?: number }).code === -32000 &&
-        e.message.includes('Connection closed') &&
-        (config.type === 'http' || config.type === 'gakrcliai-proxy')
       // Dispatch-time discovery swallows its own session-loss error and
       // returns []; the closed SDK client then rejects the call itself with
-      // a plain "Not connected" that has no code to match above.
-      const isNotConnectedOnHttp =
-        e.message === 'Not connected' &&
-        (config.type === 'http' || config.type === 'gakrcliai-proxy')
-      if (isSessionExpired || isConnectionClosedOnHttp || isNotConnectedOnHttp) {
+      // a plain "Not connected" that has no code to match.
+      if (isMcpSessionLoss(e, config)) {
         logMCPDebug(
           name,
-          `MCP session expired during tool call (${isSessionExpired ? '404/-32001' : 'connection closed'}), clearing connection cache for re-initialization`,
+          'MCP session lost during tool call, clearing connection cache for re-initialization',
         )
         logEvent('tengu_mcp_session_expired', {})
         await clearServerCache(name, config, undefined, {
