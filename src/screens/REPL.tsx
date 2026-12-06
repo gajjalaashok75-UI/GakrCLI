@@ -47,7 +47,7 @@ import { QueryLifecycleOperationTracker, formatQueryLifecycleAbortSignalReason, 
 import { claimBackgroundTurnBudget, canRestoreDeferredMaxTurnsCap, computeDeferredMaxTurnsCapForBackgroundHandoff, createForegroundTurnBudgetHandoff, getReplMaxTurnsWarning, releaseForegroundTurnBudget, resolveReplMaxTurnsForSession, shouldShowReplMaxTurnsUnlimitedWarning, shouldContinueBackgroundAfterForegroundQuery, waitForForegroundTurnBudgetSettlement, type ForegroundTurnBudgetHandoff } from './replMaxTurns.js';
 import { createCombinedAbortSignal } from '../utils/combinedAbortSignal.js';
 import { isEnvTruthy } from '../utils/envUtils.js';
-import { REPL_TOOL_NAME } from '../tools/REPLTool/constants.js';
+import { getReplModeConversationOverride, isReplModeEnabled, REPL_TOOL_NAME, setReplModeForConversation } from '../tools/REPLTool/constants.js';
 import { getReplPrimitiveTools } from '../tools/REPLTool/primitiveTools.js';
 import { resolveReplPrimitiveNames } from '../tools/REPLTool/toolWrappers.js';
 import { formatTokens, truncateToWidth } from '../utils/format.js';
@@ -205,7 +205,7 @@ import type { AgentColorName } from '../tools/AgentTool/agentColorManager.js';
 import { fileHistoryMakeSnapshot, type FileHistoryState, fileHistoryRewind, type FileHistorySnapshot, copyFileHistoryForResume, fileHistoryEnabled, fileHistoryHasAnyChanges } from '../utils/fileHistory.js';
 import { type AttributionState, incrementPromptCount } from '../utils/commitAttribution.js';
 import { recordAttributionSnapshot } from '../utils/sessionStorage.js';
-import { computeStandaloneAgentContext, restoreAgentFromSession, restoreSessionStateFromLog, restoreWorktreeForResume, exitRestoredWorktree } from '../utils/sessionRestore.js';
+import { computeStandaloneAgentContext, enforceCodeModeResumeCompatibility, restoreAgentFromSession, restoreSessionStateFromLog, restoreWorktreeForResume, exitRestoredWorktree, withCodeModeStartupNotice } from '../utils/sessionRestore.js';
 import { notifySessionMetadataChanged } from '../utils/sessionState.js';
 import { isBgSession, updateSessionName, updateSessionActivity } from '../utils/concurrentSessions.js';
 import { isInProcessTeammateTask, type InProcessTeammateTaskState } from '../tasks/InProcessTeammateTask/types.js';
@@ -957,7 +957,11 @@ export function REPL({
   // /brief mid-session leaves the stale tool list (no SendUserMessage) and
   // the model emits plain text the brief filter hides.
   const isBriefOnly = useAppState(s => s.isBriefOnly);
-  const localTools = useMemo(() => getTools(toolPermissionContext), [toolPermissionContext, proactiveActive, isBriefOnly]);
+  // Code Mode lives in module state rather than AppState. Sampling it as a
+  // render dependency refreshes the tool pool when a resume switches the
+  // conversation into or out of Code Mode.
+  const replModeActive = isReplModeEnabled();
+  const localTools = useMemo(() => getTools(toolPermissionContext), [toolPermissionContext, proactiveActive, isBriefOnly, replModeActive]);
   useKickOffCheckAndDisableBypassPermissionsIfNeeded();
   useKickOffCheckAndDisableAutoModeIfNeeded();
   const [dynamicMcpConfig, setDynamicMcpConfig] = useState<Record<string, ScopedMcpServerConfig> | undefined>(initialDynamicMcpConfig);
@@ -1493,6 +1497,9 @@ export function REPL({
     }
     rawSetMessages(next);
   }, [interruptionCorrectionTracker]);
+  useEffect(() => {
+    setMessages(withCodeModeStartupNotice);
+  }, [setMessages]);
   // Capture the baseline message count alongside the placeholder text so
   // the render can hide it once displayedMessages grows past the baseline.
   const setUserInputOnProcessing = useCallback((input: string | undefined) => {
@@ -2149,7 +2156,12 @@ export function REPL({
   })));
   const resume = useCallback(async (sessionId: UUID, log: LogOption, entrypoint: ResumeEntrypoint) => {
     const resumeStart = performance.now();
+    // Validate and activate the resumed transcript's Code Mode contract before
+    // any fallible resume work. The prior override is restored if resume
+    // fails so the current conversation keeps its own mode.
+    const previousReplModeOverride = getReplModeConversationOverride();
     try {
+      enforceCodeModeResumeCompatibility(log.codeMode);
       resetAutoCompactTracking();
       // Deserialize messages to properly clean up the conversation
       // This filters unresolved tool uses and adds a synthetic assistant message if needed
@@ -2347,7 +2359,8 @@ export function REPL({
       if (contentReplacementStateRef.current && entrypoint !== 'fork') {
         contentReplacementStateRef.current = reconstructContentReplacementState(messages, log.contentReplacements ?? []);
       }
-      const hydratedMessages = contentReplacementStateRef.current ? applyToolResultReplacementsToMessages(messages, contentReplacementStateRef.current.replacements) : messages;
+      const resumedMessages = withCodeModeStartupNotice(messages);
+      const hydratedMessages = contentReplacementStateRef.current ? applyToolResultReplacementsToMessages(resumedMessages, contentReplacementStateRef.current.replacements) : resumedMessages;
 
       // Reset messages to the provided initial messages
       // Use a callback to ensure we're not dependent on stale state
@@ -2378,6 +2391,7 @@ export function REPL({
         entrypoint: entrypoint as AnalyticsMetadata_I_VERIFIED_THIS_IS_NOT_CODE_OR_FILEPATHS,
         success: false
       });
+      setReplModeForConversation(previousReplModeOverride);
       throw error;
     }
   }, [resetLoadingState, resetAutoCompactTracking, setAppState]);

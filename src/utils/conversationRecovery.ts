@@ -52,6 +52,8 @@ import {
   loadTranscriptFile,
   removeExtraFields,
 } from './sessionStorage.js'
+import { getReplModeConversationOverride, setReplModeForConversation } from '../tools/REPLTool/constants.js'
+import { enforceCodeModeResumeCompatibility } from './sessionRestore.js'
 import { jsonStringify } from './slowOperations.js'
 import type { ContentReplacementRecord } from './toolResultStorage.js'
 import { isDangerousPermissionMode } from './permissions/PermissionMode.js'
@@ -604,6 +606,7 @@ export async function loadConversationForResume(
   customTitle?: string
   tag?: string
   mode?: 'coordinator' | 'normal'
+  codeMode?: boolean
   worktreeSession?: PersistedWorktreeSession | null
   prNumber?: number
   prUrl?: string
@@ -612,6 +615,8 @@ export async function loadConversationForResume(
   // Full path to the session file (for cross-directory resume)
   fullPath?: string
 } | null> {
+  const previousReplModeOverride = getReplModeConversationOverride()
+  let replModeAdjusted = false
   try {
     let log: LogOption | null = null
     let messages: Message[] | null = null
@@ -689,6 +694,14 @@ export async function loadConversationForResume(
       checkResumeConsistency(messages)
     }
 
+    // Validate and activate the resumed transcript's conversation mode around
+    // the remaining fallible work (hooks, deserialization, size checks). The
+    // prior override is restored by the catch below if resume fails.
+    if (log) {
+      enforceCodeModeResumeCompatibility(log.codeMode)
+      replModeAdjusted = true
+    }
+
     // Restore skill state from invoked_skills attachments before deserialization.
     // This ensures skills survive multiple compaction cycles after resume.
     restoreSkillStateFromMessages(messages!)
@@ -724,6 +737,7 @@ export async function loadConversationForResume(
       customTitle: log?.customTitle,
       tag: log?.tag,
       mode: log?.mode,
+      codeMode: log?.codeMode,
       worktreeSession: log?.worktreeSession,
       prNumber: log?.prNumber,
       prUrl: log?.prUrl,
@@ -733,6 +747,9 @@ export async function loadConversationForResume(
       fullPath: log?.fullPath,
     }
   } catch (error) {
+    if (replModeAdjusted) {
+      setReplModeForConversation(previousReplModeOverride)
+    }
     logError(error as Error)
     throw error
   }

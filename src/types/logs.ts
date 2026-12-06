@@ -122,6 +122,7 @@ export type LogOption = {
   contentReplacements?: ContentReplacementRecord[] // Replacement decisions for resume reconstruction
   goal?: OpenClaudeGoalState | null // Active goal-evaluator state at session end (for resume)
   sessionBranch?: SessionBranchEntry // Conversation-branch lineage metadata, if this session is a branch
+  codeMode?: boolean // Whether the session was written with Code Mode active
 }
 
 export type SummaryMessage = {
@@ -210,6 +211,12 @@ export type ModeEntry = {
   type: 'mode'
   sessionId: UUID
   mode: 'coordinator' | 'normal'
+}
+
+export type CodeModeEntry = {
+  type: 'code-mode'
+  sessionId: UUID
+  codeMode: boolean
 }
 /**
  * JSONL entry representing a goal-state checkpoint. Written on every
@@ -435,6 +442,7 @@ export type Entry =
   | QueueOperationMessage
   | SpeculationAcceptMessage
   | ModeEntry
+  | CodeModeEntry
   | WorktreeStateEntry
   | ContentReplacementEntry
   | GoalStateEntry

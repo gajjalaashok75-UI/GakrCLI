@@ -39,8 +39,10 @@ import {
   getAgentTranscriptPath,
   recordGoalState,
   resetSessionFilePointer,
+  saveCodeModeState,
   saveWorktreeState,
 } from '../../utils/sessionStorage.js'
+import { resetReplModeToSessionEligibility } from '../../tools/REPLTool/constants.js'
 import {
   evictTaskOutput,
   initTaskOutputAsSymlink,
@@ -218,6 +220,7 @@ export async function clearConversation({
     process.env.GAKR_CODE_SESSION_ID = getSessionId()
   }
   await resetSessionFilePointer()
+  saveCodeModeState(resetReplModeToSessionEligibility())
 
   // Preserved local_agent tasks had their TaskOutput symlink baked against the
   // old session ID at spawn time, but post-clear transcript writes land under

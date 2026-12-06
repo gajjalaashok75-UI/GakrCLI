@@ -7,7 +7,8 @@ import { BLACK_CIRCLE } from '../../constants/figures.js';
 import { stringWidth } from '../../ink/stringWidth.js';
 import { Box, Text, useTheme } from '../../ink.js';
 import { useAppStateMaybeOutsideOfProvider } from '../../state/AppState.js';
-import { findToolByName, type Tool, type ToolProgressData, type Tools } from '../../Tool.js';
+import { type Tool, type ToolProgressData, type Tools } from '../../Tool.js';
+import { findToolForDisplay } from '../../utils/toolDisplay.js';
 import type { ProgressMessage } from '../../types/message.js';
 import { useIsClassifierChecking } from '../../utils/classifierApprovalsHook.js';
 import { logForDebugging } from '../../utils/debug.js';
@@ -76,7 +77,7 @@ export function AssistantToolUseMessage({
   // render past the shimmer tick → abort → infinite retry (#21605).
   const parsed = useMemo(() => {
     if (!tools) return null;
-    const tool = findToolByName(tools, param.name);
+    const tool = findToolForDisplay(tools, param.name);
     if (!tool) return null;
     const input = tool.inputSchema.safeParse(param.input);
     const data = input.success ? input.data : undefined;
