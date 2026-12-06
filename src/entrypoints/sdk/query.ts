@@ -89,7 +89,9 @@ import {
 } from './permissions.js'
 import {
   listSessions,
-  forkSession,
+  enforceSdkCodeModeTranscriptCompatibility,
+  forkSessionForQuery,
+  CodeModeTranscriptCompatibilityError,
 } from './sessions.js'
 import {
   parseJsonlEntries as parseJsonlLines,
@@ -262,10 +264,12 @@ async function loadAndInjectSessionMessages(
   let entries: JsonlEntry[]
   let preservedSegment: { headUuid: string; tailUuid: string; anchorUuid: string } | null = null
   let boundaryIndex = -1
+  let preBoundaryEndOffset = 0
 
   const { size: fileSize } = await stat(resolved.filePath)
   if (fileSize > SKIP_PRECOMPACT_THRESHOLD) {
     const scan = await readTranscriptForLoad(resolved.filePath, fileSize)
+    preBoundaryEndOffset = scan.boundaryStartOffset
     entries = parseJsonlLines(scan.postBoundaryBuf.toString('utf8'))
     // For large files, scan.hasPreservedSegment indicates preserved content exists
     // but we need to find the actual segment metadata in the post-boundary entries
@@ -278,6 +282,13 @@ async function loadAndInjectSessionMessages(
     preservedSegment = boundary.preservedSegment
     boundaryIndex = boundary.index
   }
+
+  await enforceSdkCodeModeTranscriptCompatibility({
+    filePath: resolved.filePath,
+    entries,
+    sessionId,
+    preBoundaryEndOffset,
+  })
 
   // Step 2: Index ALL non-sidechain entries by UUID (user, assistant, system, etc.)
   // This matches CLI's loadTranscriptFile() which indexes the full transcript chain.
@@ -731,7 +742,7 @@ class QueryImpl implements Query {
             }
           } else if (self.shouldFork && self._sessionId) {
             try {
-              const forkResult = await forkSession(self._sessionId, {
+              const forkResult = await forkSessionForQuery(self._sessionId, {
                 dir: self.cwd,
                 ...(self.resumeSessionAt
                   ? { upToMessageId: self.resumeSessionAt }
@@ -744,7 +755,8 @@ class QueryImpl implements Query {
               } else {
                 effectiveSessionId = undefined
               }
-            } catch {
+            } catch (error) {
+              if (error instanceof CodeModeTranscriptCompatibilityError) throw error
               effectiveSessionId = undefined
             }
           } else if (self._sessionId) {
