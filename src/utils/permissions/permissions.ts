@@ -468,13 +468,14 @@ export function createPermissionRequestMessage(
 }
 
 export function getDenyRules(context: ToolPermissionContext): PermissionRule[] {
-  return PERMISSION_RULE_SOURCES.flatMap(source =>
+  const rules = PERMISSION_RULE_SOURCES.flatMap<PermissionRule>(source =>
     (context.alwaysDenyRules[source] || []).map(ruleString => ({
       source,
       ruleBehavior: 'deny',
       ruleValue: permissionRuleValueFromString(ruleString),
     })),
   )
+  return context.workspaceDenyRules ? rules.concat(context.workspaceDenyRules) : rules
 }
 
 export function getAskRules(context: ToolPermissionContext): PermissionRule[] {
@@ -2066,6 +2067,15 @@ export async function checkPlanModePermissions(
       context.agentId,
     )
   ) {
+    return null
+  }
+
+  // REPL is a transparent orchestration wrapper with no direct filesystem,
+  // process, or network capability. Every inner effect passes back through
+  // this same plan-mode guard under the inner tool identity, so the wrapper
+  // itself is safe to use for read-only planning even though a particular
+  // script may contain mutations that will be denied when reached.
+  if (tool.name === REPL_TOOL_NAME) {
     return null
   }
 

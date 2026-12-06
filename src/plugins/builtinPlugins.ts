@@ -16,6 +16,7 @@
 import type { Command } from '../commands.js'
 import { localize } from '../i18n/index.js'
 import type { BundledSkillDefinition } from '../skills/bundledSkills.js'
+import type { SettingsJson } from '../utils/settings/types.js'
 import type { BuiltinPluginDefinition, LoadedPlugin } from '../types/plugin.js'
 import { getSettings_DEPRECATED } from '../utils/settings/settings.js'
 
@@ -55,11 +56,12 @@ export function getBuiltinPluginDefinition(
  * enabled/disabled based on user settings (with defaultEnabled as fallback).
  * Plugins whose isAvailable() returns false are omitted entirely.
  */
-export function getBuiltinPlugins(): {
+export function getBuiltinPlugins(
+  settings: SettingsJson = getSettings_DEPRECATED(),
+): {
   enabled: LoadedPlugin[]
   disabled: LoadedPlugin[]
 } {
-  const settings = getSettings_DEPRECATED()
   const enabled: LoadedPlugin[] = []
   const disabled: LoadedPlugin[] = []
 

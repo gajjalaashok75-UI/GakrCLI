@@ -57,7 +57,13 @@ export function diffMarketplaces(
   const upToDate: string[] = []
 
   for (const [name, intent] of Object.entries(declared)) {
-    const state = materialized[name]
+    // Own-property-exact lookup: marketplace names are user-controlled, so a
+    // name colliding with an `Object.prototype` member (constructor / toString
+    // / __proto__ / …) must not resolve to an inherited value and masquerade as
+    // a materialized entry. Same prototype-pollution class as #1787.
+    const state = Object.hasOwn(materialized, name)
+      ? materialized[name]
+      : undefined
     const normalizedIntent = normalizeSource(intent.source, opts?.projectRoot)
 
     if (!state) {

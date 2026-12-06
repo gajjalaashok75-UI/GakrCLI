@@ -39,6 +39,7 @@ import {
   getProjectRoot,
 } from '../../bootstrap/state.js'
 import { logForDebugging } from '../debug.js'
+import { resolveGakrCLIConfigHomeDir } from '../envUtils.js'
 import { expandPath, isPathInsideDir } from '../path.js'
 import { getPlatform, type Platform } from '../platform.js'
 import { settingsChangeDetector } from '../settings/changeDetector.js'
@@ -243,6 +244,13 @@ export function convertToSandboxRuntimeConfig(
   ).filter((p): p is string => p !== undefined)
   denyWrite.push(...settingsPaths)
   denyWrite.push(getManagedSettingsDropInDir())
+
+  // Protect more than settings.json when an explicit config home is set.
+  // Match the settings resolver's NFC normalization without changing the default.
+  const configDirEnv = process.env.GAKR_CONFIG_DIR
+  if (configDirEnv) {
+    denyWrite.push(resolve(resolveGakrCLIConfigHomeDir({ configDirEnv })))
+  }
 
   // Block settings and skills in every root the session has occupied. The
   // session's config lives at the project root; originalCwd follows the

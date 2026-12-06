@@ -1,6 +1,7 @@
 import type { ConfigScope } from 'src/services/mcp/types.js'
 import { type ZodError, type ZodIssue, z } from 'zod/v4'
 import { jsonParse } from '../slowOperations.js'
+import { COMMAND_HOOK_ARGS_UNSUPPORTED_MESSAGE } from '../../schemas/hooks.js'
 import { plural } from '../stringUtils.js'
 import { validatePermissionRule } from './permissionValidation.js'
 import { generateSettingsJSONSchema } from './schemaOutput.js'
@@ -139,7 +140,9 @@ export function formatZodError(
     if (isInvalidValueIssue(issue)) {
       expected = enumValues?.map(v => `"${v}"`).join(', ')
       message = `Invalid value. Expected one of: ${expected}`
-    } else if (isInvalidTypeIssue(issue)) {
+    } else if (isInvalidTypeIssue(issue) && issue.expected !== 'never') {
+      // Forbidden fields use the schema's explanation of what to remove or
+      // replace; treating `never` as an ordinary type loses that guidance.
       const receivedType =
         extractReceivedFromMessage(issue.message) ??
         getReceivedType(issue.input)
@@ -190,7 +193,7 @@ export function validateSettingsFileContent(content: string):
     const jsonData = jsonParse(content)
 
     // Validate against SettingsSchema in strict mode
-    const result = SettingsSchema().strict().safeParse(jsonData)
+    const result = z.strictObject(SettingsSchema().shape).safeParse(jsonData)
 
     if (result.success) {
       return { isValid: true }
@@ -214,6 +217,62 @@ export function validateSettingsFileContent(content: string):
       fullSchema: generateSettingsJSONSchema(),
     }
   }
+}
+
+/**
+ * Drops command hooks that carry an unsupported `args` field before schema
+ * validation, so one bad hook cannot discard the rest of the settings file
+ * (including its permission deny rules). Returns a warning for each drop.
+ */
+export function filterUnsupportedCommandHookArgs(
+  data: unknown,
+  filePath: string,
+): ValidationError[] {
+  if (!data || typeof data !== 'object') return []
+  const root = data as Record<string, unknown>
+  const hooks = root.hooks
+  if (!hooks || typeof hooks !== 'object' || Array.isArray(hooks)) return []
+  const hooksByEvent = hooks as Record<string, unknown>
+
+  const warnings: ValidationError[] = []
+  for (const [event, matchers] of Object.entries(hooksByEvent)) {
+    if (!Array.isArray(matchers)) continue
+    const keptMatchers = matchers.filter((matcher: unknown, matcherIndex) => {
+      if (!matcher || typeof matcher !== 'object') return true
+      const config = matcher as Record<string, unknown>
+      if (!Array.isArray(config.hooks)) return true
+      const hookCount = config.hooks.length
+      const keptHooks = config.hooks.filter((hook: unknown, hookIndex) => {
+        if (
+          !hook ||
+          typeof hook !== 'object' ||
+          (hook as Record<string, unknown>).type !== 'command' ||
+          (hook as Record<string, unknown>).args === undefined
+        ) {
+          return true
+        }
+        warnings.push({
+          file: filePath,
+          path: `hooks.${event}.${matcherIndex}.hooks.${hookIndex}.args`,
+          message: `Command hook was skipped. ${COMMAND_HOOK_ARGS_UNSUPPORTED_MESSAGE}`,
+          invalidValue: (hook as Record<string, unknown>).args,
+        })
+        return false
+      })
+      config.hooks = keptHooks
+      return hookCount === 0 || keptHooks.length > 0
+    })
+    if (keptMatchers.length === matchers.length) continue
+    if (keptMatchers.length > 0) {
+      hooksByEvent[event] = keptMatchers
+    } else {
+      delete hooksByEvent[event]
+    }
+  }
+  if (warnings.length > 0 && Object.keys(hooksByEvent).length === 0) {
+    delete root.hooks
+  }
+  return warnings
 }
 
 /**

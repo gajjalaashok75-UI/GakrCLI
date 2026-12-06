@@ -694,6 +694,11 @@ export type GlobalConfig = {
   // When enabled, triggers forced compaction if the message count exceeds the
   // chosen threshold, regardless of token usage.
   maxMessagesCompactionThreshold?: MaxMessagesCompactionThreshold
+
+  // Global MCP server disabled list. When a project has no disabledMcpServers
+  // configured, this list is used as the fallback so MCP state stays
+  // consistent across projects.
+  disabledMcpServers?: string[]
 }
 
 /**
@@ -801,6 +806,7 @@ export const GLOBAL_CONFIG_KEYS = [
   'remoteDialogSeen',
   'logoColor',
   'maxMessagesCompactionThreshold',
+  'disabledMcpServers',
 ] as const
 
 export type GlobalConfigKey = (typeof GLOBAL_CONFIG_KEYS)[number]
@@ -878,6 +884,18 @@ function computeTrustDialogAccepted(): boolean {
   }
 
   return false
+}
+
+/**
+ * Persisted trust for a selected workspace, including its canonical Git project.
+ * A host that connects on behalf of another directory uses this to decide
+ * whether that workspace's own configuration may take effect.
+ */
+export function isWorkspaceTrusted(directory: string): boolean {
+  return (
+    getCurrentProjectConfig(directory).hasTrustDialogAccepted === true ||
+    isPathTrusted(directory)
+  )
 }
 
 /**
@@ -1875,27 +1893,23 @@ function getConfig<A>(
   }
 }
 
-// Memoized function to get the project path for config lookup
-export const getProjectPathForConfig = memoize((): string => {
-  const originalCwd = getOriginalCwd()
-  const gitRoot = findCanonicalGitRoot(originalCwd)
+function projectConfigKey(cwd: string): string {
+  return normalizePathForConfigKey(findCanonicalGitRoot(cwd) ?? resolve(cwd))
+}
 
-  if (gitRoot) {
-    // Normalize for consistent JSON keys (forward slashes on all platforms)
-    // This ensures paths like C:\Users\... and C:/Users/... map to the same key
-    return normalizePathForConfigKey(gitRoot)
-  }
+// Memoized function to get the project path for config lookup. The CLI keeps
+// the same project identity even when its working directory changes.
+export const getProjectPathForConfig = memoize((): string =>
+  projectConfigKey(getOriginalCwd()),
+)
 
-  // Not in a git repo
-  return normalizePathForConfigKey(resolve(originalCwd))
-})
-
-export function getCurrentProjectConfig(): ProjectConfig {
-  if (process.env.NODE_ENV === 'test') {
+export function getCurrentProjectConfig(cwd?: string): ProjectConfig {
+  if (process.env.NODE_ENV === 'test' && cwd === undefined) {
     return getTestProjectConfigForTesting()
   }
 
-  const absolutePath = getProjectPathForConfig()
+  const absolutePath =
+    cwd === undefined ? getProjectPathForConfig() : projectConfigKey(cwd)
   const config = getGlobalConfig()
 
   if (!config.projects) {

@@ -38,6 +38,7 @@ function gemmaModel(id: string, label: string, contextWindow: number, maxOutputT
 }
 
 export default [
+  geminiModel('gemini-3.8-flash', 'Gemini 3.8 Flash', 65_536),
   geminiModel('gemini-3.1-flash-lite', 'Gemini 3.1 Flash Lite', 65_536),
   geminiModel('gemini-3.1-pro', 'Gemini 3.1 Pro', 65_536),
   geminiModel('gemini-2.5-flash', 'Gemini 2.5 Flash', 65_536),
