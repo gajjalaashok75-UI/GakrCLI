@@ -7,6 +7,11 @@ import {
   releaseSharedMutationLock,
 } from '../test/sharedMutationLock.js'
 import * as realProviders from './model/providers.js'
+import {
+  getReplModeConversationOverride,
+  setReplModeEnabledForSession,
+  setReplModeForConversation,
+} from '../tools/REPLTool/constants.js'
 
 const tempDirs: string[] = []
 const originalSimple = process.env.GAKR_CODE_SIMPLE
@@ -92,6 +97,7 @@ beforeEach(async () => {
 afterEach(async () => {
   try {
     mock.restore()
+    setReplModeEnabledForSession(false)
     mock.module('./model/providers.js', () => realProviders)
     if (originalSimple === undefined) {
       delete process.env.GAKR_CODE_SIMPLE
@@ -310,4 +316,77 @@ test('deserializeMessages still strips thinking blocks for generic OpenAI 3P (no
     type: string
   }>
   expect(content.some(block => block.type === 'thinking')).toBe(false)
+})
+
+test('loadConversationForResume restores the prior mode override when resume fails after validation', async () => {
+  process.env.GAKR_CODE_SIMPLE = '1'
+  setReplModeEnabledForSession(true)
+  setReplModeForConversation(false)
+  const hugeContent = 'x'.repeat(8 * 1024 * 1024 + 32 * 1024)
+  const { loadConversationForResume } = await importFreshConversationRecovery()
+  const log = {
+    date: ts,
+    messages: [user(id(2), hugeContent)],
+    value: 0,
+    created: new Date(ts),
+    modified: new Date(ts),
+    firstPrompt: 'big',
+    messageCount: 1,
+    isSidechain: false,
+    sessionId,
+    codeMode: true,
+  }
+
+  await expect(
+    loadConversationForResume(log as never, undefined),
+  ).rejects.toThrow('too large')
+  expect(getReplModeConversationOverride()).toBe(false)
+})
+
+test('loadConversationForResume keeps the transcript mode active after a compatible resume', async () => {
+  process.env.GAKR_CODE_SIMPLE = '1'
+  setReplModeEnabledForSession(true)
+  setReplModeForConversation(false)
+  const { loadConversationForResume } = await importFreshConversationRecovery()
+  const log = {
+    date: ts,
+    messages: [user(id(3), 'small prompt')],
+    value: 0,
+    created: new Date(ts),
+    modified: new Date(ts),
+    firstPrompt: 'small prompt',
+    messageCount: 1,
+    isSidechain: false,
+    sessionId,
+    codeMode: true,
+  }
+
+  const result = await loadConversationForResume(log as never, undefined)
+
+  expect(result).not.toBeNull()
+  expect(getReplModeConversationOverride()).toBe(true)
+})
+
+test('loadConversationForResume validation failure never activates the transcript mode', async () => {
+  process.env.GAKR_CODE_SIMPLE = '1'
+  setReplModeEnabledForSession(false)
+  setReplModeForConversation(false)
+  const { loadConversationForResume } = await importFreshConversationRecovery()
+  const log = {
+    date: ts,
+    messages: [user(id(4), 'small prompt')],
+    value: 0,
+    created: new Date(ts),
+    modified: new Date(ts),
+    firstPrompt: 'small prompt',
+    messageCount: 1,
+    isSidechain: false,
+    sessionId,
+    codeMode: true,
+  }
+
+  await expect(
+    loadConversationForResume(log as never, undefined),
+  ).rejects.toThrow('cannot be resumed with direct tools')
+  expect(getReplModeConversationOverride()).toBe(false)
 })

@@ -18,6 +18,8 @@ import {
   loadSameRepoMessageLogsProgressive,
   loadTranscriptFile,
   loadTranscriptFromFile,
+  reAppendSessionMetadata,
+  getLastSessionLog,
   recordGoalState,
   recordTranscript,
   flushSessionStorage,
@@ -42,6 +44,8 @@ import {
   setGakrCLIConfigHomeDirForTesting,
 } from './envUtils.js'
 import { resetSettingsCache } from './settings/settingsCache.js'
+import { resetGrowthBook } from '../services/analytics/growthbook.js'
+import { SKIP_PRECOMPACT_THRESHOLD } from './sessionStoragePortable.js'
 
 const tempDirs: string[] = []
 const sessionId = '00000000-0000-4000-8000-000000000999'
@@ -147,6 +151,26 @@ async function writeJsonl(entries: unknown[]): Promise<string> {
   const filePath = join(dir, 'session.jsonl')
   await writeFile(filePath, `${entries.map(e => JSON.stringify(e)).join('\n')}\n`)
   return filePath
+}
+
+async function withLeafPruneEnabled<T>(fn: () => Promise<T>): Promise<T> {
+  const dir = await mkdtemp(join(tmpdir(), 'gakrcli-feature-flags-'))
+  tempDirs.push(dir)
+  const flagsPath = join(dir, 'feature-flags.json')
+  await writeFile(flagsPath, JSON.stringify({ tengu_pebble_leaf_prune: true }))
+  const originalFlagsFile = process.env.GAKR_FEATURE_FLAGS_FILE
+  process.env.GAKR_FEATURE_FLAGS_FILE = flagsPath
+  resetGrowthBook()
+  try {
+    return await fn()
+  } finally {
+    if (originalFlagsFile === undefined) {
+      delete process.env.GAKR_FEATURE_FLAGS_FILE
+    } else {
+      process.env.GAKR_FEATURE_FLAGS_FILE = originalFlagsFile
+    }
+    resetGrowthBook()
+  }
 }
 
 function getToolResultContent(content: unknown): string | undefined {
@@ -898,4 +922,119 @@ test('recurring heartbeat progress types are ephemeral', () => {
   expect(isEphemeralToolProgress('waiting_for_task')).toBe(true)
   expect(isEphemeralToolProgress('agent_progress')).toBe(false)
   expect(isEphemeralToolProgress(undefined)).toBe(false)
+})
+
+test('leaf pruning retains a resume leaf behind rejected REPL descendants', async () => {
+  await withLeafPruneEnabled(async () => {
+    const prompt = user(id(850), null, 'run a script')
+    const replUse = {
+      ...assistant(id(851), id(850), ''),
+      message: {
+        ...assistant(id(851), id(850), '').message,
+        content: [
+          {
+            type: 'tool_use',
+            id: 'repl-use-pruned',
+            name: 'REPL',
+            input: { code: 'await Read({file_path:"a.ts"})' },
+          },
+        ],
+      },
+    }
+    const innerUse = {
+      ...assistant(id(852), id(851), ''),
+      isVirtual: true,
+      message: {
+        ...assistant(id(852), id(851), '').message,
+        content: [
+          {
+            type: 'tool_use',
+            id: 'inner-use-pruned',
+            name: 'Read',
+            input: { file_path: 'a.ts' },
+          },
+        ],
+      },
+    }
+    const innerResult = {
+      ...user(id(853), id(852), [
+        {
+          type: 'tool_result',
+          tool_use_id: 'inner-use-pruned',
+          content: 'inner output',
+          is_error: false,
+        } as ToolResultBlockParam,
+      ]),
+      isVirtual: true,
+    }
+
+    const filePath = await writeJsonl([prompt, replUse, innerUse, innerResult])
+    const { leafUuids } = await loadTranscriptFile(filePath)
+
+    expect(leafUuids.has(id(852))).toBe(false)
+    expect(leafUuids.has(id(853))).toBe(false)
+    expect(leafUuids.has(id(851))).toBe(false)
+    expect(leafUuids.has(id(850))).toBe(true)
+  })
+})
+
+test('session metadata persists and reloads the Code Mode contract', async () => {
+  await withSessionPersistence(async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'gakrcli-session-storage-'))
+    tempDirs.push(dir)
+    const filePath = join(dir, `${sessionId}.jsonl`)
+    await writeFile(
+      filePath,
+      `${JSON.stringify(user(id(805), null, 'resume me'))}\n`,
+    )
+
+    switchSession(sessionId as never, dir)
+    await resetSessionFilePointer()
+    restoreSessionMetadata({ codeMode: true })
+    adoptResumedSessionFile()
+    reAppendSessionMetadata()
+
+    const text = await readFile(filePath, 'utf8')
+    expect(text).toContain('"type":"code-mode"')
+    expect(text).toContain('"codeMode":true')
+
+    const { codeModes } = await loadTranscriptFile(filePath)
+    expect(codeModes.get(sessionId as never)).toBe(true)
+    const lastLog = await getLastSessionLog(sessionId as never)
+    expect(lastLog?.codeMode).toBe(true)
+  })
+})
+
+test('loadTranscriptFile recovers Code Mode metadata written before compaction', async () => {
+  const filler = user(
+    id(810),
+    null,
+    'pre-compact filler '.padEnd(SKIP_PRECOMPACT_THRESHOLD + 100, 'x'),
+  )
+  const boundary = {
+    ...base(id(811), id(810)),
+    type: 'system',
+    subtype: 'compact_boundary',
+    level: 'info',
+    isMeta: false,
+    content: 'Conversation compacted',
+    compactMetadata: {
+      trigger: 'manual',
+      preTokens: 123,
+    },
+  }
+  const postCompactUser = user(id(812), id(811), 'post compact prompt')
+  const postCompactAssistant = assistant(id(813), id(812), 'post compact reply')
+
+  const filePath = await writeJsonl([
+    { type: 'code-mode', sessionId, codeMode: true },
+    filler,
+    boundary,
+    postCompactUser,
+    postCompactAssistant,
+  ])
+
+  const { codeModes } = await loadTranscriptFile(filePath)
+
+  expect(codeModes.get(sessionId as never)).toBe(true)
 })
