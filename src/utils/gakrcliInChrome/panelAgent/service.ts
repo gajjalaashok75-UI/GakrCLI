@@ -1,6 +1,7 @@
 /**\n * Panel Agent Service — Phase 3B\n * HTTP + SSE server, permission event transport, worker lifecycle.\n * Owned by the existing `gakrcli --chrome-extension` process.\n * Does NOT modify protected components (terminal, --chrome, native-host, MCP).\n * Port file at `~/.gakrcli/chrome/agent-server/port.json` matching existing schema.\n */
 
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
+import type { AddressInfo } from 'node:net'
 import { randomUUID } from 'crypto'
 import { join } from 'path'
 import { spawn } from 'node:child_process'
@@ -84,7 +85,7 @@ const store = {
   upsertProject: (): any => ({ id: randomUUID(), name: 'default', rootPath: process.cwd(), preferredCli: 'gakrcli', selectedModel: undefined, enableChromeMcp: true, createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() }),
   listSessions: (projectId?: string): any[] => [],
   getSession: (id: string): AgentSession | undefined => runtimes.get(id)?.session,
-  createSession: (projectId: string, input: { engineName: string; name?: string; model?: string; permissionMode?: string }): AgentSession => {
+  createSession: (projectId: string, input: { engineName: AgentSession['engineName']; name?: string; model?: string; permissionMode?: string }): AgentSession => {
     const sessionId = `sess-${randomUUID()}`
     const session: AgentSession = {
       id: sessionId,
@@ -269,10 +270,11 @@ const store = {
       res.flushHeaders?.()
 
       // Send connected event
-      runtime.emit({
+      const connectedEvent = {
         type: 'connected',
         data: { sessionId, transport: 'sse', timestamp: new Date().toISOString() },
-      } as RealtimeEvent)
+      } as RealtimeEvent
+      for (const listener of runtime.listeners) listener(connectedEvent)
 
       // Listen for events from this runtime and forward to the SSE pipe.
       const send = (event: RealtimeEvent): void => {
@@ -308,8 +310,8 @@ export async function startPanelAgentServer(preferredPort: number = 0): Promise<
   // ── 1. Write port file so the extension can discover it (matching existing schema) ─────
   const server = createServer(route)
   await new Promise<void>((resolve, reject) => {
-    server.listen(preferredPort, '127.0.0.1', () => {
-      const addr = server.address() as NodeJS.Net.AddressInfo
+    server.listen(preferredPort, '127.0.0.1', async () => {
+      const addr = server.address() as AddressInfo
       publishedPort = addr.port
       publishedPid = process.pid
       await publishPortFn(addr.port)
@@ -317,8 +319,8 @@ export async function startPanelAgentServer(preferredPort: number = 0): Promise<
     })
     server.on('error', (err: any) => {
       if (err.code === 'EADDRINUSE') {
-        server.listen(preferredPort + 1, '127.0.0.1', () => {
-          const addr = server.address() as NodeJS.Net.AddressInfo
+        server.listen(preferredPort + 1, '127.0.0.1', async () => {
+          const addr = server.address() as AddressInfo
           publishedPort = addr.port
           publishedPid = process.pid
           await publishPortFn(addr.port)
@@ -359,7 +361,5 @@ export async function startPanelAgentServer(preferredPort: number = 0): Promise<
 }
 
 // ── EXPORTS ───────────────────────────────────────────────────────────────────
-
-export { publishPortFn, readPublishedPortFn, toCliSessionId, isCliSessionId, PanelPermissionRequest }
 
 export type { AgentSession }
