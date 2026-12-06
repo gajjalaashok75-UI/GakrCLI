@@ -43,6 +43,7 @@ import { FILE_READ_TOOL_NAME } from '../../tools/FileReadTool/prompt.js'
 import { FILE_WRITE_TOOL_NAME } from '../../tools/FileWriteTool/prompt.js'
 import { NOTEBOOK_EDIT_TOOL_NAME } from '../../tools/NotebookEditTool/constants.js'
 import { POWERSHELL_TOOL_NAME } from '../../tools/PowerShellTool/toolName.js'
+import { REPL_TOOL_NAME } from '../../tools/REPLTool/constants.js'
 import { SKILL_TOOL_NAME } from '../../tools/SkillTool/constants.js'
 import { parseGitCommitId } from '../../tools/shared/gitOperationTracking.js'
 import {
@@ -324,6 +325,103 @@ function getMcpServerBaseUrlFromToolName(
     return undefined
   }
   return getLoggingSafeMcpBaseUrl(serverConnection.config)
+}
+
+const REPL_HOOK_REDACTED_TEXT = '[inner tool output redacted by REPL PostToolUse hook]'
+
+const ATTACHMENT_PROVENANCE_METADATA_KEYS = new Set([
+  'type',
+  'hookName',
+  'hookEvent',
+  'toolUseID',
+  'decision',
+  'exitCode',
+  'durationMs',
+  'processId',
+])
+
+const SYSTEM_PROVENANCE_METADATA_KEYS = new Set([
+  'type',
+  'subtype',
+  'uuid',
+  'timestamp',
+  'level',
+  'isMeta',
+  'isVirtual',
+  'toolUseID',
+  'preventContinuation',
+])
+
+function redactPayloadValue(value: unknown): unknown {
+  // Object keys can contain sensitive result data just like values.
+  return value === null ? null : REPL_HOOK_REDACTED_TEXT
+}
+
+function redactAttachmentProvenance(attachment: Record<string, unknown>): Record<string, unknown> {
+  return Object.fromEntries(
+    Object.entries(attachment).map(([key, value]) => [
+      key,
+      ATTACHMENT_PROVENANCE_METADATA_KEYS.has(key) ? value : redactPayloadValue(value),
+    ]),
+  )
+}
+
+function redactSystemProvenance(message: Message): Message {
+  return Object.fromEntries(
+    Object.entries(message).map(([key, value]) => [
+      key,
+      SYSTEM_PROVENANCE_METADATA_KEYS.has(key) ? value : redactPayloadValue(value),
+    ]),
+  ) as Message
+}
+
+function redactUserContentBlock(block: unknown): unknown {
+  if (typeof block !== 'object' || block === null) return REPL_HOOK_REDACTED_TEXT
+  return Object.fromEntries(
+    Object.entries(block as Record<string, unknown>).map(([key, value]) => {
+      if (key === 'type' || key === 'tool_use_id' || key === 'is_error') return [key, value]
+      return [key, redactPayloadValue(value)]
+    }),
+  )
+}
+
+/**
+ * Virtual inner messages exist only to give the UI provenance for work the REPL
+ * performed. A PostToolUse hook that replaced the outer result must not leak the
+ * inner payloads it replaced, so scrub everything except structural metadata.
+ */
+function redactReplInnerProvenance(messages: Message[] | undefined): void {
+  if (!messages) return
+  for (let index = 0; index < messages.length; index++) {
+    const message = messages[index]
+    if (message.isVirtual !== true) continue
+    if (message.type === 'attachment') {
+      messages[index] = {
+        ...message,
+        attachment: redactAttachmentProvenance(message.attachment as Record<string, unknown>),
+      } as Message
+      continue
+    }
+    if (message.type === 'system') {
+      messages[index] = redactSystemProvenance(message)
+      continue
+    }
+    if (message.type !== 'user') continue
+    const content = message.message.content
+    const redactedContent = Array.isArray(content)
+      ? content.map(redactUserContentBlock) as ContentBlockParam[]
+      : REPL_HOOK_REDACTED_TEXT
+    messages[index] = {
+      ...message,
+      message: {
+        ...message.message,
+        content: redactedContent,
+      },
+      ...(message.toolUseResult !== undefined
+        ? { toolUseResult: redactPayloadValue(message.toolUseResult) }
+        : {}),
+    }
+  }
 }
 
 export async function* runToolUse(
@@ -1423,10 +1521,10 @@ async function checkPermissionsAndCallTool(
     const toolContextModifier = result.contextModifier
     const mcpMeta = result.mcpMeta
 
-    async function addToolResult(
+    async function createToolResultUpdate(
       toolUseResult: unknown,
       preMappedBlock?: ToolResultBlockParam,
-    ) {
+    ): Promise<MessageUpdateLazy> {
       // Use the pre-mapped block when available (non-MCP tools where hooks
       // don't modify the output), otherwise map from scratch.
       const toolResultBlock = preMappedBlock
@@ -1476,7 +1574,7 @@ async function checkPermissionsAndCallTool(
         }
       }
 
-      resultingMessages.push({
+      return {
         message: createUserMessage({
           content: contentBlocks,
           imagePasteIds: allowImageIds,
@@ -1493,13 +1591,22 @@ async function checkPermissionsAndCallTool(
               modifyContext: toolContextModifier,
             }
           : undefined,
-      })
+      }
     }
 
-    // TOOD(hackyon): refactor so we don't have different experiences for MCP tools
-    if (!isMcpTool(tool)) {
-      await addToolResult(toolOutput, mappedToolResultBlock)
+    async function addToolResult(
+      toolUseResult: unknown,
+      preMappedBlock?: ToolResultBlockParam,
+    ) {
+      resultingMessages.push(
+        await createToolResultUpdate(toolUseResult, preMappedBlock),
+      )
     }
+
+    // Non-MCP results are committed after hooks finish so a hook replacement
+    // never leaves the pre-hook payload in the transcript. Remember where the
+    // result belongs; inner REPL messages are inserted before it.
+    const toolResultInsertionIndex = resultingMessages.length
 
     const postToolHookInfos: StopHookInfo[] = []
     const postToolHookStart = Date.now()
@@ -1514,9 +1621,10 @@ async function checkPermissionsAndCallTool(
       mcpServerType,
       mcpServerBaseUrl,
     )) {
-      if ('updatedMCPToolOutput' in hookResult) {
-        if (isMcpTool(tool)) {
-          toolOutput = hookResult.updatedMCPToolOutput
+      if ('updatedToolOutput' in hookResult) {
+        toolOutput = hookResult.updatedToolOutput
+        if (tool.name === REPL_TOOL_NAME) {
+          redactReplInnerProvenance(result.newMessages)
         }
       } else if (isMcpTool(tool)) {
         hookResults.push(hookResult)
@@ -1562,6 +1670,15 @@ async function checkPermissionsAndCallTool(
 
     if (isMcpTool(tool)) {
       await addToolResult(toolOutput)
+    } else {
+      resultingMessages.splice(
+        toolResultInsertionIndex,
+        0,
+        await createToolResultUpdate(
+          toolOutput,
+          toolOutput === result.data ? mappedToolResultBlock : undefined,
+        ),
+      )
     }
 
     // Show PostToolUse hook timing inline below tool result when > 500ms.
@@ -1587,9 +1704,14 @@ async function checkPermissionsAndCallTool(
 
     // If the tool provided new messages, add them to the list to return.
     if (result.newMessages && result.newMessages.length > 0) {
-      for (const message of result.newMessages) {
-        resultingMessages.push({ message })
-      }
+      const updates = result.newMessages.map(message => ({ message }))
+      // REPL inner provenance must precede the reduced outer result so the
+      // transcript reads use -> result -> outcome.
+      const insertionIndex =
+        tool.name === REPL_TOOL_NAME
+          ? toolResultInsertionIndex
+          : resultingMessages.length
+      resultingMessages.splice(insertionIndex, 0, ...updates)
     }
     // If hook indicated to prevent continuation after successful execution, yield a stop reason message
     if (shouldPreventContinuation) {
@@ -1614,8 +1736,16 @@ async function checkPermissionsAndCallTool(
     addToToolDuration(durationMs)
 
     // Handle MCP auth errors by updating the client status to 'needs-auth'
-    // This updates the /mcp display to show the server needs re-authorization
-    if (error instanceof McpAuthError) {
+    // This updates the /mcp display to show the server needs re-authorization.
+    // A host that owns a live inventory reports through it instead, so the
+    // host can reject a stale failure after another chat already authenticated.
+    const mcpInventory = toolUseContext.options.mcpInventory
+    if (error instanceof McpAuthError && mcpInventory) {
+      const client = toolUseContext.options.mcpClients.find(
+        c => c.name === error.serverName,
+      )
+      if (client) mcpInventory.requireAuthentication(client)
+    } else if (error instanceof McpAuthError) {
       toolUseContext.setAppState(prevState => {
         const serverName = error.serverName
         const existingClientIndex = prevState.mcp.clients.findIndex(

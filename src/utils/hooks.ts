@@ -536,6 +536,7 @@ export interface HookResult {
   additionalContext?: string
   initialUserMessage?: string
   updatedInput?: Record<string, unknown>
+  updatedToolOutput?: unknown
   updatedMCPToolOutput?: unknown
   permissionRequestResult?: PermissionRequestResult
   elicitationResponse?: ElicitationResponse
@@ -556,6 +557,7 @@ export type AggregatedHookResult = {
   additionalContexts?: string[]
   initialUserMessage?: string
   updatedInput?: Record<string, unknown>
+  updatedToolOutput?: unknown
   updatedMCPToolOutput?: unknown
   permissionRequestResult?: PermissionRequestResult
   watchPaths?: string[]
@@ -831,7 +833,11 @@ function processHookJSONOutput({
         break
       case 'PostToolUse':
         result.additionalContext = json.hookSpecificOutput.additionalContext
-        // Extract updatedMCPToolOutput if provided
+        // updatedToolOutput applies to any tool; updatedMCPToolOutput is the
+        // legacy MCP-only alias.
+        if (json.hookSpecificOutput.updatedToolOutput !== undefined) {
+          result.updatedToolOutput = json.hookSpecificOutput.updatedToolOutput
+        }
         if (json.hookSpecificOutput.updatedMCPToolOutput) {
           result.updatedMCPToolOutput =
             json.hookSpecificOutput.updatedMCPToolOutput
@@ -2946,8 +2952,23 @@ async function* executeHooks({
   for await (const result of all(hookPromises)) {
     outcomes[result.outcome]++
 
+    const outputReplacement =
+      result.updatedToolOutput !== undefined
+        ? { updatedToolOutput: result.updatedToolOutput }
+        : result.updatedMCPToolOutput
+          ? { updatedMCPToolOutput: result.updatedMCPToolOutput }
+          : undefined
+    if (outputReplacement) {
+      logForDebugging(
+        `Hook ${hookEvent} (${getHookDisplayText(result.hook)}) replaced tool output`,
+      )
+    }
+
     // Check for preventContinuation early
     if (result.preventContinuation) {
+      // The PostToolUse consumer stops reading after this signal, so publish
+      // the replacement from the same response before it makes that decision.
+      if (outputReplacement) yield outputReplacement
       logForDebugging(
         `Hook ${hookEvent} (${getHookDisplayText(result.hook)}) requested preventContinuation`,
       )
@@ -3009,14 +3030,8 @@ async function* executeHooks({
       }
     }
 
-    // Yield updatedMCPToolOutput if provided (from PostToolUse hooks)
-    if (result.updatedMCPToolOutput) {
-      logForDebugging(
-        `Hook ${hookEvent} (${getHookDisplayText(result.hook)}) replaced MCP tool output`,
-      )
-      yield {
-        updatedMCPToolOutput: result.updatedMCPToolOutput,
-      }
+    if (outputReplacement && !result.preventContinuation) {
+      yield outputReplacement
     }
 
     // Check for permission behavior with precedence: deny > ask > allow

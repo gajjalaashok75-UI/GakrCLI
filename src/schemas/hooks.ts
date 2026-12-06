@@ -26,12 +26,31 @@ const IfConditionSchema = lazySchema(() =>
     ),
 )
 
+/** Explanation shown wherever a command hook's unsupported `args` is reported. */
+export const COMMAND_HOOK_ARGS_UNSUPPORTED_MESSAGE =
+  'Command hooks do not support an "args" field. Put the complete ' +
+  'invocation in "command" (e.g. "command": "sh -c \'printf HANDLER_RAN; cat\'"); ' +
+  'a supplied "args" would otherwise be silently discarded and a ' +
+  'different command would run.'
+
 // Internal factory for individual hook schemas (shared between exported
 // discriminated union members and the HookCommandSchema factory)
 function buildHookSchemas() {
   const BashCommandHookSchema = z.object({
     type: z.literal('command').describe('Shell command hook type'),
     command: z.string().describe('Shell command to execute'),
+    // Command hooks spawn `command` through a shell with an empty argument
+    // array, so zod's default key stripping would silently drop a supplied
+    // `args` and run a different command. Reject the field instead, while
+    // other unknown keys stay tolerated. Settings files drop just the
+    // offending hook before validation (filterUnsupportedCommandHookArgs),
+    // so one bad hook cannot discard the rest of the file.
+    args: z
+      .never({ error: COMMAND_HOOK_ARGS_UNSUPPORTED_MESSAGE })
+      .optional()
+      .describe(
+        'Not supported: put the complete invocation in "command" instead',
+      ),
     if: IfConditionSchema(),
     shell: z
       .enum(SHELL_TYPES)
