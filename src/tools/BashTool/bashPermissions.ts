@@ -68,6 +68,7 @@ import { SandboxManager } from '../../utils/sandbox/sandbox-adapter.js'
 import { jsonStringify } from '../../utils/slowOperations.js'
 import { windowsPathToPosixPath } from '../../utils/windowsPaths.js'
 import { BashTool } from './BashTool.js'
+import { parseLegacyShellCommandForAnalysis } from './bashCommandAnalysis.js'
 import { checkCommandOperatorPermissions } from './bashCommandHelpers.js'
 import {
   bashCommandIsSafeAsync_DEPRECATED,
@@ -1900,7 +1901,9 @@ export async function bashToolHasPermission(
   if (
     SandboxManager.isSandboxingEnabled() &&
     SandboxManager.isAutoAllowBashIfSandboxedEnabled() &&
-    shouldUseSandbox(input)
+    shouldUseSandbox(input, {
+      legacyParse: parseLegacyShellCommandForAnalysis(input.command),
+    })
   ) {
     const sandboxAutoAllowResult = checkSandboxAutoAllow(
       input,

@@ -3,6 +3,10 @@ import { splitCommand_DEPRECATED } from '../../utils/bash/commands.js'
 import { SandboxManager } from '../../utils/sandbox/sandbox-adapter.js'
 import { getSettings_DEPRECATED } from '../../utils/settings/settings.js'
 import {
+  parseLegacyShellCommandForAnalysis,
+  type BashCommandAnalysis,
+} from './bashCommandAnalysis.js'
+import {
   BINARY_HIJACK_VARS,
   bashPermissionRule,
   matchWildcardPattern,
@@ -19,7 +23,14 @@ type SandboxInput = {
 // NOTE: excludedCommands is a user-facing convenience feature, not a security boundary.
 // It is not a security bug to be able to bypass excludedCommands — the sandbox permission
 // system (which prompts users) is the actual security control.
-function containsExcludedCommand(command: string): boolean {
+function containsExcludedCommand(
+  command: string,
+  analysis?: Pick<BashCommandAnalysis, 'legacyParse'>,
+): boolean {
+  if (analysis?.legacyParse.kind === 'failed') {
+    return false
+  }
+
   // Check dynamic config for disabled commands and substrings
   const raw = getFeatureValue_CACHED_MAY_BE_STALE<{
     commands: string[]
@@ -137,7 +148,10 @@ function containsExcludedCommand(command: string): boolean {
   return false
 }
 
-export function shouldUseSandbox(input: Partial<SandboxInput>): boolean {
+export function shouldUseSandbox(
+  input: Partial<SandboxInput>,
+  analysis?: Pick<BashCommandAnalysis, 'legacyParse'>,
+): boolean {
   if (!SandboxManager.isSandboxingEnabled()) {
     return false
   }
@@ -159,9 +173,30 @@ export function shouldUseSandbox(input: Partial<SandboxInput>): boolean {
   }
 
   // Don't sandbox if the command contains user-configured excluded commands
-  if (containsExcludedCommand(input.command)) {
+  if (containsExcludedCommand(input.command, analysis)) {
     return false
   }
 
   return true
+}
+
+/**
+ * Sandbox decision for UI presentation. Fails closed (stays sandboxed) when the
+ * legacy parser cannot tokenize the command, so the indicator and permission
+ * dialog agree with the execution decision instead of advertising an
+ * unsandboxed run that still executes under the sandbox.
+ */
+export function shouldUseSandboxForPresentation(
+  input: Partial<SandboxInput>,
+): boolean {
+  if (!input.command) {
+    return shouldUseSandbox(input)
+  }
+
+  const legacyParse = parseLegacyShellCommandForAnalysis(input.command)
+  if (legacyParse.kind !== 'failed') {
+    return shouldUseSandbox(input)
+  }
+
+  return shouldUseSandbox(input, { legacyParse })
 }
