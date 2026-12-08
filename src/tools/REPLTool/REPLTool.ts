@@ -244,10 +244,17 @@ export const REPLTool = buildTool({
     const duration = typeof output.durationMs === 'number'
       ? ` in ${Math.round(output.durationMs)}ms`
       : ''
+    // A script ending in a bare expression returns undefined, which the model
+    // otherwise reads as a broken tool. Say what to do instead.
+    const resultLine = output.result === undefined
+      ? status === 'completed'
+        ? 'result: undefined — the script returned no value. Use `return <expression>` to surface a value.'
+        : 'result: undefined'
+      : `result: ${formatUnknownForModel(output.result)}`
     const lines = [
       `REPL ${status}${duration}`,
       `tools used: ${toolsUsed.length ? toolsUsed.join(', ') : 'none'}`,
-      `result: ${formatUnknownForModel(output.result)}`,
+      resultLine,
     ]
     if (output.error) lines.push(`error: ${output.error.name}: ${output.error.message}`)
     if (output.residualInnerWork?.active) {

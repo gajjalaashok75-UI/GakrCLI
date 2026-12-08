@@ -216,6 +216,23 @@ describe('REPLTool', () => {
   })
 
 
+  test('explains an undefined completed result instead of reporting a bare undefined', () => {
+    const completed = REPLTool.mapToolResultToToolResultBlockParam(
+      { status: 'completed', code: '1 + 1' },
+      'toolu_noreturn',
+    )
+    expect(String(completed.content)).toContain('returned no value')
+    expect(String(completed.content)).toContain('`return <expression>`')
+    expect(completed.is_error).toBeUndefined()
+
+    const failed = REPLTool.mapToolResultToToolResultBlockParam(
+      { status: 'timeout' },
+      'toolu_timeout_undefined',
+    )
+    expect(String(failed.content)).toContain('result: undefined')
+    expect(String(failed.content)).not.toContain('returned no value')
+  })
+
   test('bounds script input and tolerates partial redacted output', () => {
     expect(REPLTool.inputSchema.safeParse({ code: 'x'.repeat(100_000) }).success).toBe(true)
     expect(REPLTool.inputSchema.safeParse({ code: 'x'.repeat(100_001) }).success).toBe(false)
