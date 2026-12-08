@@ -74,7 +74,7 @@ bun run build
 
 You should see:
 ```
-✓ Built gakrcli v0.1.6 → dist/cli.mjs
+✓ Built gakrcli v0.6.1 → dist/cli.mjs
 ```
 
 ### Step 7 — Save env vars permanently
