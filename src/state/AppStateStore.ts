@@ -596,6 +596,7 @@ export function getDefaultAppState(): AppState {
     effortValue: undefined,
     activeOverlays: new Set<string>(),
     fastMode: false,
+    bagelPanelVisible: false,
     goal: null,
   }
 }

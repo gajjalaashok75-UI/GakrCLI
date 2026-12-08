@@ -1080,6 +1080,32 @@ export function Config({
       });
     }
   },
+  // Web browser headless mode
+  {
+    id: 'webBrowserHeadless',
+    label: 'Web browser headless mode',
+    value: settingsData?.webBrowser?.headless ?? true,
+    type: 'boolean' as const,
+    onChange(headless: boolean) {
+      updateSettingsForSource('localSettings', {
+        webBrowser: {
+          headless: headless
+        }
+      })
+      // Update local state to reflect the change immediately
+      setSettingsData(prev_18 => ({
+        ...prev_18,
+        webBrowser: {
+          ...prev_18?.webBrowser,
+          headless
+        }
+      }))
+      logEvent('tengu_config_changed', {
+        setting: 'webBrowserHeadless' as AnalyticsMetadata_I_VERIFIED_THIS_IS_NOT_CODE_OR_FILEPATHS,
+        value: String(headless) as AnalyticsMetadata_I_VERIFIED_THIS_IS_NOT_CODE_OR_FILEPATHS
+      })
+    }
+  },
   // Teammate mode (only shown when agent swarms are enabled)
   ...(isAgentSwarmsEnabled() ? (() => {
     const cliOverride = getCliTeammateModeOverride();
