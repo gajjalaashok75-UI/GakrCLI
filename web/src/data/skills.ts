@@ -115,6 +115,30 @@ export const skills: Skill[] = [
       'Automate your existing Chrome browser session — open pages in new tabs, click, fill forms, capture screenshots, and read console logs. Requires the GakrCLI Chrome extension with site-level permissions.',
   },
   {
+    name: 'dataviz',
+    invocation: '/dataviz',
+    description:
+      'Chart and dashboard design guidance, including a palette contrast validator. Use when a request calls for a plot, chart, or dashboard.',
+  },
+  {
+    name: 'skill-doctor',
+    invocation: '/skill-doctor',
+    description:
+      'Audit the skills loaded this session: which went unused, and what each one costs in context.',
+  },
+  {
+    name: 'less-permission-prompts',
+    invocation: '/less-permission-prompts',
+    description:
+      'Scan recent sessions for read-only commands that were prompted repeatedly and propose a project allowlist for them.',
+  },
+  {
+    name: 'auto-mode-setup',
+    invocation: '/auto-mode-setup',
+    description:
+      'Inspect this project and recent sessions, then write auto-mode classifier configuration to match how you actually work.',
+  },
+  {
     name: 'use-artifacts',
     invocation: '/use-artifacts',
     description:

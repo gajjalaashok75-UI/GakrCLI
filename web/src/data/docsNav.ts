@@ -19,17 +19,27 @@ export const docsNav: DocsNavGroup[] = [
     ],
   },
   {
-    group: 'reference',
+    group: 'daily use',
     items: [
       { title: 'Slash commands', href: '/docs/slash-commands/' },
       { title: 'Tools', href: '/docs/tools/' },
       { title: 'Agents', href: '/docs/agents/' },
-      { title: 'CLI reference', href: '/docs/cli-reference/' },
-      { title: 'Configuration', href: '/docs/configuration/' },
-      { title: 'Keybindings', href: '/docs/keybindings/' },
       { title: 'Skills', href: '/docs/skills/' },
-      { title: 'Gakrcli in Chrome', href: '/docs/gakrcli-in-chrome/' },
+      { title: 'Code mode', href: '/docs/code-mode/' },
+      { title: 'Keybindings', href: '/docs/keybindings/' },
+      { title: 'Configuration', href: '/docs/configuration/' },
     ],
+  },
+  {
+    group: 'editors & integrations',
+    items: [
+      { title: 'Gakrcli in Chrome', href: '/docs/gakrcli-in-chrome/' },
+      { title: 'VS Code extension', href: '/docs/vscode-extension/' },
+    ],
+  },
+  {
+    group: 'reference',
+    items: [{ title: 'CLI reference', href: '/docs/cli-reference/' }],
   },
 ]
 

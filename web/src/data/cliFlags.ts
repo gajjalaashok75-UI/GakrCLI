@@ -44,6 +44,7 @@ export const flagGroups: FlagGroup[] = [
       { flag: '--json-schema', arg: '<schema>', description: 'JSON Schema for structured output validation of the final result.' },
       { flag: '--include-hook-events', description: 'Include hook lifecycle events in the output stream (stream-json only).' },
       { flag: '--include-partial-messages', description: 'Include partial message chunks as they arrive (stream-json only).' },
+      { flag: '--heartbeat', arg: '<duration>', description: 'Emit a liveness heartbeat while output is quiet (--print only, e.g. 30s or 2m).' },
       { flag: '--replay-user-messages', description: 'Re-emit user messages from stdin back on stdout for acknowledgment (stream-json in and out).' },
     ],
   },
@@ -53,7 +54,7 @@ export const flagGroups: FlagGroup[] = [
     flags: [
       { flag: '--model', arg: '<model>', description: "Model for the session: an alias like 'sonnet' or 'opus', or a full model name." },
       { flag: '--provider', arg: '<provider>', description: 'AI provider to use (anthropic, openai, gemini, github, bedrock, vertex, ollama, …).' },
-      { flag: '--effort', arg: '<level>', description: 'Effort level for model usage: low, medium, high, xhigh, or max.' },
+      { flag: '--effort', arg: '<level>', description: 'Effort level for model usage: low, medium, high, xhigh, max, or ultracode.' },
       { flag: '--fallback-model', arg: '<model>', description: 'Automatic fallback model when the default model is overloaded.' },
       { flag: '--agent', arg: '<agent>', description: "Agent for the current session. Overrides the 'agent' setting." },
       { flag: '--betas', arg: '<betas...>', description: 'Beta headers to include in API requests (API key users only).' },
@@ -77,11 +78,11 @@ export const flagGroups: FlagGroup[] = [
     id: 'permissions',
     label: 'permissions & tools',
     flags: [
-      { flag: '--permission-mode', arg: '<mode>', description: 'Permission mode for the session (e.g. auto, plan, acceptEdits, bypassPermissions).' },
+      { flag: '--permission-mode', arg: '<mode>', description: 'Permission mode for the session: default, acceptEdits, plan, dontAsk, fullAccess, or bypassPermissions.' },
       { flag: '--allowed-tools', arg: '<tools...>', description: 'Comma or space-separated list of tool rules to allow (e.g. "Bash(git:*) Edit").' },
       { flag: '--disallowed-tools', arg: '<tools...>', description: 'Comma or space-separated list of tool rules to deny.' },
       { flag: '--tools', arg: '<tools...>', description: 'Restrict the built-in tool set: "" disables all tools, "default" enables all, or list names like "Bash,Edit,Read".' },
-      { flag: '--dangerously-skip-permissions', description: 'Bypass all permission checks. Recommended only for sandboxes with no internet access.' },
+      { flag: '--dangerously-skip-permissions', description: 'Bypass all permission checks (alias: --yolo). Recommended only for sandboxes with no internet access.' },
       { flag: '--allow-dangerously-skip-permissions', description: 'Make permission bypass available as an option without enabling it by default.' },
       { flag: '--add-dir', arg: '<dirs...>', description: 'Additional directories to allow tool access to.' },
     ],
@@ -100,6 +101,7 @@ export const flagGroups: FlagGroup[] = [
     flags: [
       { flag: '--mcp-config', arg: '<configs...>', description: 'Load MCP servers from JSON files or strings (space-separated).' },
       { flag: '--strict-mcp-config', description: 'Only use MCP servers from --mcp-config, ignoring all other MCP configurations.' },
+      { flag: '--mcp-debug', description: 'Deprecated: use --debug instead. Enables MCP debug mode.' },
     ],
   },
   {
@@ -111,6 +113,10 @@ export const flagGroups: FlagGroup[] = [
       { flag: '--agents', arg: '<json>', description: 'JSON object defining custom agents for the session.' },
       { flag: '--plugin-dir', arg: '<path>', description: 'Load plugins from a directory (repeatable).' },
       { flag: '--ide', description: 'Automatically connect to your IDE on startup if exactly one valid IDE is available.' },
+      { flag: '--chrome', description: 'Enable the GakrCLI in Chrome integration (--no-chrome disables it).' },
+      { flag: '--provider-env-file', arg: '<path>', description: 'Load provider environment variables from a file before validation (repeatable; values already set win).' },
+      { flag: '--disable-slash-commands', description: 'Disable all skills for this session.' },
+      { flag: '--file', arg: '<specs...>', description: 'File resources to download at startup, as file_id:relative_path.' },
     ],
   },
   {
@@ -118,6 +124,8 @@ export const flagGroups: FlagGroup[] = [
     label: 'limits & budgets',
     flags: [
       { flag: '--max-budget-usd', arg: '<amount>', description: 'Maximum dollar amount to spend on API calls (--print only).' },
+      { flag: '--worktree', arg: '[name]', description: 'Run the session in a new git worktree, optionally named.' },
+      { flag: '--tmux', description: 'Create a tmux session for the worktree (requires --worktree).' },
     ],
   },
 ]
@@ -125,12 +133,62 @@ export const flagGroups: FlagGroup[] = [
 export const subcommands: Subcommand[] = [
   {
     name: 'mcp',
-    usage: 'gakrcli mcp [add|remove|list|doctor]',
-    description: 'Manage MCP server configuration from the command line.',
+    usage: 'gakrcli mcp <serve|add-json|add-from-gakrcli-desktop|remove|list|get|reset-project-choices>',
+    description: 'Configure and manage MCP servers, or run GakrCLI itself as an MCP server (mcp serve).',
   },
   {
     name: 'ssh',
     usage: 'gakrcli ssh <host> [dir]',
     description: 'Run GakrCLI on a remote host over SSH. Deploys the binary and tunnels API auth back through your local machine — no remote setup needed.',
+  },
+  {
+    name: 'server',
+    usage: 'gakrcli server [--port] [--host] [--unix] [--workspace]',
+    description: 'Start a session server that other clients can connect to, with idle and concurrency limits.',
+  },
+  {
+    name: 'skills',
+    usage: 'gakrcli skills <list|show|validate|install|remove>',
+    description: 'List, inspect, validate, install, and remove skills.',
+  },
+  {
+    name: 'plugin',
+    usage: 'gakrcli plugin <install|uninstall|enable|disable|update|list|validate|marketplace>',
+    description: 'Manage plugins and marketplaces (alias: gakrcli plugins).',
+  },
+  {
+    name: 'auth',
+    usage: 'gakrcli auth <login|status|logout|xai>',
+    description: 'Sign in, inspect authentication status, and sign out. auth xai manages xAI OAuth credentials.',
+  },
+  {
+    name: 'agents',
+    usage: 'gakrcli agents',
+    description: 'List the agents configured for the current setting sources.',
+  },
+  {
+    name: 'doctor',
+    usage: 'gakrcli doctor [report] [--json] [--out <file>]',
+    description: 'Diagnose the installation and runtime, optionally writing a redacted report.',
+  },
+  {
+    name: 'auto-mode',
+    usage: 'gakrcli auto-mode <defaults|config|critique>',
+    description: 'Inspect the auto mode classifier configuration and get feedback on custom rules.',
+  },
+  {
+    name: 'update',
+    usage: 'gakrcli update',
+    description: 'Check for updates and install the latest version (alias: upgrade).',
+  },
+  {
+    name: 'install',
+    usage: 'gakrcli install [stable|latest|<version>] [--force]',
+    description: 'Install a GakrCLI native build, optionally pinning a version.',
+  },
+  {
+    name: 'setup-token',
+    usage: 'gakrcli setup-token',
+    description: 'Set up a long-lived authentication token.',
   },
 ]

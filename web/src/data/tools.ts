@@ -55,6 +55,7 @@ export const toolGroups: ToolGroup[] = [
       { name: 'Monitor', description: 'Watch and stream output from MCP servers / long-running processes so the agent can react as output arrives.' },
       { name: 'SendMessage', description: 'Send a message to another agent in a multi-agent (coordinator) session.' },
       { name: 'TeamCreate / TeamDelete', description: 'Create or tear down a team of cooperating agents for swarm-style execution.' },
+      { name: 'ListPeers', description: 'List other GakrCLI sessions running on this machine that are reachable over the local inbox socket — the addressing primitive behind cross-session messaging.' },
     ],
   },
   {
@@ -67,6 +68,8 @@ export const toolGroups: ToolGroup[] = [
       { name: 'TodoWrite', description: 'Create and update a hierarchical task list that is shown in the UI and steers multi-step work.' },
       { name: 'GoalTool', description: 'Track a session completion goal: after each turn an evaluator checks whether the goal condition is met and feeds a continuation instruction back to the agent (see /goal on the slash commands page).' },
       { name: 'AskUserQuestion', description: 'Pause and ask the user a structured multiple-choice question when a decision is genuinely needed.' },
+      { name: 'TaskCreate / TaskGet / TaskUpdate / TaskList', description: 'The v2 task list: create tasks, read one, update status/owner, and list the board. Replaces TodoWrite when the task-list feature is on.' },
+      { name: 'snip', description: 'Remove specific messages from the conversation history, replacing them with a compact summary — frees context without losing awareness of what happened.' },
     ],
   },
   {
@@ -89,6 +92,9 @@ export const toolGroups: ToolGroup[] = [
       { name: 'RemoteTrigger', description: 'Register a remote trigger that can wake the session (used with scheduled agents).' },
       { name: 'SubscribePR', description: 'Subscribe to a pull request so the agent can react to its updates.' },
       { name: 'SuggestBackgroundPR', description: 'Suggest spinning off a background PR for work that should not block the main thread.' },
+      { name: 'SendUserMessage / Brief', description: 'Send a message the user will actually read, with markdown and file attachments, and a status that marks it as a reply or a proactive interruption.' },
+      { name: 'PushNotification', description: 'Send a push notification to the user’s mobile device through Remote Control.' },
+      { name: 'SendUserFile', description: 'Send a file from the workspace to the user’s device.' },
     ],
   },
   {
@@ -101,6 +107,16 @@ export const toolGroups: ToolGroup[] = [
       { name: 'ToolSearch', description: 'Search the full tool catalog when the tool list is deferred to save context — the model discovers tools on demand instead of carrying every schema in the prompt.' },
       { name: 'SearchExtraTools / ExecuteExtraTool', description: 'The deferred-tool pair: search discovers an extra tool, ExecuteExtraTool invokes it without loading it permanently into context.' },
       { name: 'Config', description: 'Read or update GakrCLI settings (permissions, env, model defaults) in a structured way.' },
+      { name: 'TerminalCapture', description: 'Read the current contents of a terminal panel so the agent can see output from sessions running in the terminal UI.' },
+    ],
+  },
+  {
+    id: 'scripting',
+    label: 'code mode & scripting',
+    intro: 'One tool that runs code which calls the other tools — the shape of a Code Mode session.',
+    tools: [
+      { name: 'REPL', description: 'Execute JavaScript in an isolated QuickJS runtime where the file, shell, and agent tools are installed as async functions (read, write, edit, glob, grep, bash, agent, plus MCP tools). Intermediate results stay inside the sandbox; only what the script returns comes back, which keeps context small for many-step work. Enabled by experimental Code Mode (GAKR_CODE_EXPERIMENTAL_CODE_MODE=1).' },
+      { name: 'Workflow', description: 'Run a workflow script from .gakrcli/workflows/: deterministic multi-step orchestration with loops, conditionals, fan-out to subagents, caching, and resume from a prior run.' },
     ],
   },
   {
