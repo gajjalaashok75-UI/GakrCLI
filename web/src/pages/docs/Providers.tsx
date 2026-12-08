@@ -10,7 +10,7 @@ const toc = [
 export default function Providers() {
   return (
     <DocsLayout
-      title="gakrcli providers — OpenAI, Gemini, Ollama & 13+ backends"
+      title="gakrcli providers — OpenAI, Gemini, Ollama & more backends"
       description="Connect gakrcli to any model provider: Anthropic, OpenAI-compatible APIs, OpenRouter, Gemini, GitHub Models, Codex OAuth, Ollama, LM Studio, Bedrock, Vertex, and more."
       heading="model providers"
       lede="One agent, every backend. Wire a provider once and switch models mid-session."

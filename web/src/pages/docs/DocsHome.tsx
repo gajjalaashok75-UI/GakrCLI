@@ -25,7 +25,8 @@ export default function DocsHome() {
       <p>gakrcli works with every major AI provider out of the box — no rewrites, no plugins, no platform lock-in:</p>
       <ul>
         <li><strong>OpenAI-compatible</strong> — OpenAI, OpenRouter, DeepSeek, Groq, Mistral, LM Studio, and any other /v1 server</li>
-        <li><strong>Google Gemini</strong> — API-key auth</li>
+        <li><strong>Google Gemini</strong> — API key, access token, or Application Default Credentials</li>
+        <li><strong>Mistral / NVIDIA NIM</strong> — Native routes alongside the OpenAI-compatible path</li>
         <li><strong>GitHub Models</strong> — Interactive OAuth onboarding via <code>/onboard-github</code></li>
         <li><strong>Anthropic</strong> — API key or account login</li>
         <li><strong>Ollama</strong> — Local inference, no API key required</li>
@@ -45,6 +46,8 @@ export default function DocsHome() {
         <li><strong>Session management</strong> — Resume, branch, and rewind conversations. Background tasks, worktree isolation, remote session from your phone</li>
         <li><strong>Per-repo profiles</strong> — Save model, base URL, auth, and runtime defaults so every clone boots the same way</li>
         <li><strong>MCP + plugins</strong> — Extend the agent with MCP servers for web browsing, database queries, and custom toolchains</li>
+        <li><strong><a href="/docs/code-mode/">Code Mode</a></strong> — An experimental mode where the model orchestrates tools with JavaScript in a QuickJS sandbox, cutting context cost for many-step work</li>
+        <li><strong>Editor integrations</strong> — The <a href="/docs/vscode-extension/">VS Code extension</a> runs this same CLI in a sidebar terminal, and <a href="/docs/gakrcli-in-chrome/">GakrCLI in Chrome</a> drives your signed-in browser</li>
         <li><strong>SSH remote sessions</strong> — Run gakrcli on a remote machine with local API auth tunnelled back over the SSH connection</li>
       </ul>
 

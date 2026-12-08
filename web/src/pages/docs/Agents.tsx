@@ -54,6 +54,14 @@ export default function Agents() {
               <td><code>verification</code></td>
               <td>Read-only agent used to verify that a change actually does what it claims (tests, behavior checks).</td>
             </tr>
+            <tr>
+              <td><code>code-reviewer</code></td>
+              <td>Review-focused agent that inspects a diff for correctness and quality issues before you ship it.</td>
+            </tr>
+            <tr>
+              <td><code>statusline-setup</code></td>
+              <td>Helper agent that writes your <code>statusLine</code> configuration from your shell prompt and tooling.</td>
+            </tr>
           </tbody>
         </table>
       </div>

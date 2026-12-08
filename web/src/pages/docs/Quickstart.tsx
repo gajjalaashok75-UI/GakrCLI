@@ -44,7 +44,9 @@ gakrcli`}</code></pre>
 
       <h2 id="next-steps">next steps</h2>
       <ul>
-        <li><strong><a href="/docs/slash-commands/">Slash commands</a></strong> — Learn /compact, /branch, /rewind, /model, /mcp, and 65+ more</li>
+        <li><strong><a href="/docs/code-mode/">Code Mode</a></strong> — The experimental mode where the model orchestrates tools with JavaScript</li>
+        <li><strong><a href="/docs/vscode-extension/">VS Code extension</a></strong> — The same session, in a sidebar terminal</li>
+        <li><strong><a href="/docs/slash-commands/">Slash commands</a></strong> — Learn /compact, /branch, /rewind, /model, /mcp, and 100+ more</li>
         <li><strong><a href="/docs/configuration/">Configuration</a></strong> — Settings files, env vars, and project instructions</li>
         <li><strong><a href="/docs/cli-reference/">CLI reference</a></strong> — All flags for non-interactive runs, SSH sessions, and setup</li>
       </ul>

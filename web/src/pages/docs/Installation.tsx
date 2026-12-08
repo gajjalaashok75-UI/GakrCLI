@@ -21,7 +21,7 @@ export default function Installation() {
     >
       <h2 id="requirements">requirements</h2>
       <ul>
-        <li><strong>Node.js 18+</strong> — The CLI runs on Node.js 18 or later.</li>
+        <li><strong>Node.js 22+</strong> — The CLI declares <code>engines.node: &gt;=22.0.0</code> and runs on Node.js 22 or later.</li>
         <li><strong>npm</strong> — Ships with Node.js, used for the global install.</li>
         <li><strong>git</strong> — Required for gakrcli to create commits and work with your repository.</li>
       </ul>

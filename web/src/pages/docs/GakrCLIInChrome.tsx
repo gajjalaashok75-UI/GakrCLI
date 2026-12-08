@@ -136,7 +136,7 @@ export default function GakrCLIInChrome() {
       <h2 id="chrome-tools">chrome browser tools</h2>
       <p>
         The <code>gakrcli --chrome</code> integration exposes the following tools to the agent. Each tool can be called via the
-        MCP convention <code>mcp__gakrcli-in-chrome__<tool_name></code>.
+        MCP convention <code>mcp__gakrcli-in-chrome__&lt;tool_name&gt;</code>.
       </p>
       <div className="table-wrap">
         <table>
