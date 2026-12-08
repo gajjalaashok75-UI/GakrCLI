@@ -71,7 +71,7 @@ REPO_MAP=1 gakrcli
 
 Or add it to your shell profile for persistent use.
 
-When enabled, the map is built once p[text](../vscode-extension/gakrcli-vscode/terminallog.md)er session and prepended to the system context alongside git status and GAKRCLI.md content. The auto-injected map uses a 1024-token budget.
+When enabled, the map is built once per session and prepended to the system context alongside git status and GAKRCLI.md content. The auto-injected map uses a 1024-token budget.
 
 Auto-injection is skipped in:
 - Bare mode (`--bare`)

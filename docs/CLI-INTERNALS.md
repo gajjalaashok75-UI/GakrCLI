@@ -1319,7 +1319,7 @@ One npm command on macOS, Linux, or Windows. An AUR package exists for Arch.
 
 ## requirements
 
-- **Node.js 18+** — The CLI runs on Node.js 18 or later.
+- **Node.js 22+** — The CLI declares `engines.node: >=22.0.0`.
 - **npm** — Ships with Node.js, used for the global install.
 - **git** — Required for gakrcli to create commits and work with your repository.
 
@@ -1431,7 +1431,7 @@ Switch models any time with `/model`, or pass `--provider` / `--model` on the co
 | provider | setup | notes |
 | --- | --- | --- |
 | **OpenAI-compatible** | `/provider or env vars` | Works with OpenAI, OpenRouter, DeepSeek, Groq, Mistral, LM Studio, and any other compatible /v1 server. |
-| **Google Gemini** | `/provider or env vars` | Supports API-key auth only. |
+| **Google Gemini** | `/provider or env vars` | API key, access token, or Application Default Credentials (`GEMINI_AUTH_MODE`). |
 | **GitHub Models** | `/onboard-github` | Interactive onboarding with saved credentials. |
 | **Codex OAuth** | `/provider` | Opens ChatGPT sign-in in your browser and stores Codex credentials securely. Can also reuse existing Codex CLI auth or env credentials. |
 | **NEAR AI** | `/provider or env vars` | Unified gateway (Claude, GPT, Gemini, plus TEE open models) at https://cloud-api.near.ai/v1. |

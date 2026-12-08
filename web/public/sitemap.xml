@@ -6,9 +6,13 @@
   <url><loc>https://gakrcli.netlify.app/docs/quickstart/</loc><priority>0.8</priority></url>
   <url><loc>https://gakrcli.netlify.app/docs/providers/</loc><priority>0.8</priority></url>
   <url><loc>https://gakrcli.netlify.app/docs/slash-commands/</loc><priority>0.7</priority></url>
+  <url><loc>https://gakrcli.netlify.app/docs/tools/</loc><priority>0.7</priority></url>
+  <url><loc>https://gakrcli.netlify.app/docs/agents/</loc><priority>0.7</priority></url>
   <url><loc>https://gakrcli.netlify.app/docs/cli-reference/</loc><priority>0.7</priority></url>
   <url><loc>https://gakrcli.netlify.app/docs/configuration/</loc><priority>0.7</priority></url>
   <url><loc>https://gakrcli.netlify.app/docs/keybindings/</loc><priority>0.6</priority></url>
   <url><loc>https://gakrcli.netlify.app/docs/skills/</loc><priority>0.6</priority></url>
   <url><loc>https://gakrcli.netlify.app/docs/gakrcli-in-chrome/</loc><priority>0.8</priority></url>
+  <url><loc>https://gakrcli.netlify.app/docs/code-mode/</loc><priority>0.7</priority></url>
+  <url><loc>https://gakrcli.netlify.app/docs/vscode-extension/</loc><priority>0.7</priority></url>
 </urlset>

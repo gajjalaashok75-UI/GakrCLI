@@ -1361,7 +1361,7 @@ first 20 lines
 
 ## Linked Pages
 
-- [Architecture](../pages/architecture.md)
+- [Architecture](../architecture/COMPLETE_SYSTEM_ARCHITECTURE.md)
 ````
 
 ## Graphify Cache Files In This Repository
