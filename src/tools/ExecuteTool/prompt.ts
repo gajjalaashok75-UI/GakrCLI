@@ -1,4 +1,15 @@
 import { EXECUTE_TOOL_NAME } from './constants.js'
+import { isReplModeEnabled } from '../REPLTool/constants.js'
+
+function getCoreToolsGuidance(): string {
+  // In Code Mode, Read/Edit/Write/Bash/Glob/Grep/Agent are not direct tools at
+  // all — telling the model to "call them directly" is what produces the
+  // ExecuteExtraTool("Bash") → "Tool Bash not found" failure.
+  if (isReplModeEnabled()) {
+    return 'ONLY for deferred tools discovered via SearchExtraTools. File, search, shell, notebook, and Agent tools are NOT direct tools in this session — they are functions inside the REPL sandbox (for example await Read({"file_path": "..."})). Do not reach them through ExecuteExtraTool; call them from a REPL script instead.'
+  }
+  return 'ONLY for deferred tools discovered via SearchExtraTools. Core tools (Read, Edit, Write, Bash, Glob, Grep, Agent, WebFetch, WebSearch, Skill) are always in your tool list — call them directly, NOT through ExecuteExtraTool.'
+}
 
 export const DESCRIPTION =
   'ExecuteExtraTool — a first-class core tool that is always loaded and available. Execute any deferred tool by name with parameters. Use it after discovering a tool via SearchExtraTools. This is NOT a remote or external tool — it runs locally with full permissions.'
@@ -10,7 +21,7 @@ export function getPrompt(): string {
 Accepts a tool_name and params, looks up the target tool in the registry, and delegates execution to it. The target tool runs with the same permissions as if called directly.
 
 ## When to use
-ONLY for deferred tools discovered via SearchExtraTools. Core tools (Read, Edit, Write, Bash, Glob, Grep, Agent, WebFetch, WebSearch, Skill) are always in your tool list — call them directly, NOT through ExecuteExtraTool.
+${getCoreToolsGuidance()}
 
 ## How to call — two-step workflow
 
