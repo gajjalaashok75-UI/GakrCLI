@@ -47,6 +47,7 @@ import { SETTING_SOURCES, type SettingSource } from '../settings/constants.js'
 import { getManagedSettingsDropInDir } from '../settings/managedPath.js'
 import {
   getInitialSettings,
+  getRelativeSettingsFilePathForSource,
   getSettings_DEPRECATED,
   getSettingsFilePathForSource,
   getSettingsForSource,
@@ -173,6 +174,19 @@ function shouldAllowManagedReadPathsOnly(): boolean {
   )
 }
 
+function getCurrentCwdSettingsDenyWritePaths(cwd: string): string[] {
+  return [
+    resolve(cwd, '.claude', 'settings.json'),
+    resolve(cwd, '.claude', 'settings.local.json'),
+    resolve(cwd, getRelativeSettingsFilePathForSource('projectSettings')),
+    resolve(cwd, getRelativeSettingsFilePathForSource('localSettings')),
+  ]
+}
+
+function getLegacyGakrCLIConfigDenyWritePaths(cwd: string): string[] {
+  return [resolve(cwd, '.claude')]
+}
+
 /**
  * Convert GakrCLI Code settings format to SandboxRuntimeConfig format
  * (Function exported for testing)
@@ -262,6 +276,23 @@ export function convertToSandboxRuntimeConfig(
   for (const dir of configRoots) {
     denyWrite.push(resolve(dir, '.gakrcli', 'settings.json'))
     denyWrite.push(resolve(dir, '.gakrcli', 'settings.local.json'))
+  }
+
+  // The legacy config directory is still read for settings, hooks, commands,
+  // agents and plugins, so a write there is just as much a sandbox escape as
+  // writing settings.json. Cover the project root, the directory the session
+  // started in (originalCwd follows /cd), and the user-level directory.
+  denyWrite.push(...getLegacyGakrCLIConfigDenyWritePaths(projectRoot))
+  if (projectRoot !== originalCwd) {
+    denyWrite.push(...getLegacyGakrCLIConfigDenyWritePaths(originalCwd))
+  }
+  denyWrite.push(...getLegacyGakrCLIConfigDenyWritePaths(homedir()))
+
+  // A mid-session /cd can move the working directory somewhere the config
+  // roots above do not cover, so protect that directory's config too.
+  if (cwd !== originalCwd) {
+    denyWrite.push(...getCurrentCwdSettingsDenyWritePaths(cwd))
+    denyWrite.push(...getLegacyGakrCLIConfigDenyWritePaths(cwd))
   }
 
   // Block writes to .gakrcli/skills in every root. The sandbox-runtime's
@@ -820,6 +851,21 @@ function getExcludedCommands(): string[] {
 }
 
 /**
+ * sandbox-runtime (pinned dependency) builds the child TMPDIR from the legacy
+ * CLAUDE_CODE_TMPDIR / CLAUDE_TMPDIR names and defaults to /tmp/claude when
+ * neither is set. Mirror the resolved GakrCLI temp root into the name it reads
+ * so the sandboxed child's TMPDIR is the directory our filesystem policy
+ * allows to be written. Without this the child's TMPDIR falls outside
+ * allowWrite and temp-file writes fail inside the sandbox.
+ */
+export function syncSandboxRuntimeTmpDir(): void {
+  const resolved = getGakrCLITempDir()
+  if (process.env.CLAUDE_CODE_TMPDIR !== resolved) {
+    process.env.CLAUDE_CODE_TMPDIR = resolved
+  }
+}
+
+/**
  * Wrap command with sandbox, optionally specifying the shell to use
  */
 async function wrapWithSandbox(
@@ -837,6 +883,7 @@ async function wrapWithSandbox(
     }
   }
 
+  syncSandboxRuntimeTmpDir()
   return BaseSandboxManager.wrapWithSandbox(
     command,
     binShell,
@@ -904,6 +951,7 @@ async function initialize(
       const runtimeConfig = convertToSandboxRuntimeConfig(settings)
 
       // Log monitor is automatically enabled for macOS
+      syncSandboxRuntimeTmpDir()
       await BaseSandboxManager.initialize(runtimeConfig, wrappedCallback)
 
       // Subscribe to settings changes to update sandbox config dynamically

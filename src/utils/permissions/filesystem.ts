@@ -35,8 +35,9 @@ import type {
 } from '../../Tool.js'
 import { FILE_READ_TOOL_NAME } from '../../tools/FileReadTool/prompt.js'
 import { getCwd } from '../cwd.js'
+import { logForDebugging } from '../debug.js'
 import { getGakrCLIConfigHomeDir } from '../envUtils.js'
-import { isENOENT } from '../errors.js'
+import { isENOENT, isFsInaccessible } from '../errors.js'
 import {
   getFsImplementation,
   getPathsForPermissionCheck,
@@ -404,6 +405,21 @@ export function getGakrCLITempDirName(): string {
   return `gakrcli-${uid}`
 }
 
+function ensureUsableTempDir(
+  fs: ReturnType<typeof getFsImplementation>,
+  dirPath: string,
+): void {
+  fs.mkdirSync(dirPath, { mode: 0o700 })
+  const probeDir = join(
+    dirPath,
+    `.write-probe-${process.pid}-${Date.now()}-${Math.random()
+      .toString(36)
+      .slice(2)}`,
+  )
+  fs.mkdirSync(probeDir, { mode: 0o700 })
+  fs.rmdirSync(probeDir)
+}
+
 /**
  * Returns the GakrCLI temp directory path with symlinks resolved.
  * Uses TMPDIR env var if set, otherwise:
@@ -433,7 +449,36 @@ export const getGakrCLITempDir = memoize(function getGakrCLITempDir(): string {
     // If resolution fails, use the original path
   }
 
-  return join(resolvedBaseTmpDir, getGakrCLITempDirName()) + sep
+  const fullPath = join(resolvedBaseTmpDir, getGakrCLITempDirName()) + sep
+
+  // Verify the directory is actually usable - on systems with restricted /tmp
+  // (container environments, systemd private tmp namespaces), the base temp dir
+  // may exist but reject mkdir/writes with EACCES.
+  try {
+    ensureUsableTempDir(fs, fullPath)
+  } catch (e: unknown) {
+    if (isFsInaccessible(e)) {
+      const fallbackDirs = [
+        join(tmpdir(), 'gakrcli-code', getGakrCLITempDirName()) + sep,
+        join(getGakrCLIConfigHomeDir(), 'tmp', getGakrCLITempDirName()) + sep,
+      ]
+      for (const fallbackDir of fallbackDirs) {
+        try {
+          ensureUsableTempDir(fs, fallbackDir)
+          logForDebugging(
+            `GakrCLI temp directory ${fullPath} is not writable; ` +
+              `falling back to ${fallbackDir}`,
+          )
+          return fallbackDir
+        } catch (fallbackError: unknown) {
+          if (!isFsInaccessible(fallbackError)) throw fallbackError
+        }
+      }
+    }
+    throw e
+  }
+
+  return fullPath
 })
 
 /**

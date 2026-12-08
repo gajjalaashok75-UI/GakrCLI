@@ -2,8 +2,15 @@ import { describe, expect, test } from 'bun:test'
 import { homedir, tmpdir } from 'os'
 import { join, resolve, sep } from 'path'
 import {
+  getCwdState,
+  getOriginalCwd,
+  getProjectRoot,
+} from '../../bootstrap/state.js'
+import { getGakrCLITempDir } from '../permissions/filesystem.js'
+import {
   convertToSandboxRuntimeConfig,
   SandboxManager,
+  syncSandboxRuntimeTmpDir,
 } from './sandbox-adapter'
 
 describe('SandboxManager adapter', () => {
@@ -66,6 +73,19 @@ describe('sandbox denyWrite for an explicit config home', () => {
     })
   })
 
+  test('denies the legacy config directory in every session root', () => {
+    const { denyWrite } = convertToSandboxRuntimeConfig({}).filesystem
+    const roots = new Set([
+      getProjectRoot(),
+      getOriginalCwd(),
+      getCwdState(),
+      homedir(),
+    ])
+    for (const root of roots) {
+      expect(denyWrite).toContain(resolve(root, '.claude'))
+    }
+  })
+
   test('root deny covers non-settings config state', () => {
     const configDir = join(tmpdir(), 'gakrcli-config-state')
     withConfigDir(configDir, () => {
@@ -90,3 +110,16 @@ describe('sandbox denyWrite for an explicit config home', () => {
   })
 })
 
+describe('sandbox runtime tmpdir', () => {
+  test('mirrors the resolved temp dir into the legacy name sandbox-runtime reads', () => {
+    const previous = process.env.CLAUDE_CODE_TMPDIR
+    try {
+      delete process.env.CLAUDE_CODE_TMPDIR
+      syncSandboxRuntimeTmpDir()
+      expect(process.env.CLAUDE_CODE_TMPDIR).toBe(getGakrCLITempDir())
+    } finally {
+      if (previous === undefined) delete process.env.CLAUDE_CODE_TMPDIR
+      else process.env.CLAUDE_CODE_TMPDIR = previous
+    }
+  })
+})
