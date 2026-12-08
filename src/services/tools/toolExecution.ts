@@ -43,7 +43,7 @@ import { FILE_READ_TOOL_NAME } from '../../tools/FileReadTool/prompt.js'
 import { FILE_WRITE_TOOL_NAME } from '../../tools/FileWriteTool/prompt.js'
 import { NOTEBOOK_EDIT_TOOL_NAME } from '../../tools/NotebookEditTool/constants.js'
 import { POWERSHELL_TOOL_NAME } from '../../tools/PowerShellTool/toolName.js'
-import { REPL_TOOL_NAME } from '../../tools/REPLTool/constants.js'
+import { REPL_TOOL_NAME, getReplOnlyToolUnavailableHint } from '../../tools/REPLTool/constants.js'
 import { boundReplToolUseResultForPersistence } from '../../tools/REPLTool/outputPersistence.js'
 import { SKILL_TOOL_NAME } from '../../tools/SkillTool/constants.js'
 import { parseGitCommitId } from '../../tools/shared/gitOperationTracking.js'
@@ -484,17 +484,26 @@ export async function* runToolUse(
       }),
       ...mcpToolDetailsForAnalytics(toolName, mcpServerType, mcpServerBaseUrl),
     })
+    // Code Mode removes REPL_ONLY_TOOLS from the direct list; a bare "no such
+    // tool" reads as a broken session, so point at the REPL sandbox.
+    const replHint = findToolByName(
+      toolUseContext.options.tools,
+      REPL_TOOL_NAME,
+    )
+      ? getReplOnlyToolUnavailableHint(toolName)
+      : null
+    const notFoundMessage = `Error: No such tool available: ${toolName}${replHint ?? ''}`
     yield {
       message: createUserMessage({
         content: [
           {
             type: 'tool_result',
-            content: `<tool_use_error>Error: No such tool available: ${toolName}</tool_use_error>`,
+            content: `<tool_use_error>${notFoundMessage}</tool_use_error>`,
             is_error: true,
             tool_use_id: toolUse.id,
           },
         ],
-        toolUseResult: `Error: No such tool available: ${toolName}`,
+        toolUseResult: notFoundMessage,
         sourceToolAssistantUUID: assistantMessage.uuid,
       }),
     }

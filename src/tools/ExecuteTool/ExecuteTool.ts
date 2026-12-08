@@ -19,6 +19,7 @@ import {
 import { DESCRIPTION, getPrompt } from './prompt.js'
 import { EXECUTE_TOOL_NAME } from './constants.js'
 import { isDeferredTool } from '../SearchExtraToolsTool/prompt.js'
+import { REPL_ONLY_TOOLS, REPL_TOOL_NAME } from '../REPLTool/constants.js'
 
 export const inputSchema = lazySchema(() =>
   z.object({
@@ -68,6 +69,12 @@ export const ExecuteTool = buildTool({
 
     const targetTool = findToolByName(tools, input.tool_name)
     if (!targetTool) {
+      // In Code Mode these tools are filtered out of the direct tool list, so
+      // "not found" + "use SearchExtraTools" sends the model to a search that
+      // can never succeed. Point at the REPL sandbox instead.
+      const replOnly =
+        REPL_ONLY_TOOLS.has(input.tool_name) &&
+        tools.some(tool => tool.name === REPL_TOOL_NAME)
       return {
         data: {
           result: null,
@@ -75,7 +82,9 @@ export const ExecuteTool = buildTool({
         },
         newMessages: [
           createUserMessage({
-            content: `Tool "${input.tool_name}" not found. Use SearchExtraTools to discover available tools.`,
+            content: replOnly
+              ? `Tool "${input.tool_name}" is not a direct tool in Code Mode. It exists only inside the REPL sandbox: call REPL with code using the canonical function name, e.g. REPL({"code": "return await ${input.tool_name}({ ... })"}).`
+              : `Tool "${input.tool_name}" not found. Use SearchExtraTools to discover available tools.`,
           }),
         ],
       }
@@ -116,7 +125,7 @@ export const ExecuteTool = buildTool({
         },
         newMessages: [
           createUserMessage({
-            content: `工具 "${input.tool_name}" 当前不可用：Remote Control 未连接。`,
+            content: `Tool "${input.tool_name}" is currently disabled in this session.`,
           }),
         ],
       }

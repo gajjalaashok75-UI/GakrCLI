@@ -12,6 +12,7 @@ import {
 import {
   CODE_MODE_ENV_VAR,
   CODE_MODE_STARTUP_NOTICE,
+  getReplOnlyToolUnavailableHint,
   isReplModeEnabled,
   resolveCodeModeActivationAfterConsent,
   resolveCodeModeEnablement,
@@ -154,6 +155,19 @@ describe('Code Mode source-aware enablement', () => {
     setReplModeEnabledForSession(false)
     process.env[CODE_MODE_ENV_VAR] = '1'
     expect(isReplModeEnabled()).toBe(false)
+  })
+
+  test('hidden direct tools are redirected to the REPL sandbox', () => {
+    expect(getReplOnlyToolUnavailableHint('Read')).toBeNull()
+
+    setReplModeEnabledForSession(true)
+    expect(getReplOnlyToolUnavailableHint('Read')).toContain(
+      'only inside the REPL tool',
+    )
+    expect(getReplOnlyToolUnavailableHint('Read')).toContain('await Read(')
+    // Tools that stay direct in Code Mode get no REPL hint.
+    expect(getReplOnlyToolUnavailableHint('WebFetch')).toBeNull()
+    expect(getReplOnlyToolUnavailableHint('REPL')).toBeNull()
   })
 
   test('refusal leaves Code Mode inactive and unacknowledged', () => {

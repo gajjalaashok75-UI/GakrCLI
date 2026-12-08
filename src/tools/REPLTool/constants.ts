@@ -156,3 +156,15 @@ export const REPL_ERGONOMIC_ALIASES: ReadonlyMap<string, string> = new Map([
 export function getReplErgonomicAlias(toolName: string): string | undefined {
   return REPL_ERGONOMIC_ALIASES.get(toolName)
 }
+
+/**
+ * Suffix appended to "No such tool available" when Code Mode hid the tool from
+ * direct use, so the model is pointed at the REPL sandbox instead of guessing.
+ * Callers must also confirm the REPL tool is present in the session.
+ */
+export function getReplOnlyToolUnavailableHint(
+  toolName: string,
+): string | null {
+  if (!isReplModeEnabled() || !REPL_ONLY_TOOLS.has(toolName)) return null
+  return ` "${toolName}" is not a direct tool in Code Mode — it exists only inside the REPL tool. Call REPL with code like: return await ${toolName}({ ... })`
+}

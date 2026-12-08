@@ -18,6 +18,10 @@ import {
   requestAbort,
 } from '../../utils/interruptionTrace.js'
 import { runToolUse } from './toolExecution.js'
+import {
+  REPL_TOOL_NAME,
+  getReplOnlyToolUnavailableHint,
+} from '../../tools/REPLTool/constants.js'
 import { createToolBatchSpan, endToolBatchSpan } from '../langfuse/index.js'
 import type { LangfuseSpan } from '../langfuse/index.js'
 
@@ -175,6 +179,10 @@ discard(): void {
     }
     const toolDefinition = findToolByName(this.toolDefinitions, block.name)
     if (!toolDefinition) {
+      const replHint = findToolByName(this.toolDefinitions, REPL_TOOL_NAME)
+        ? getReplOnlyToolUnavailableHint(block.name)
+        : null
+      const notFoundMessage = `Error: No such tool available: ${block.name}${replHint ?? ''}`
       this.tools.push({
         id: block.id,
         block,
@@ -187,12 +195,12 @@ discard(): void {
             content: [
               {
                 type: 'tool_result',
-                content: `<tool_use_error>Error: No such tool available: ${block.name}</tool_use_error>`,
+                content: `<tool_use_error>${notFoundMessage}</tool_use_error>`,
                 is_error: true,
                 tool_use_id: block.id,
               },
             ],
-            toolUseResult: `Error: No such tool available: ${block.name}`,
+            toolUseResult: notFoundMessage,
             sourceToolAssistantUUID: assistantMessage.uuid,
           }),
         ],
