@@ -617,6 +617,42 @@ const externalTips: Tip[] = [
       return config.numStartups > 5
     },
   },
+  {
+    id: 'webbrowser-headless',
+    content: async ctx => {
+      const blue = color('suggestion', ctx?.theme ?? 'dark')
+      return `Toggle headless browser mode in ${blue('/config')} → Tools → WebBrowser → headless. Use headless=true for faster scraping, headless=false for debugging.`
+    },
+    cooldownSessions: 10,
+    async isRelevant() {
+      const config = getGlobalConfig()
+      return config.numStartups > 3
+    },
+  },
+  {
+    id: 'tui-focus-mode',
+    content: async ctx => {
+      const blue = color('suggestion', ctx?.theme ?? 'dark')
+      return `Use ${blue('/tui')} for fullscreen terminal UI and ${blue('/focus')} to collapse old messages. Toggle between inline and fullscreen modes seamlessly.`
+    },
+    cooldownSessions: 10,
+    async isRelevant() {
+      const config = getGlobalConfig()
+      return config.numStartups > 3
+    },
+  },
+  {
+    id: 'modes-command',
+    content: async ctx => {
+      const blue = color('suggestion', ctx?.theme ?? 'dark')
+      return `Switch GakrCLI personas with ${blue('/modes')}. Try different modes for planning, coding, reviewing, or custom workflows.`
+    },
+    cooldownSessions: 10,
+    async isRelevant() {
+      const config = getGlobalConfig()
+      return config.numStartups > 5
+    },
+  },
 ]
 const internalOnlyTips: Tip[] = []
 
