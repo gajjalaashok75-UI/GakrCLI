@@ -206,6 +206,9 @@ export class TerminalViewProvider implements vscode.WebviewViewProvider {
       case 'restart':
         await this.restart();
         break;
+      case 'disconnect':
+        await this.disconnect(message.sessionId);
+        break;
       case 'copy':
         await vscode.env.clipboard.writeText(message.text);
         break;
@@ -397,6 +400,25 @@ export class TerminalViewProvider implements vscode.WebviewViewProvider {
   /** Restart requested from outside the webview (command palette). */
   async requestRestart(): Promise<void> {
     await this.restart();
+  }
+
+  /**
+   * Disconnects the current session without starting a new one.
+   * The CLI process is terminated and the session state becomes 'disconnected'.
+   */
+  private async disconnect(sessionId: string): Promise<void> {
+    if (sessionId !== this.sessionId) {
+      return;
+    }
+    this.manager.disposeSession(sessionId);
+    this.sessionId = null;
+    this.state = 'disconnected';
+    this.broadcast({
+      type: 'status',
+      sessionId,
+      state: 'disconnected',
+      exitCode: 0,
+    });
   }
 
   /** Opens a VS Code terminal that installs the CLI, then re-checks. */

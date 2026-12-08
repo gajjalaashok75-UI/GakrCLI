@@ -82,6 +82,15 @@ describe('parseTerminalToHostMessage', () => {
       sessionId: 's',
     });
   });
+
+  it('requires a session id for disconnect', () => {
+    expect(parseTerminalToHostMessage({ type: 'disconnect' })).toBeNull();
+    expect(parseTerminalToHostMessage({ type: 'disconnect', sessionId: '' })).toBeNull();
+    expect(parseTerminalToHostMessage({ type: 'disconnect', sessionId: 's' })).toEqual({
+      type: 'disconnect',
+      sessionId: 's',
+    });
+  });
 });
 
 describe('isSessionState', () => {

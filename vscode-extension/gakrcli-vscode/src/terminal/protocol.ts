@@ -74,7 +74,8 @@ export type TerminalToHostMessage =
   | { type: 'copy'; text: string }
   | { type: 'paste'; sessionId: string; text: string }
   | { type: 'checkCli' }
-  | { type: 'installCli' };
+  | { type: 'installCli' }
+  | { type: 'disconnect'; sessionId: string };
 
 const SESSION_STATES: ReadonlySet<string> = new Set<SessionState>([
   'starting',
@@ -170,6 +171,11 @@ export function parseTerminalToHostMessage(
         return null;
       }
       return { type: 'copy', text: raw.text };
+    case 'disconnect':
+      if (!isSessionId(raw.sessionId)) {
+        return null;
+      }
+      return { type: 'disconnect', sessionId: raw.sessionId };
     default:
       return null;
   }

@@ -345,6 +345,13 @@ export function TerminalApp(): JSX.Element {
     post({ type: 'attach', sessionId: session() });
   };
 
+  const disconnect = (): void => {
+    const sessionId = session();
+    if (sessionId) {
+      post({ type: 'disconnect', sessionId });
+    }
+  };
+
   const copySelection = async (): Promise<void> => {
     const selection = termRef.current?.getSelection();
     if (!selection) {
@@ -429,6 +436,17 @@ export function TerminalApp(): JSX.Element {
         >
           Reconnect
         </button>
+        {running && (
+          <button
+            type="button"
+            className="terminal-action"
+            onClick={disconnect}
+            title="Disconnect from the current session (session can be reconnected later)"
+            aria-label="Disconnect from session"
+          >
+            Disconnect
+          </button>
+        )}
       </div>
 
       <div className="terminal-body">
