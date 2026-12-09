@@ -76,7 +76,7 @@ describe('docs URLs', () => {
       'https://gakrcli.netlify.app/docs/gakrcli-in-chrome/',
     )
     expect(CHROME_EXTENSION_ZIP_URL).toBe(
-      `${GAKR_IN_CHROME_DOCS_URL}gakrcli-in-chrome.zip`,
+      `${GAKR_IN_CHROME_DOCS_URL}gakrcli-in-chrome-1.0.0.zip`,
     )
   })
 

@@ -17,7 +17,7 @@ export const GAKR_IN_CHROME_DOCS_URL =
   'https://gakrcli.netlify.app/docs/gakrcli-in-chrome/'
 
 /** Publish-ready unpacked extension bundle served from the docs site. */
-export const CHROME_EXTENSION_ZIP_URL = `${GAKR_IN_CHROME_DOCS_URL}gakrcli-in-chrome.zip`
+export const CHROME_EXTENSION_ZIP_URL = `${GAKR_IN_CHROME_DOCS_URL}gakrcli-in-chrome-1.0.0.zip`
 
 /** Overrides the stored id, for scripts and CI. */
 export const CHROME_EXTENSION_ID_ENV_VAR = 'GAKR_CHROME_EXTENSION_ID'

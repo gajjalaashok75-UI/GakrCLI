@@ -270,7 +270,7 @@ button:focus-visible,
 .ver { font-size: 11px; font-weight: 400; color: var(--muted-soft); font-family: var(--font-code); }
 
 /* buttons */
-.button { display: inline-flex; align-items: center; gap: 6px; font-size: 14px; font-weight: 500; font-family: var(--font-body); padding: 10px 20px; border-radius: var(--radius-md); cursor: pointer; border: none; line-height: 1; transition: background var(--dur-fast), color var(--dur-fast), border-color var(--dur-fast), transform var(--dur-fast), box-shadow var(--dur-fast); }
+.button { display: inline-flex; align-items: center; gap: 6px; font-size: 14px; font-weight: 500; font-family: var(--font-body); padding: 10px 20px; border-radius: var(--radius-md); cursor: pointer; border: none; line-height: 1; position: relative; z-index: 1; transition: background var(--dur-fast), color var(--dur-fast), border-color var(--dur-fast), transform var(--dur-fast), box-shadow var(--dur-fast); }
 .button-solid { background: var(--primary); color: var(--on-primary); box-shadow: 0 1px 2px rgba(20,20,19,0.08); }
 .button-solid:hover { background: var(--primary-active); box-shadow: 0 6px 16px -6px var(--primary-glow); }
 .button-ghost { background: transparent; color: var(--ink); border: 1px solid var(--hairline); }
