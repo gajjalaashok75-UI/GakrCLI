@@ -81,6 +81,23 @@ describe('WebBrowserTool settings-driven headless', () => {
     expect((executor as unknown as { config: { headless: boolean } }).config.headless).toBe(true);
   });
 
+  it('reports the requested headless mode so a changed setting can replace the shared session', async () => {
+    // WebBrowserTool.call() compares getHeadlessRequested() with the current
+    // setting and calls resetShared() on a mismatch; that comparison is what
+    // makes a mid-session /config toggle take effect on the next tool call.
+    await BTE.resetShared();
+    const headed = await BTE.getShared({ headless: false });
+    expect(headed.getHeadlessRequested()).toBe(false);
+    expect(BTE.getSharedIfExists()?.getHeadlessRequested()).toBe(false);
+
+    await BTE.resetShared();
+    expect(BTE.getSharedIfExists()).toBeNull();
+
+    const headless = await BTE.getShared({ headless: true });
+    expect(headless.getHeadlessRequested()).toBe(true);
+    await BTE.resetShared();
+  });
+
   it('OH_ENABLE_VNC env var still forces headless off even when settings say true', () => {
     // The VNC escape hatch predates the settings wiring and must keep working
     // — it's the documented override for headed mode over a remote display.

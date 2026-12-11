@@ -2978,6 +2978,9 @@ async function run(): Promise<CommanderCommand> {
       // Session-scoped auto-continuation goal — starts unset, matching
       // AppStateStore's default state factory.
       goal: null,
+      // Browser panel starts hidden; the footer pill is the only browser UI
+      // until the user toggles the panel open.
+      bagelPanelVisible: false,
       verbose: verbose ?? getGlobalConfig().verbose ?? false,
       mainLoopModel: initialMainLoopModel,
       mainLoopModelForSession: null,

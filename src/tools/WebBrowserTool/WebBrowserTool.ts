@@ -630,6 +630,17 @@ export const WebBrowserTool = buildTool({
     // `headless: undefined` lets BrowserToolExecutor's constructor default
     // (`?? true`) win, so the absence of a setting keeps today's behavior.
     const headlessFromSettings = getInitialSettings().webBrowser?.headless;
+    // The shared executor ignores options once created, so a /config change
+    // during a session would otherwise keep the old launch mode forever.
+    // Drop the session instead; the next call relaunches with the new mode.
+    const shared = BrowserToolExecutor.getSharedIfExists();
+    if (
+      shared &&
+      headlessFromSettings !== undefined &&
+      shared.getHeadlessRequested() !== headlessFromSettings
+    ) {
+      await BrowserToolExecutor.resetShared();
+    }
     const executor = await BrowserToolExecutor.getShared(
       headlessFromSettings === undefined ? undefined : { headless: headlessFromSettings },
     );

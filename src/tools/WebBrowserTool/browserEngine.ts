@@ -298,6 +298,12 @@ export class BrowserToolExecutor {
   private actionTimeoutSeconds: number;
   private initTimeoutSeconds: number;
   private fullOutputSaveDir: string | null;
+  /**
+   * Headless mode requested at construction, before the OH_ENABLE_VNC
+   * override. The shared executor only reads launch options once, so callers
+   * compare this against the current setting to detect a stale session.
+   */
+  private headlessRequested: boolean;
 
   /**
    * Current page URL, or null if the browser is closed/never navigated.
@@ -311,6 +317,11 @@ export class BrowserToolExecutor {
   /** Effective sensitive_data config (URL filtering is applied by callers). */
   getSensitiveData(): Record<string, string | Record<string, string>> | null {
     return this.config.sensitive_data ?? null;
+  }
+
+  /** Headless mode this executor was created with (pre-VNC-override). */
+  getHeadlessRequested(): boolean {
+    return this.headlessRequested;
   }
   /** MISSING 2 FIX: instance-level lock guarding close(), mirroring Python's `_close_lock`. */
   private closeLock = new AsyncMutex();
@@ -391,6 +402,8 @@ export class BrowserToolExecutor {
     if (actionTimeoutSeconds <= 0) {
       throw new Error('actionTimeoutSeconds must be greater than 0');
     }
+
+    this.headlessRequested = opts.headless ?? true;
 
     this.config = {
       headless,
