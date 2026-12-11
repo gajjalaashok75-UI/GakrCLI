@@ -41,7 +41,7 @@ IMPORTANT: At the start of each browser automation session, call mcp__gakrcli-in
 
 Never reuse tab IDs from a previous/other session. Follow these guidelines:
 1. Only reuse an existing tab if the user explicitly asks to work with it
-2. Otherwise, open the page with mcp__gakrcli-in-chrome__chrome_navigate (pass newWindow: true to open it in a separate window)
+2. Otherwise, open the page with mcp__gakrcli-in-chrome__chrome_navigate and leave newWindow unset. The default opens a new tab in the user's existing Chrome window. Do NOT pass newWindow: true unless the user explicitly asks for a separate window — it creates an extra window instead of reusing the one they already have.
 3. If a tool returns an error indicating the tab doesn't exist or is invalid, call mcp__gakrcli-in-chrome__get_windows_and_tabs to get fresh tab IDs
 4. When a tab is closed by the user or a navigation error occurs, call mcp__gakrcli-in-chrome__get_windows_and_tabs to see what tabs are available`
 

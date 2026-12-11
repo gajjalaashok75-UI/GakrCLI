@@ -338,10 +338,19 @@ class NavigateTool extends BaseBrowserToolExecutor {
         // Try to open a new tab in the specified window, otherwise the most recently active window
         let targetWindow: chrome.windows.Window | null = null;
         if (typeof windowId === 'number') {
-          targetWindow = await chrome.windows.get(windowId, { populate: false });
+          try {
+            targetWindow = await chrome.windows.get(windowId, { populate: false });
+          } catch {
+            console.warn(`Window ID ${windowId} not found, falling back to the last focused window.`);
+          }
         }
         if (!targetWindow) {
-          targetWindow = await chrome.windows.getLastFocused({ populate: false });
+          // getLastFocused rejects when the browser has no windows at all
+          try {
+            targetWindow = await chrome.windows.getLastFocused({ populate: false });
+          } catch {
+            console.warn('No last focused window found.');
+          }
         }
 
         if (targetWindow && targetWindow.id !== undefined) {

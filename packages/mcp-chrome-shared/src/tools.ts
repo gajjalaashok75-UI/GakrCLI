@@ -408,7 +408,8 @@ export const TOOL_SCHEMAS: Tool[] = [
         },
         newWindow: {
           type: 'boolean',
-          description: 'Create a new window to navigate to the URL or not. Defaults to false',
+          description:
+            'Create a new window instead of reusing the existing one. Defaults to false; the default opens a new tab in the most recently focused window.',
         },
         tabId: {
           type: 'number',
