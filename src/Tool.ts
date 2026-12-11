@@ -309,6 +309,7 @@ export type ToolUseContext = {
     registerActivity(reason: string): void
     acquireLease(input: QueryGuardLeaseInput): QueryGuardLease
     beginUserInteraction?(): () => void
+    renewHardMaxWindow?(): void
   }
   onCompactProgress?: (event: CompactProgressEvent) => void
   setSDKStatus?: (status: SDKStatus) => void

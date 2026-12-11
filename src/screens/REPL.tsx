@@ -2951,7 +2951,8 @@ export function REPL({
         queryGuard.registerActivity(reason, queryGeneration);
       },
       acquireLease: (input) => queryGuard.acquireLease(input, queryGeneration),
-      beginUserInteraction: () => queryGuard.beginUserInteraction(queryGeneration)
+      beginUserInteraction: () => queryGuard.beginUserInteraction(queryGeneration),
+      renewHardMaxWindow: () => queryGuard.renewHardMaxWindow(queryGeneration)
     } satisfies ProcessUserInputContext['queryActivity'];
     return {
       abortController,
@@ -3847,7 +3848,9 @@ export function REPL({
         // reads false at the idle prompt. Without this, the stale non-aborted
         // controller makes ctrl+c fire onCancel() (aborting nothing) instead of
         // propagating to the double-press exit flow.
-        setAbortController(null);
+        setAbortController(current =>
+          current === abortController ? null : current,
+        );
       } else {
         const guardCompletedContext = queryGuard.lastContext;
         if ((guardCompletedContext?.terminalReason === 'query-timeout' || guardCompletedContext?.terminalReason === 'hard-max-query-timeout') && guardCompletedContext.queryGeneration === thisGeneration) {
