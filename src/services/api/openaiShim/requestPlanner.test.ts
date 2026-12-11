@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test'
 import {
   createRequestBodyPlanner,
   hydrateOpenAIShimCompatibilityEnv,
+  isOpenAIStrictJsonSchema,
 } from './requestPlanner.js'
 
 const envDependencies = (credential?: string) => ({
@@ -421,5 +422,90 @@ describe('serialization and retry state', () => {
       },
     })
     expect(planner.serializeBody()).toBe('{"z":1,"a":2}')
+  })
+})
+
+describe('structured output planning', () => {
+  const strictSchema = {
+    type: 'object',
+    properties: { riskLevel: { type: 'string' } },
+    required: ['riskLevel'],
+    additionalProperties: false,
+  }
+  const looseSchema = {
+    type: 'object',
+    properties: { ok: { type: 'boolean' }, reason: { type: 'string' } },
+    required: ['ok'],
+    additionalProperties: false,
+  }
+
+  test('detects schemas that satisfy OpenAI strict structured-output rules', () => {
+    expect(isOpenAIStrictJsonSchema(strictSchema)).toBe(true)
+    expect(isOpenAIStrictJsonSchema(looseSchema)).toBe(false)
+    expect(isOpenAIStrictJsonSchema(undefined)).toBe(false)
+    expect(
+      isOpenAIStrictJsonSchema({
+        type: 'object',
+        properties: { nested: looseSchema },
+        required: ['nested'],
+        additionalProperties: false,
+      }),
+    ).toBe(false)
+  })
+
+  test('maps output_config.format to Responses text.format', () => {
+    const body = createPlanner({
+      effectiveTransport: 'responses',
+      params: {
+        messages: [{ role: 'user', content: 'explain' }],
+        max_tokens: 256,
+        stream: false,
+        output_config: { format: { type: 'json_schema', schema: strictSchema } },
+      },
+    }).buildResponsesBody()
+
+    expect(body).toMatchObject({
+      text: {
+        format: {
+          type: 'json_schema',
+          name: 'structured_output',
+          strict: true,
+          schema: strictSchema,
+        },
+      },
+    })
+  })
+
+  test('falls back to strict false for schemas with optional fields', () => {
+    const body = createPlanner({
+      effectiveTransport: 'responses',
+      params: {
+        messages: [{ role: 'user', content: 'check' }],
+        max_tokens: 256,
+        stream: false,
+        output_config: { format: { type: 'json_schema', schema: looseSchema } },
+      },
+    }).buildResponsesBody()
+
+    expect(body.text).toMatchObject({
+      format: { strict: false, schema: looseSchema },
+    })
+  })
+
+  test('forwards output_config on the Anthropic Messages transport', () => {
+    const outputConfig = {
+      format: { type: 'json_schema', schema: strictSchema },
+    }
+    const body = createPlanner({
+      effectiveTransport: 'anthropic_messages',
+      params: {
+        messages: [{ role: 'user', content: 'explain' }],
+        max_tokens: 256,
+        stream: false,
+        output_config: outputConfig,
+      },
+    }).buildAnthropicMessagesBody()
+
+    expect(body).toMatchObject({ output_config: outputConfig })
   })
 })

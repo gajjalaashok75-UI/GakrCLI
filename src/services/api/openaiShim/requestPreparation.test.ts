@@ -354,3 +354,77 @@ test('omits streaming options from a non-streaming loopback request', async () =
 
   expect(prepared.body).not.toHaveProperty('stream_options')
 })
+
+test('translates output_config json_schema to response_format on chat completions', async () => {
+  await ensureIntegrationsLoaded()
+  const schema = {
+    type: 'object',
+    properties: { riskLevel: { type: 'string' } },
+    required: ['riskLevel'],
+    additionalProperties: false,
+  }
+  const processEnv = {
+    OPENAI_BASE_URL: 'https://api.openai.com/v1',
+    OPENAI_API_KEY: 'test-key',
+  }
+  const prepared = prepareOpenAIRequest({
+    request: resolveProviderRequest({
+      model: 'gpt-4o',
+      processEnv,
+    }),
+    requestProcessEnv: processEnv,
+    params: {
+      model: 'gpt-4o',
+      messages: [{ role: 'user', content: 'explain' }],
+      max_tokens: 64,
+      output_config: { format: { type: 'json_schema', schema } },
+    },
+    dependencies,
+  })
+
+  expect(prepared.effectiveTransport).toBe('chat_completions')
+  expect(JSON.parse(prepared.serializeBody())).toMatchObject({
+    response_format: {
+      type: 'json_schema',
+      json_schema: {
+        name: 'structured_output',
+        strict: true,
+        schema,
+      },
+    },
+  })
+})
+
+test('omits response_format on chat routes without json_schema support', async () => {
+  await ensureIntegrationsLoaded()
+  const schema = {
+    type: 'object',
+    properties: { ok: { type: 'boolean' }, reason: { type: 'string' } },
+    required: ['ok'],
+    additionalProperties: false,
+  }
+  const processEnv = {
+    GAKR_CODE_USE_OPENAI: '1',
+    OPENAI_BASE_URL: 'https://api.deepseek.com/v1',
+    OPENAI_API_KEY: 'test-key',
+  }
+  const prepared = prepareOpenAIRequest({
+    request: resolveProviderRequest({
+      model: 'deepseek-chat',
+      processEnv,
+    }),
+    requestProcessEnv: processEnv,
+    params: {
+      model: 'deepseek-chat',
+      messages: [{ role: 'user', content: 'name session' }],
+      max_tokens: 64,
+      output_config: { format: { type: 'json_schema', schema } },
+    },
+    dependencies,
+  })
+
+  expect(prepared.effectiveTransport).toBe('chat_completions')
+  expect(JSON.parse(prepared.serializeBody())).not.toHaveProperty(
+    'response_format',
+  )
+})

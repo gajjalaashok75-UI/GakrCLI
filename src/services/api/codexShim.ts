@@ -813,15 +813,18 @@ async function* readSseEvents(
           continue
         }
 
-        const eventLine = lines.find(line => line.startsWith('event: '))
-        const dataLines = lines.filter(line => line.startsWith('data: '))
+        // SSE: the last `event` field of a frame wins.
+        const eventLine = lines.filter(line => line.startsWith('event:')).at(-1)
+        const dataLines = lines.filter(line => line.startsWith('data:'))
         if (dataLines.length === 0) {
           controlFrameCount++
           continue
         }
 
-        const rawData = dataLines.map(line => line.slice(6)).join('\n')
-        if (rawData === '[DONE]') {
+        const rawData = dataLines
+          .map(line => line.slice(5).replace(/^ /, ''))
+          .join('\n')
+        if (rawData.trim() === '[DONE]') {
           doneMarkerObserved = true
           controlFrameCount++
           traceInterruptionEvent('codex_stream.control_frame', {
@@ -849,8 +852,9 @@ async function* readSseEvents(
           continue
         }
 
-        const event = eventLine?.slice(7).trim() ??
-          (typeof data.type === 'string' ? data.type : undefined)
+        const eventName = eventLine?.slice(6).trim()
+        const event =
+          eventName || (typeof data.type === 'string' ? data.type : undefined)
         if (!event) {
           controlFrameCount++
           continue

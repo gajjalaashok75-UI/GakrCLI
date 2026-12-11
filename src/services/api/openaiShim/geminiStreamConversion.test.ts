@@ -264,3 +264,48 @@ test('reports SAFETY with no content as a blocked reply', async () => {
     delta: { stop_reason: 'end_turn' },
   })
 })
+
+test('reads SSE data fields that omit the space after the colon', async () => {
+  const payload = JSON.stringify({
+    candidates: [{ content: { parts: [{ text: 'hi' }] }, finishReason: 'STOP' }],
+  })
+  const events = await collectEvents(
+    new Response(`data:${payload}\n\ndata:[DONE]\n\n`, {
+      headers: { 'Content-Type': 'text/event-stream' },
+    }),
+  )
+
+  expect(events).toContainEqual(
+    expect.objectContaining({
+      type: 'content_block_delta',
+      delta: { type: 'text_delta', text: 'hi' },
+    }),
+  )
+})
+
+test('completes on a [DONE] frame that starts with an empty data: line', async () => {
+  const payload = JSON.stringify({
+    candidates: [{ content: { parts: [{ text: 'hi' }] }, finishReason: 'STOP' }],
+  })
+  let cancelled = false
+  const response = new Response(
+    new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(
+          new TextEncoder().encode(
+            `data: ${payload}\n\ndata:\ndata: [DONE]\n\n`,
+          ),
+        )
+      },
+      cancel() {
+        cancelled = true
+      },
+    }),
+    { headers: { 'Content-Type': 'text/event-stream' } },
+  )
+
+  const events = await collectEvents(response)
+
+  expect(events.at(-1)).toMatchObject({ type: 'message_stop' })
+  expect(cancelled).toBe(true)
+})

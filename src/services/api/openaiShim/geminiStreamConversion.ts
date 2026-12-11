@@ -158,14 +158,16 @@ export async function* geminiSseToAnthropic(
       for (const chunk of chunks) {
         throwIfStreamAborted(signal)
         const lines = chunk.split('\n').map(line => line.trim()).filter(Boolean)
-        const dataLines = lines.filter(line => line.startsWith('data: '))
+        const dataLines = lines.filter(line => line.startsWith('data:'))
         if (dataLines.length === 0) {
           streamTrace.recordControl()
           continue
         }
 
-        const rawData = dataLines.map(line => line.slice(6)).join('\n')
-        if (rawData === '[DONE]') {
+        const rawData = dataLines
+          .map(line => line.slice(5).replace(/^ /, ''))
+          .join('\n')
+        if (rawData.trim() === '[DONE]') {
           streamTrace.recordControl()
           protocolComplete = true
           yield* emitMessageStart()

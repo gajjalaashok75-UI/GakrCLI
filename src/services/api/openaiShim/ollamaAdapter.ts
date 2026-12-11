@@ -23,6 +23,7 @@ type OllamaChatResponse = {
   message?: {
     role?: string
     content?: string
+    thinking?: string
     tool_calls?: Array<{
       function?: {
         name?: string
@@ -184,9 +185,10 @@ function convertOllamaChatResponseToOpenAI(
   makeMessageId: () => string,
 ): Record<string, unknown> {
   const toolCalls = normalizeOllamaToolCalls(data.message?.tool_calls)
+  const thinking = data.message?.thinking
   return {
     id: makeMessageId(), object: 'chat.completion', created: Math.floor(Date.now() / 1000), model: data.model ?? fallbackModel,
-    choices: [{ index: 0, message: { role: 'assistant', content: data.message?.content ?? '', ...(toolCalls ? { tool_calls: toolCalls } : {}) }, finish_reason: toolCalls ? 'tool_calls' : mapOllamaDoneReason(data.done_reason) }],
+    choices: [{ index: 0, message: { role: 'assistant', content: data.message?.content ?? '', ...(thinking ? { reasoning_content: thinking } : {}), ...(toolCalls ? { tool_calls: toolCalls } : {}) }, finish_reason: toolCalls ? 'tool_calls' : mapOllamaDoneReason(data.done_reason) }],
     usage: buildOpenAIUsageFromOllama(data),
   }
 }
@@ -219,6 +221,7 @@ export function convertOllamaStreamingResponse(response: Response, fallbackModel
   let buffer = ''
   let hasEmittedRole = false
   let hasEmittedToolCall = false
+  let nextToolCallIndex = 0
   const stream = new ReadableStream<Uint8Array>({
     async pull(controller) {
       while (true) {
@@ -246,11 +249,12 @@ export function convertOllamaStreamingResponse(response: Response, fallbackModel
     const chunks: string[] = []
     const delta: Record<string, unknown> = {}
     if (!hasEmittedRole) { delta.role = 'assistant'; hasEmittedRole = true }
+    if (data.message?.thinking) delta.reasoning_content = data.message.thinking
     if (data.message?.content) delta.content = data.message.content
     const toolCalls = normalizeOllamaToolCalls(data.message?.tool_calls)
     if (toolCalls) {
       hasEmittedToolCall = true
-      delta.tool_calls = toolCalls.map((toolCall, index) => ({ index, id: toolCall.id, type: toolCall.type, function: toolCall.function }))
+      delta.tool_calls = toolCalls.map(toolCall => ({ index: nextToolCallIndex++, id: toolCall.id, type: toolCall.type, function: toolCall.function }))
     }
     if (Object.keys(delta).length > 0) chunks.push(openAIStreamChunk(streamId, model, delta))
     if (data.done) {

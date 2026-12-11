@@ -131,3 +131,43 @@ test('repairs truncated JSON objects even without command field', () => {
     '{"cwd":"/tmp"}',
   )
 })
+
+test('recovers a call fenced in ```json before trailing prose', () => {
+  const text = '```json\n{"name":"Bash","arguments":{"command":"ls"}}\n```\nThe command lists the files.'
+
+  expect(parseTextToolCalls(text, () => 1)).toEqual({
+    calls: [{
+      id: 'ollama_tc_1',
+      name: 'Bash',
+      arguments: { command: 'ls' },
+    }],
+    toolCallRanges: [[0, text.indexOf('\n```\nThe') + 4]],
+  })
+})
+
+test('does not recover a fenced call before prose when other fences exist', () => {
+  const text = [
+    '```json',
+    '{"name":"Bash","arguments":{}}',
+    '```',
+    'and another:',
+    '```json',
+    '{"name":"Read","arguments":{}}',
+    '```',
+    'then explain',
+  ].join('\n')
+
+  expect(parseTextToolCalls(text, () => 1).calls).toEqual([])
+})
+
+test('does not recover a fenced call before prose when reasoning markup is present', () => {
+  const text = '<think>hmm</think>\n```json\n{"name":"Bash","arguments":{}}\n```\nthen explain'
+
+  expect(parseTextToolCalls(text, () => 1).calls).toEqual([])
+})
+
+test('does not recover a fenced call before prose when the JSON is not a call shape', () => {
+  const text = '```json\n{"name":"Bash","arguments":{},"extra":true}\n```\nthen explain'
+
+  expect(parseTextToolCalls(text, () => 1).calls).toEqual([])
+})
