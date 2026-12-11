@@ -2,11 +2,7 @@ import { TOOL_SCHEMAS } from '@gakr-gakr/mcp-chrome-shared'
 import { chmod, mkdir, readFile, writeFile } from 'fs/promises'
 import { homedir } from 'os'
 import { join } from 'path'
-import {
-  getIsInteractive,
-  getIsNonInteractiveSession,
-} from '../../bootstrap/state.js'
-import { getFeatureValue_CACHED_MAY_BE_STALE } from '../../services/analytics/growthbook.js'
+import { getIsNonInteractiveSession } from '../../bootstrap/state.js'
 import type { ScopedMcpServerConfig } from '../../services/mcp/types.js'
 import { isInBundledMode } from '../bundledMode.js'
 import { distRoot } from '../distRoot.js'
@@ -42,15 +38,6 @@ import { getChromeSystemPrompt } from './prompt.js'
 import { isChromeExtensionInstalledPortable } from './setupPortable.js'
 
 const CHROME_EXTENSION_RECONNECT_URL = GAKR_IN_CHROME_DOCS_URL
-
-/**
- * How often the background extension scan may run. The scan walks every
- * browser profile directory on disk, and `shouldAutoEnableGakrCLIInChrome` is
- * called on every prompt, so an unthrottled scan would hammer the filesystem.
- */
-const EXTENSION_SCAN_INTERVAL_MS = 60_000
-
-let lastExtensionScanAt = 0
 
 const NATIVE_HOST_IDENTIFIER = 'com.gakr.chrome.bridge'
 const NATIVE_HOST_MANIFEST_NAME = `${NATIVE_HOST_IDENTIFIER}.json`
@@ -161,43 +148,13 @@ export function shouldEnableGakrCLIInChrome(chromeFlag?: boolean): boolean {
     return false
   }
 
-  // Check default config settings
-  const config = getGlobalConfig()
-  if (config.gakrcliInChromeDefaultEnabled !== undefined) {
-    return config.gakrcliInChromeDefaultEnabled
-  }
-
+  // Strict flag gate: nothing but `--chrome` (or the env opt-in) turns chrome
+  // tools on. A persisted default used to enable them in every plain terminal
+  // session, which took the browser away from the built-in WebBrowser tool.
   return false
 }
 
-let autoEnableMemo:
-  | { extensionInstalled: boolean; value: boolean }
-  | undefined = undefined
 let pendingGakrCLIInChromeSetup: Promise<void> | null = null
-
-/**
- * Whether GakrCLI in Chrome should turn itself on for this session.
- *
- * The answer is memoized on the extension-installed flag, but the memo is
- * invalidated when that flag changes. The extension scan runs in the
- * background, so the cached flag can flip from `false` to `true` after the
- * first call — a memo that never re-checked would freeze the pre-scan
- * answer and the skill would never appear for the rest of the session.
- */
-export function shouldAutoEnableGakrCLIInChrome(): boolean {
-  const extensionInstalled = isChromeExtensionInstalled_CACHED_MAY_BE_STALE()
-  if (autoEnableMemo?.extensionInstalled !== extensionInstalled) {
-    autoEnableMemo = {
-      extensionInstalled,
-      value:
-        getIsInteractive() &&
-        extensionInstalled &&
-        getFeatureValue_CACHED_MAY_BE_STALE('tengu_chrome_auto_enable', false),
-    }
-  }
-
-  return autoEnableMemo.value
-}
 
 export function waitForGakrCLIInChromeSetup(): Promise<void> {
   return pendingGakrCLIInChromeSetup ?? Promise.resolve()
@@ -379,49 +336,6 @@ function registerWindowsNativeHosts(manifestPath: string): void {
       }
     })
   }
-}
-
-/**
- * Get cached value of whether Chrome extension is installed. Returns
- * from disk cache immediately, updates cache in background.
- *
- * Use this for sync/startup-critical paths where blocking on filesystem
- * access is not acceptable. The value may be stale if the cache hasn't
- * been updated recently.
- *
- * Only positive detections are persisted. A negative result from the
- * filesystem scan is not cached, because it may come from a machine that
- * shares ~/.gakrcli.json but has no local Chrome (e.g. a remote dev
- * environment using the bridge), and caching it would permanently poison
- * auto-enable for every session on every machine that reads that config.
- */
-function isChromeExtensionInstalled_CACHED_MAY_BE_STALE(): boolean {
-  // Update cache in background without blocking. The scan walks every
-  // browser profile directory, so it is throttled: this function is called
-  // on every auto-enable check, not once per session.
-  const now = Date.now()
-  if (now - lastExtensionScanAt > EXTENSION_SCAN_INTERVAL_MS) {
-    lastExtensionScanAt = now
-    void isChromeExtensionInstalled().then(isInstalled => {
-      // Only persist positive detections — see docstring. The cost of a stale
-      // `true` is one silent MCP connection attempt per session; the cost of a
-      // stale `false` is auto-enable never working again without manual repair.
-      if (!isInstalled) {
-        return
-      }
-      const config = getGlobalConfig()
-      if (config.cachedChromeExtensionInstalled !== isInstalled) {
-        saveGlobalConfig(prev => ({
-          ...prev,
-          cachedChromeExtensionInstalled: isInstalled,
-        }))
-      }
-    })
-  }
-
-  // Return cached value immediately from disk
-  const cached = getGlobalConfig().cachedChromeExtensionInstalled
-  return cached ?? false
 }
 
 /**

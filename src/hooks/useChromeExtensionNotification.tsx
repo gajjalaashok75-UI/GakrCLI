@@ -39,12 +39,5 @@ async function _temp() {
       timeoutMs: 3000
     };
   }
-  if (chromeFlag === undefined) {
-    return {
-      key: "gakrcli-in-chrome-default-enabled",
-      text: "GakrCLI in Chrome enabled \xB7 /chrome",
-      priority: "low" as const
-    };
-  }
   return null;
 }

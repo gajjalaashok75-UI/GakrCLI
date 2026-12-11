@@ -1,26 +1,18 @@
+import { getChromeSurfaceActive } from '../../bootstrap/state.js'
 import { isGakrCLIAISubscriber } from '../../utils/auth.js'
 
+/**
+ * The `gakrcli-in-chrome` skill exists to drive the chrome MCP tools, so it is
+ * only offered while a Chrome surface owns the browser (`gakrcli --chrome`).
+ * A plain terminal session has the built-in WebBrowser tool instead and must
+ * not advertise a skill whose tools are not loaded.
+ */
 export function shouldEnableGakrCLIInChromeSkill(options?: {
-  autoEnabled?: boolean
+  chromeActive?: boolean
   hasGakrCLIInChromeAccess?: boolean
 }): boolean {
-  const autoEnabled =
-    options?.autoEnabled ?? defaultShouldAutoEnableGakrCLIInChrome()
+  const chromeActive = options?.chromeActive ?? getChromeSurfaceActive()
   const hasGakrCLIInChromeAccess =
     options?.hasGakrCLIInChromeAccess ?? isGakrCLIAISubscriber()
-  return autoEnabled && hasGakrCLIInChromeAccess
-}
-
-// Keep this lazy to avoid importing setup.ts while startup code is still
-// wiring shared Chrome-in-GakrCLI state.
-function defaultShouldAutoEnableGakrCLIInChrome(): boolean {
-  try {
-    // eslint-disable-next-line @typescript-eslint/no-require-imports
-    const { shouldAutoEnableGakrCLIInChrome } = require(
-      '../../utils/gakrcliInChrome/setup.js',
-    ) as typeof import('../../utils/gakrcliInChrome/setup.js')
-    return shouldAutoEnableGakrCLIInChrome()
-  } catch {
-    return false
-  }
+  return chromeActive && hasGakrCLIInChromeAccess
 }

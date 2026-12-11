@@ -151,7 +151,7 @@ import type { LogOption } from './types/logs.js';
 import type { Message as MessageType } from './types/message.js';
 import { assertMinVersion } from './utils/autoUpdater.js';
 import { GAKR_IN_CHROME_SKILL_HINT, GAKR_IN_CHROME_SKILL_HINT_WITH_WEBBROWSER } from './utils/gakrcliInChrome/prompt.js';
-import { setupGakrCLIInChrome, shouldAutoEnableGakrCLIInChrome, shouldEnableGakrCLIInChrome, waitForGakrCLIInChromeSetup } from './utils/gakrcliInChrome/setup.js';
+import { setupGakrCLIInChrome, waitForGakrCLIInChromeSetup } from './utils/gakrcliInChrome/setup.js';
 import { mergeGakrCLIInChromeStartupConfig, resolveGakrCLIInChromeStartupMode } from './utils/gakrcliInChrome/startup.js';
 import { getContextWindowForModel } from './utils/context.js';
 import { loadConversationForResume } from './utils/conversationRecovery.js';
@@ -1563,9 +1563,14 @@ async function run(): Promise<CommanderCommand> {
     };
     // Store the explicit CLI flag so teammates can inherit it
     setChromeFlagOverride(chromeOpts.chrome);
+    // Strict flag gate: only `--chrome` — the TUI the Chrome side panel spawns
+    // — owns the browser and loads the chrome MCP. A plain `gakrcli` session
+    // always keeps the built-in WebBrowser tool and never gets chrome tools,
+    // regardless of the persisted `gakrcliInChromeDefaultEnabled` setting or
+    // extension auto-detection.
     const gakrcliInChromeStartupMode = resolveGakrCLIInChromeStartupMode({
-      explicitEnabled: shouldEnableGakrCLIInChrome(chromeOpts.chrome),
-      autoEnabled: shouldAutoEnableGakrCLIInChrome(),
+      explicitEnabled: chromeOpts.chrome === true,
+      autoEnabled: false,
       hasGakrCLIInChromeAccess: isGakrCLIAISubscriber()
     });
     const enableGakrCLIInChrome = gakrcliInChromeStartupMode === 'explicit';
@@ -1600,25 +1605,6 @@ async function run(): Promise<CommanderCommand> {
         // biome-ignore lint/suspicious/noConsole:: intentional console output
         console.error(`Error: Failed to run with GakrCLI in Chrome.`);
         process.exit(1);
-      }
-    } else if (gakrcliInChromeStartupMode === 'auto') {
-      try {
-        // Auto mode leaves the built-in browser tool alone: the Chrome
-        // surface is a bonus here, not a replacement, and the hint tells the
-        // model which to use for what.
-        const hasWebBrowserTool = feature('WEB_BROWSER_TOOL') && !getChromeSurfaceActive()
-        const startupConfig = mergeGakrCLIInChromeStartupConfig({
-          mode: gakrcliInChromeStartupMode,
-          setupResult: setupGakrCLIInChrome(),
-          dynamicMcpConfig,
-          appendSystemPrompt,
-          hasWebBrowserTool
-        });
-        dynamicMcpConfig = startupConfig.dynamicMcpConfig;
-        appendSystemPrompt = startupConfig.appendSystemPrompt;
-      } catch (error) {
-        // Silently skip any errors for the auto-enable
-        logForDebugging(`[GakrCLI in Chrome] Error (auto-enable): ${error}`);
       }
     }
 

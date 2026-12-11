@@ -10,7 +10,6 @@ import { GAKR_IN_CHROME_MCP_SERVER_NAME, openInChrome } from '../../utils/gakrcl
 import { CHROME_EXTENSION_ZIP_URL, GAKR_IN_CHROME_DOCS_URL } from '../../utils/gakrcliInChrome/extensionId.js';
 import { type GakrCLIInChromeStatus, getGakrCLIInChromeStatus } from '../../utils/gakrcliInChrome/preflight.js';
 import { refreshChromeNativeHostManifest, resolveChromeExtensionIdInput, saveChromeExtensionId } from '../../utils/gakrcliInChrome/setup.js';
-import { getGlobalConfig, saveGlobalConfig } from '../../utils/config.js';
 import { env } from '../../utils/env.js';
 import { isRunningOnHomespace } from '../../utils/envUtils.js';
 
@@ -21,13 +20,12 @@ const INSTALL_STEPS = ['Download the extension bundle (a .zip).', 'Unzip it to a
 const TERMINAL_USAGE = 'gakrcli --chrome';
 const SIDE_PANEL_USAGE = 'gakrcli --chrome-extension';
 
-type MenuAction = 'install-extension' | 'set-extension-id' | 'register-native-host' | 'toggle-default';
+type MenuAction = 'install-extension' | 'set-extension-id' | 'register-native-host';
 type View = 'menu' | 'install' | 'set-id';
 
 type Props = {
   onDone: (result?: string) => void;
   status: GakrCLIInChromeStatus;
-  configEnabled: boolean | undefined;
   isGakrCLIAISubscriber: boolean;
   isWSL: boolean;
 };
@@ -43,7 +41,6 @@ function StatusLine({ label, children }: { label: string; children: React.ReactN
 function GakrCLIInChromeMenu({
   onDone,
   status: initialStatus,
-  configEnabled,
   isGakrCLIAISubscriber,
   isWSL
 }: Props): React.ReactNode {
@@ -51,7 +48,6 @@ function GakrCLIInChromeMenu({
   const [status, setStatus] = useState(initialStatus);
   const [view, setView] = useState<View>('menu');
   const [selectKey, setSelectKey] = useState(0);
-  const [enabledByDefault, setEnabledByDefault] = useState(configEnabled ?? false);
   const [idValue, setIdValue] = useState(initialStatus.extensionId ?? '');
   const [cursorOffset, setCursorOffset] = useState((initialStatus.extensionId ?? '').length);
   const [idError, setIdError] = useState<string | null>(null);
@@ -102,7 +98,7 @@ function GakrCLIInChromeMenu({
     saveChromeExtensionId(result.id);
     try {
       await refreshChromeNativeHostManifest();
-      setNote(`Extension id set to ${result.id}. Native host manifest updated. Restart with ${TERMINAL_USAGE} for the terminal, or ${SIDE_PANEL_USAGE} for the Chrome side panel.`);
+      setNote(`Extension id set to ${result.id}. Native host manifest updated. Restart with ${TERMINAL_USAGE} for the terminal, or ${SIDE_PANEL_USAGE} for the Chrome extension in the side panel.`);
     } catch (error) {
       setNote(`Extension id saved, but the native host manifest could not be rewritten: ${error instanceof Error ? error.message : String(error)}`);
     } finally {
@@ -136,15 +132,6 @@ function GakrCLIInChromeMenu({
           setNote(`Could not rewrite the native host manifest: ${error instanceof Error ? error.message : String(error)}`);
         });
         break;
-      case 'toggle-default': {
-        const newValue = !enabledByDefault;
-        saveGlobalConfig(current => ({
-          ...current,
-          gakrcliInChromeDefaultEnabled: newValue
-        }));
-        setEnabledByDefault(newValue);
-        break;
-      }
     }
   }
 
@@ -179,9 +166,6 @@ function GakrCLIInChromeMenu({
       </>
     ),
     value: 'register-native-host'
-  }, {
-    label: `Enabled by default: ${enabledByDefault ? 'Yes' : 'No'}`,
-    value: 'toggle-default'
   });
 
   const isDisabled = isWSL || ((process.env.USER_TYPE as string) !== 'ant' && !isGakrCLIAISubscriber);
@@ -289,7 +273,7 @@ function GakrCLIInChromeMenu({
 
             <Text>
               Then restart: <Text bold>{TERMINAL_USAGE}</Text> for browser tools in this terminal, or{' '}
-              <Text bold>{SIDE_PANEL_USAGE}</Text> for the Chrome side panel.
+              <Text bold>{SIDE_PANEL_USAGE}</Text> for the Chrome extension in the side panel.
             </Text>
 
             <Text dimColor>
@@ -306,7 +290,6 @@ function GakrCLIInChromeMenu({
 
 export const call = async function (onDone: (result?: string) => void): Promise<React.ReactNode> {
   const status = await getGakrCLIInChromeStatus('terminal');
-  const config = getGlobalConfig();
   const isSubscriber = isGakrCLIAISubscriber();
   const isWSL = env.isWslEnvironment();
 
@@ -314,7 +297,6 @@ export const call = async function (onDone: (result?: string) => void): Promise<
     <GakrCLIInChromeMenu
       onDone={onDone}
       status={status}
-      configEnabled={config.gakrcliInChromeDefaultEnabled}
       isGakrCLIAISubscriber={isSubscriber}
       isWSL={isWSL}
     />

@@ -1061,25 +1061,7 @@ export function Config({
         source: 'config_panel' as AnalyticsMetadata_I_VERIFIED_THIS_IS_NOT_CODE_OR_FILEPATHS
       });
     }
-  }] : []), {
-    id: 'gakrcliInChromeDefaultEnabled',
-    label: 'GakrCLI in Chrome enabled by default',
-    value: globalConfig.gakrcliInChromeDefaultEnabled ?? true,
-    type: 'boolean' as const,
-    onChange(enabled_5: boolean) {
-      saveGlobalConfig(current_18 => ({
-        ...current_18,
-        gakrcliInChromeDefaultEnabled: enabled_5
-      }));
-      setGlobalConfig({
-        ...getGlobalConfig(),
-        gakrcliInChromeDefaultEnabled: enabled_5
-      });
-      logEvent('tengu_gakrcli_in_chrome_setting_changed', {
-        enabled: enabled_5
-      });
-    }
-  },
+  }] : []),
   // Web browser headless mode
   {
     id: 'webBrowserHeadless',
