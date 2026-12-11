@@ -98,6 +98,7 @@ import {
   assertValidSessionId,
   mapMessageToSDK,
   releaseEnvMutex,
+  SDK_TOOL_POOL_OPTIONS,
 } from './shared.js'
 import {
   buildPermissionContext,
@@ -1000,7 +1001,7 @@ class SDKSessionImpl implements SDKSession {
       }
       if (mcpTools.length > 0) {
         const permissionContext = this.appStateStore.getState().toolPermissionContext
-        this.engine.updateTools(assembleToolPool(permissionContext, mcpTools))
+        this.engine.updateTools(assembleToolPool(permissionContext, mcpTools, SDK_TOOL_POOL_OPTIONS))
       }
       this.mcpTools = mcpTools
     } catch (err) {
@@ -1322,7 +1323,7 @@ class SDKSessionImpl implements SDKSession {
             ...this.mcpTools.filter(tool => !ownsServerTool(tool)),
             ...result.tools,
           ]
-          assembledPool = assembleToolPool(permissionContext, nextTools)
+          assembledPool = assembleToolPool(permissionContext, nextTools, SDK_TOOL_POOL_OPTIONS)
           this.engine.updateTools(assembledPool)
           this.mcpTools = nextTools
         } else if (result.client.type === 'failed') {
@@ -1330,7 +1331,7 @@ class SDKSessionImpl implements SDKSession {
           // needs auth keeps its authenticate tool (below), so the host or
           // the model can try again.
           const nextTools = this.mcpTools.filter(tool => !ownsServerTool(tool))
-          this.engine.updateTools(assembleToolPool(permissionContext, nextTools))
+          this.engine.updateTools(assembleToolPool(permissionContext, nextTools, SDK_TOOL_POOL_OPTIONS))
           this.mcpTools = nextTools
         } else if (result.client.type === 'needs-auth') {
           // The server was connected before, so the pool still holds its
@@ -1365,7 +1366,7 @@ class SDKSessionImpl implements SDKSession {
               ...this.mcpTools.filter(tool => !ownsServerTool(tool)),
               authTool,
             ]
-            this.engine.updateTools(assembleToolPool(permissionContext, nextTools))
+            this.engine.updateTools(assembleToolPool(permissionContext, nextTools, SDK_TOOL_POOL_OPTIONS))
             this.mcpTools = nextTools
           }
         }
@@ -1514,6 +1515,7 @@ class SDKSessionImpl implements SDKSession {
         ? (assembledPool ?? assembleToolPool(
             this.appStateStore.getState().toolPermissionContext,
             this.mcpTools,
+            SDK_TOOL_POOL_OPTIONS,
           )).filter(tool => tool.mcpInfo?.serverName === name)
         : []
     return {
@@ -1606,7 +1608,7 @@ function createEngineFromOptions(
     : { type: 'disabled' as const }
 
   // Get tools filtered by permission context
-  const tools = getTools(permissionContext)
+  const tools = getTools(permissionContext, SDK_TOOL_POOL_OPTIONS)
 
   // Create file state cache
   const readFileCache = createFileStateCacheWithSizeLimit(100)

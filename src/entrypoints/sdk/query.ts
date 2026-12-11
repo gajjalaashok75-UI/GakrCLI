@@ -69,6 +69,7 @@ import {
   acquireEnvMutex,
   releaseEnvMutex,
   mapMessageToSDK,
+  SDK_TOOL_POOL_OPTIONS,
   type SDKMessage,
   type SDKUserMessage,
   type SDKPermissionTimeoutMessage,
@@ -713,7 +714,7 @@ class QueryImpl implements Query {
                   }
                 }
                 if (mcpTools.length > 0) {
-                  self.engine.updateTools(assembleToolPool(self.permissionContext, mcpTools))
+                  self.engine.updateTools(assembleToolPool(self.permissionContext, mcpTools, SDK_TOOL_POOL_OPTIONS))
                 }
               }
             } catch (err) {
@@ -862,7 +863,7 @@ class QueryImpl implements Query {
       toolPermissionContext: newPermissionContext,
     }))
     // Refresh the engine's tool list to reflect new permissions
-    const updatedTools = assembleToolPool(newPermissionContext, this.sdkMcpTools)
+    const updatedTools = assembleToolPool(newPermissionContext, this.sdkMcpTools, SDK_TOOL_POOL_OPTIONS)
     this.engine.updateTools(updatedTools)
   }
 
@@ -1233,7 +1234,7 @@ export function query(params: {
   const appStateStore = createStore<AppState>(stateWithPermissions)
 
   // Get tools filtered by permission context
-  const tools = getTools(permissionContext)
+  const tools = getTools(permissionContext, SDK_TOOL_POOL_OPTIONS)
 
   // Create file state cache
   const readFileCache = createFileStateCacheWithSizeLimit(100)

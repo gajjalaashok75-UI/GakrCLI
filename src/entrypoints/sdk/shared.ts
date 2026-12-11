@@ -12,6 +12,12 @@ import type {
 } from './coreTypes.generated.js'
 import { validateUuid } from '../../utils/sessionStoragePortable.js'
 
+/**
+ * SDK sessions always receive direct tools. Code Mode's REPL wrapper is an
+ * interactive surface: an SDK host drives tools itself and cannot call into it.
+ */
+export const SDK_TOOL_POOL_OPTIONS = { forceDirectToolInventory: true } as const
+
 // ============================================================================
 // Session ID validation
 // ============================================================================
