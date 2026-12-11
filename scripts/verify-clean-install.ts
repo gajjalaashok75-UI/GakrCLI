@@ -46,7 +46,11 @@ import {
   validateRuntimeDependencyContract,
 } from './externalsValidation.js'
 
-const PACKAGE_NAME = '@gakr-gakr/gakrcli'
+// Read from the manifest instead of repeated here, so every check below looks
+// for the name the tarball was actually packed with.
+const PACKAGE_NAME: string = JSON.parse(
+  readFileSync(join(import.meta.dir, '..', 'package.json'), 'utf8'),
+).name
 const MAX_TARBALL_BYTES = 12_000_000 // current tarball is ~8.8MB; catch payload blowups
 const INSTALL_RETRIES = 3
 const IS_WINDOWS = process.platform === 'win32'
