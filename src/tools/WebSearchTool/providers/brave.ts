@@ -1,5 +1,5 @@
 /**
- * Brave Search API adapter.
+ * Brave Search API provider.
  * GET https://api.search.brave.com/res/v1/web/search?q=...
  * Auth: X-Subscription-Token: <key>   (bare token — no "Bearer" prefix)
  *
@@ -7,26 +7,36 @@
  * non-Bing fallback in the auto chain.
  */
 
+import { getBraveApiKey } from '../../webToolsConfig.js'
 import type { SearchInput, SearchProvider } from './types.js'
-import { applyDomainFilters, safeHostname, type ProviderOutput } from './types.js'
+import {
+  applyDomainFilters,
+  getMaxResults,
+  safeHostname,
+  type ProviderOutput,
+} from './types.js'
 
 export const braveProvider: SearchProvider = {
   name: 'brave',
 
   isConfigured() {
-    return Boolean(process.env.BRAVE_API_KEY)
+    return Boolean(getBraveApiKey())
   },
 
   async search(input: SearchInput, signal?: AbortSignal): Promise<ProviderOutput> {
     const start = performance.now()
+    const apiKey = getBraveApiKey()
+    if (!apiKey) {
+      throw new Error('Brave is not configured. Set an API key in /web-tools or BRAVE_API_KEY.')
+    }
 
     const url = new URL('https://api.search.brave.com/res/v1/web/search')
     url.searchParams.set('q', input.query)
-    url.searchParams.set('count', '15')
+    url.searchParams.set('count', String(getMaxResults(input)))
 
     const res = await fetch(url.toString(), {
       headers: {
-        'X-Subscription-Token': process.env.BRAVE_API_KEY!,
+        'X-Subscription-Token': apiKey,
         Accept: 'application/json',
       },
       signal,

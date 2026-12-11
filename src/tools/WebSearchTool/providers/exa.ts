@@ -1,5 +1,5 @@
 /**
- * Exa Search API adapter.
+ * Exa Search API provider.
  * POST https://api.exa.ai/search
  * Auth: x-api-key: <key>
  *
@@ -19,8 +19,14 @@
  *   results[].text            string     (only when contents.text requested)
  */
 
+import { getExaApiKey } from '../../webToolsConfig.js'
 import type { SearchInput, SearchProvider } from './types.js'
-import { applyDomainFilters, safeHostname, type ProviderOutput } from './types.js'
+import {
+  applyDomainFilters,
+  getMaxResults,
+  safeHostname,
+  type ProviderOutput,
+} from './types.js'
 
 /** Join up to 3 highlight excerpts with an ellipsis separator. */
 function describeFromHighlights(r: any): string | undefined {
@@ -36,15 +42,19 @@ export const exaProvider: SearchProvider = {
   name: 'exa',
 
   isConfigured() {
-    return Boolean(process.env.EXA_API_KEY)
+    return Boolean(getExaApiKey())
   },
 
   async search(input: SearchInput, signal?: AbortSignal): Promise<ProviderOutput> {
     const start = performance.now()
+    const apiKey = getExaApiKey()
+    if (!apiKey) {
+      throw new Error('Exa is not configured. Set an API key in /web-tools or EXA_API_KEY.')
+    }
 
     const body: Record<string, any> = {
       query: input.query,
-      numResults: 15,
+      numResults: getMaxResults(input),
       type: 'auto',
       contents: { highlights: true },
     }
@@ -56,7 +66,7 @@ export const exaProvider: SearchProvider = {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        'x-api-key': process.env.EXA_API_KEY!,
+        'x-api-key': apiKey,
       },
       body: JSON.stringify(body),
       signal,

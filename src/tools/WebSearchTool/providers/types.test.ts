@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { applyDomainFilters, hostMatchesDomain, normalizeHit, safeHostname } from './types.js'
+import { applyDomainFilters, hostMatchesDomain, safeHostname } from './types.js'
 
 // ---------------------------------------------------------------------------
 // safeHostname
@@ -56,56 +56,6 @@ describe('hostMatchesDomain', () => {
   test('partial word collision is blocked', () => {
     expect(hostMatchesDomain('notexample.com', 'example.com')).toBe(false)
     expect(hostMatchesDomain('xample.com', 'example.com')).toBe(false)
-  })
-})
-
-// ---------------------------------------------------------------------------
-// normalizeHit
-// ---------------------------------------------------------------------------
-
-describe('normalizeHit', () => {
-  test('extracts standard fields', () => {
-    const hit = normalizeHit({ title: 'Test', url: 'https://example.com' })
-    expect(hit).toEqual({ title: 'Test', url: 'https://example.com' })
-  })
-
-  test('extracts alternative field names (headline, link, snippet)', () => {
-    const hit = normalizeHit({
-      headline: 'Test',
-      link: 'https://ex.com',
-      snippet: 'desc',
-    })
-    expect(hit?.title).toBe('Test')
-    expect(hit?.url).toBe('https://ex.com')
-    expect(hit?.description).toBe('desc')
-  })
-
-  test('extracts source from various keys', () => {
-    const hit = normalizeHit({
-      title: 'T',
-      url: 'https://example.com',
-      displayLink: 'example.com',
-    })
-    expect(hit?.source).toBe('example.com')
-  })
-
-  test('returns null for empty object', () => {
-    expect(normalizeHit({})).toBeNull()
-  })
-
-  test('returns null for null input', () => {
-    expect(normalizeHit(null)).toBeNull()
-  })
-
-  test('returns null for non-object input', () => {
-    expect(normalizeHit('string')).toBeNull()
-    expect(normalizeHit(42)).toBeNull()
-  })
-
-  test('uses url as title when title missing', () => {
-    const hit = normalizeHit({ url: 'https://example.com' })
-    expect(hit?.title).toBe('https://example.com')
-    expect(hit?.url).toBe('https://example.com')
   })
 })
 

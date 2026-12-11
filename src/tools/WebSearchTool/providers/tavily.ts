@@ -1,31 +1,47 @@
 /**
- * Tavily Search API adapter.
- * POST https://api.tavily.com/search
+ * Tavily Search API provider.
+ * POST {tavilyEndpointUrl}/search (default https://api.tavily.com)
  * Auth: Authorization: Bearer tvly-xxxx
+ *
+ * The endpoint is configurable from `/web-tools` so a proxy/gateway can be
+ * used instead of the hosted API.
  */
 
+import {
+  getTavilyApiKey,
+  getTavilyBaseUrl,
+} from '../../webToolsConfig.js'
 import type { SearchInput, SearchProvider } from './types.js'
-import { applyDomainFilters, safeHostname, type ProviderOutput } from './types.js'
+import {
+  applyDomainFilters,
+  getMaxResults,
+  safeHostname,
+  type ProviderOutput,
+} from './types.js'
 
 export const tavilyProvider: SearchProvider = {
   name: 'tavily',
 
   isConfigured() {
-    return Boolean(process.env.TAVILY_API_KEY)
+    return Boolean(getTavilyApiKey())
   },
 
   async search(input: SearchInput, signal?: AbortSignal): Promise<ProviderOutput> {
     const start = performance.now()
+    const apiKey = getTavilyApiKey()
+    if (!apiKey) {
+      throw new Error('Tavily is not configured. Set an API key in /web-tools or TAVILY_API_KEY.')
+    }
 
-    const res = await fetch('https://api.tavily.com/search', {
+    const res = await fetch(`${getTavilyBaseUrl()}/search`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        Authorization: `Bearer ${process.env.TAVILY_API_KEY}`,
+        Authorization: `Bearer ${apiKey}`,
       },
       body: JSON.stringify({
         query: input.query,
-        max_results: 15,
+        max_results: getMaxResults(input),
         include_answer: false,
       }),
       signal,

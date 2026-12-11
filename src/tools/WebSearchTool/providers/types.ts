@@ -1,14 +1,10 @@
 /**
- * Search provider adapter types.
+ * Search provider types.
  *
- * Every backend implements SearchProvider. WebSearchTool.selectProvider()
- * picks the right one; shared logic (domain filtering, snippet formatting,
- * result-block construction) lives in the tool layer, not in adapters.
+ * Every backend implements SearchProvider. The tool layer owns formatting;
+ * shared logic (domain filtering) lives here so every provider applies the
+ * same rules.
  */
-
-// ---------------------------------------------------------------------------
-// Shared types
-// ---------------------------------------------------------------------------
 
 export interface SearchHit {
   title: string
@@ -21,6 +17,16 @@ export interface SearchInput {
   query: string
   allowed_domains?: string[]
   blocked_domains?: string[]
+  /** Maximum number of hits to return (provider default: 15) */
+  num_results?: number
+}
+
+export const DEFAULT_MAX_RESULTS = 15
+
+export function getMaxResults(input: SearchInput): number {
+  const requested = input.num_results
+  if (!requested || !Number.isFinite(requested)) return DEFAULT_MAX_RESULTS
+  return Math.max(1, Math.min(50, Math.trunc(requested)))
 }
 
 export interface ProviderOutput {
@@ -29,6 +35,8 @@ export interface ProviderOutput {
   providerName: string
   /** Duration of the provider call in seconds */
   durationSeconds: number
+  /** User-facing note, e.g. when a provider failed and the chain fell back */
+  notice?: string
 }
 
 export interface SearchProvider {
@@ -38,40 +46,6 @@ export interface SearchProvider {
   isConfigured(): boolean
   /** Perform the search. Throw on unrecoverable errors. */
   search(input: SearchInput, signal?: AbortSignal): Promise<ProviderOutput>
-}
-
-// ---------------------------------------------------------------------------
-// Flexible response parsing helpers
-// ---------------------------------------------------------------------------
-
-const TITLE_KEYS = ['title', 'headline', 'name', 'heading'] as const
-const URL_KEYS = ['url', 'link', 'href', 'uri', 'permalink'] as const
-const DESC_KEYS = [
-  'description', 'snippet', 'content', 'preview', 'summary', 'text', 'body',
-] as const
-const SOURCE_KEYS = [
-  'source', 'domain', 'displayLink', 'displayed_link', 'engine',
-] as const
-
-function firstMatch(obj: any, keys: readonly string[]): string | undefined {
-  for (const k of keys) {
-    if (typeof obj?.[k] === 'string' && obj[k]) return obj[k]
-  }
-  return undefined
-}
-
-/** Extract a SearchHit from any object shape using well-known field aliases. */
-export function normalizeHit(raw: any): SearchHit | null {
-  if (!raw || typeof raw !== 'object') return null
-  const title = firstMatch(raw, TITLE_KEYS)
-  const url = firstMatch(raw, URL_KEYS)
-  if (!title && !url) return null
-  const hit: SearchHit = { title: title ?? url!, url: url ?? title! }
-  const desc = firstMatch(raw, DESC_KEYS)
-  const source = firstMatch(raw, SOURCE_KEYS)
-  if (desc) hit.description = desc
-  if (source) hit.source = source
-  return hit
 }
 
 // ---------------------------------------------------------------------------
@@ -116,4 +90,3 @@ export function applyDomainFilters(
   }
   return out
 }
-

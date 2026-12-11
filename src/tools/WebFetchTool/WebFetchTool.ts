@@ -21,11 +21,18 @@ import {
   isPreapprovedUrl,
   MAX_MARKDOWN_LENGTH,
 } from './utils.js'
+import {
+  getFirecrawlApiKey,
+  getFirecrawlApiUrl,
+  getTavilyApiKey,
+  getTavilyBaseUrl,
+  getWebFetchAdapter,
+} from '../webToolsConfig.js'
 import { firecrawlScrape } from '../firecrawl/client.js'
 import { applyCommunityWebCleaners } from './communityPort.js'
 
 function isFirecrawlEnabled(): boolean {
-  return Boolean(process.env.FIRECRAWL_API_KEY) || Boolean(process.env.FIRECRAWL_API_URL)
+  return Boolean(getFirecrawlApiKey()) || Boolean(getFirecrawlApiUrl())
 }
 
 async function scrapeWithFirecrawl(
@@ -33,13 +40,58 @@ async function scrapeWithFirecrawl(
   signal?: AbortSignal,
 ): Promise<{ markdown: string; bytes: number }> {
   const result = await firecrawlScrape(url, {
-    apiKey: process.env.FIRECRAWL_API_KEY,
-    apiUrl: process.env.FIRECRAWL_API_URL,
+    apiKey: getFirecrawlApiKey(),
+    apiUrl: getFirecrawlApiUrl(),
     formats: ['markdown'],
     signal,
   })
   const markdown = result.markdown ?? ''
   return { markdown, bytes: Buffer.byteLength(markdown) }
+}
+
+/**
+ * Extract page content with Tavily's /extract endpoint (selected via
+ * `/web-tools` → Fetch → Tavily Extract).
+ */
+async function extractWithTavily(
+  url: string,
+  signal?: AbortSignal,
+): Promise<{ markdown: string; bytes: number }> {
+  const apiKey = getTavilyApiKey()
+  if (!apiKey) {
+    throw new Error('Tavily is not configured. Set an API key in /web-tools.')
+  }
+
+  const res = await fetch(`${getTavilyBaseUrl()}/extract`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${apiKey}`,
+    },
+    body: JSON.stringify({ urls: [url] }),
+    signal,
+  })
+
+  if (!res.ok) {
+    throw new Error(
+      `Tavily extract error ${res.status}: ${await res.text().catch(() => '')}`,
+    )
+  }
+
+  const data = await res.json()
+  const markdown: string = data.results?.[0]?.raw_content ?? ''
+  if (!markdown) {
+    throw new Error('Tavily extract returned no content.')
+  }
+  return { markdown, bytes: Buffer.byteLength(markdown) }
+}
+
+function errorMessage(err: unknown): string {
+  return err instanceof Error ? err.message : String(err)
+}
+
+function withNotice(result: string, notice: string | undefined): string {
+  return notice ? `${notice}\n\n${result}` : result
 }
 
 const inputSchema = lazySchema(() =>
@@ -231,26 +283,68 @@ ${DESCRIPTION}`
     { abortController, options: { isNonInteractiveSession } },
   ) {
     const start = Date.now()
+    const adapter = getWebFetchAdapter()
+    let notice: string | undefined
 
-    if (isFirecrawlEnabled()) {
-      const { markdown, bytes } = await scrapeWithFirecrawl(url, abortController.signal)
-      const cleanedMarkdown = applyCommunityWebCleaners(markdown)
-      const result = await applyPromptToMarkdown(
-        prompt,
-        cleanedMarkdown,
-        abortController.signal,
-        isNonInteractiveSession,
-        false,
-      )
-      return {
-        data: {
-          bytes,
-          code: 200,
-          codeText: 'OK',
-          result,
-          durationMs: Date.now() - start,
+    if (adapter === 'tavily' && getTavilyApiKey()) {
+      try {
+        const { markdown, bytes } = await extractWithTavily(
           url,
-        } satisfies Output,
+          abortController.signal,
+        )
+        const cleanedMarkdown = applyCommunityWebCleaners(markdown)
+        const result = await applyPromptToMarkdown(
+          prompt,
+          cleanedMarkdown,
+          abortController.signal,
+          isNonInteractiveSession,
+          false,
+        )
+        return {
+          data: {
+            bytes,
+            code: 200,
+            codeText: 'OK',
+            result,
+            durationMs: Date.now() - start,
+            url,
+          } satisfies Output,
+        }
+      } catch (err) {
+        if (abortController.signal.aborted) throw err
+        notice = `Tavily extract failed (${errorMessage(err)}); used ${
+          isFirecrawlEnabled() ? 'Firecrawl' : 'direct HTTP'
+        } instead.`
+      }
+    }
+
+    if (adapter !== 'http' && isFirecrawlEnabled()) {
+      try {
+        const { markdown, bytes } = await scrapeWithFirecrawl(
+          url,
+          abortController.signal,
+        )
+        const cleanedMarkdown = applyCommunityWebCleaners(markdown)
+        const result = await applyPromptToMarkdown(
+          prompt,
+          cleanedMarkdown,
+          abortController.signal,
+          isNonInteractiveSession,
+          false,
+        )
+        return {
+          data: {
+            bytes,
+            code: 200,
+            codeText: 'OK',
+            result: withNotice(result, notice),
+            durationMs: Date.now() - start,
+            url,
+          } satisfies Output,
+        }
+      } catch (err) {
+        if (abortController.signal.aborted) throw err
+        notice = `Firecrawl scrape failed (${errorMessage(err)}); used direct HTTP instead.`
       }
     }
 
@@ -281,7 +375,7 @@ To complete your request, I need to fetch content from the redirected URL. Pleas
         bytes: Buffer.byteLength(message),
         code: response.statusCode,
         codeText: statusText,
-        result: message,
+        result: withNotice(message, notice),
         durationMs: Date.now() - start,
         url,
       }
@@ -333,7 +427,7 @@ To complete your request, I need to fetch content from the redirected URL. Pleas
       bytes,
       code,
       codeText,
-      result,
+      result: withNotice(result, notice),
       durationMs: Date.now() - start,
       url,
     }

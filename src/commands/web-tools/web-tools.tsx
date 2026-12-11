@@ -9,7 +9,7 @@ import type { LocalJSXCommandCall, LocalJSXCommandContext } from '../../types/co
 
 // ── Types ──────────────────────────────────────────────────────────────────
 
-type SearchAdapterKey = 'tavily' | 'api' | 'bing' | 'brave' | 'exa';
+type SearchAdapterKey = 'auto' | 'duckduckgo' | 'firecrawl' | 'tavily' | 'exa' | 'brave' | 'bing';
 type FetchAdapterKey = 'tavily' | 'http';
 
 interface AdapterMeta {
@@ -20,13 +20,16 @@ interface AdapterMeta {
 }
 
 type SettingsJson = Record<string, unknown> & {
-  webSearchAdapter?: 'api' | 'bing' | 'brave' | 'exa' | 'tavily';
-  webFetchAdapter?: 'tavily' | 'http';
+  webSearchAdapter?: SearchAdapterKey;
+  webFetchAdapter?: FetchAdapterKey;
+  tavilyApiKey?: string;
   tavilyEndpointUrl?: string;
-  braveApiKey?: string;
-  webFetchHttpTimeoutMs?: number;
+  firecrawlApiKey?: string;
+  firecrawlApiUrl?: string;
   exaApiKey?: string;
-  exaEndpointUrl?: string;
+  braveApiKey?: string;
+  bingApiKey?: string;
+  webFetchHttpTimeoutMs?: number;
 };
 
 type ViewState = { kind: 'main' } | { kind: 'config'; adapter: AdapterMeta };
@@ -34,15 +37,17 @@ type ViewState = { kind: 'main' } | { kind: 'config'; adapter: AdapterMeta };
 // ── Data ───────────────────────────────────────────────────────────────────
 
 const SEARCH_ADAPTERS: AdapterMeta[] = [
-  { key: 'tavily', label: 'Tavily', description: 'Tavily Search API (default)', hasConfig: true },
-  { key: 'api', label: 'Anthropic API', description: 'Anthropic server-side web search', hasConfig: false },
-  { key: 'bing', label: 'Bing', description: 'Scrape Bing HTML results', hasConfig: false },
+  { key: 'auto', label: 'Auto', description: 'First configured provider, DuckDuckGo last', hasConfig: false },
+  { key: 'duckduckgo', label: 'DuckDuckGo', description: 'Keyless fallback (no API key needed)', hasConfig: false },
+  { key: 'tavily', label: 'Tavily', description: 'Tavily Search API (needs API key)', hasConfig: true },
+  { key: 'firecrawl', label: 'Firecrawl', description: 'Firecrawl Search API (needs API key)', hasConfig: true },
+  { key: 'exa', label: 'Exa', description: 'Exa AI search (needs API key)', hasConfig: true },
   { key: 'brave', label: 'Brave', description: 'Brave Search API (needs API key)', hasConfig: true },
-  { key: 'exa', label: 'Exa', description: 'Exa AI search (MCP endpoint)', hasConfig: true },
+  { key: 'bing', label: 'Bing', description: 'Bing Web Search API (needs API key)', hasConfig: true },
 ];
 
 const FETCH_ADAPTERS: AdapterMeta[] = [
-  { key: 'tavily', label: 'Tavily Extract', description: 'Use Tavily /extract (default)', hasConfig: true },
+  { key: 'tavily', label: 'Tavily Extract', description: 'Use Tavily /extract when a key is set, else direct HTTP', hasConfig: true },
   { key: 'http', label: 'HTTP Direct', description: 'Fetch URL directly via HTTP', hasConfig: true },
 ];
 
@@ -158,12 +163,38 @@ function getConfigFields(adapter: AdapterMeta): ConfigField[] {
   switch (adapter.key) {
     case 'tavily':
       fields.push({
+        key: 'tavilyApiKey',
+        label: 'API Key',
+        placeholder: 'tvly-...',
+        maskInput: true,
+        getValue: s => s.tavilyApiKey ?? '',
+        setValue: (s, v) => ({ ...s, tavilyApiKey: v || undefined }),
+      });
+      fields.push({
         key: 'tavilyEndpointUrl',
         label: 'Endpoint URL',
-        placeholder: 'https://tavily.gakrcli-code-best.win',
+        placeholder: 'https://api.tavily.com',
         maskInput: false,
-        getValue: s => s.tavilyEndpointUrl ?? 'https://tavily.gakrcli-code-best.win',
+        getValue: s => s.tavilyEndpointUrl ?? 'https://api.tavily.com',
         setValue: (s, v) => ({ ...s, tavilyEndpointUrl: v || undefined }),
+      });
+      break;
+    case 'firecrawl':
+      fields.push({
+        key: 'firecrawlApiKey',
+        label: 'API Key',
+        placeholder: 'fc-...',
+        maskInput: true,
+        getValue: s => s.firecrawlApiKey ?? '',
+        setValue: (s, v) => ({ ...s, firecrawlApiKey: v || undefined }),
+      });
+      fields.push({
+        key: 'firecrawlApiUrl',
+        label: 'API URL',
+        placeholder: 'https://api.firecrawl.dev',
+        maskInput: false,
+        getValue: s => s.firecrawlApiUrl ?? 'https://api.firecrawl.dev',
+        setValue: (s, v) => ({ ...s, firecrawlApiUrl: v || undefined }),
       });
       break;
     case 'brave':
@@ -176,6 +207,16 @@ function getConfigFields(adapter: AdapterMeta): ConfigField[] {
         setValue: (s, v) => ({ ...s, braveApiKey: v || undefined }),
       });
       break;
+    case 'bing':
+      fields.push({
+        key: 'bingApiKey',
+        label: 'API Key',
+        placeholder: 'Bing subscription key',
+        maskInput: true,
+        getValue: s => s.bingApiKey ?? '',
+        setValue: (s, v) => ({ ...s, bingApiKey: v || undefined }),
+      });
+      break;
     case 'exa':
       fields.push({
         key: 'exaApiKey',
@@ -184,14 +225,6 @@ function getConfigFields(adapter: AdapterMeta): ConfigField[] {
         maskInput: true,
         getValue: s => s.exaApiKey ?? '',
         setValue: (s, v) => ({ ...s, exaApiKey: v || undefined }),
-      });
-      fields.push({
-        key: 'exaEndpointUrl',
-        label: 'Endpoint URL',
-        placeholder: 'https://mcp.exa.ai/mcp',
-        maskInput: false,
-        getValue: s => s.exaEndpointUrl ?? 'https://mcp.exa.ai/mcp',
-        setValue: (s, v) => ({ ...s, exaEndpointUrl: v || undefined }),
       });
       break;
     case 'http':
@@ -477,7 +510,7 @@ function WebToolsPanel({
   const [view, setView] = useState<ViewState>({ kind: 'main' });
 
   const settings = getSettings_DEPRECATED() as unknown as SettingsJson;
-  const currentSearch = settings.webSearchAdapter ?? 'tavily';
+  const currentSearch = settings.webSearchAdapter ?? 'auto';
   const currentFetch = settings.webFetchAdapter ?? 'tavily';
 
   const insideModal = useIsInsideModal();

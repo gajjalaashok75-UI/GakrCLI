@@ -14,11 +14,8 @@ describe('Provider result counts', () => {
     'tavily.ts',
     'exa.ts',
     'firecrawl.ts',
-    'mojeek.ts',
-    'you.ts',
-    'jina.ts',
+    'brave.ts',
     'duckduckgo.ts',
-    // linkup.ts excluded — uses depth param, not a result count field
   ]
 
   for (const name of providers) {

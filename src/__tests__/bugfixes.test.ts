@@ -148,72 +148,42 @@ describe('Agent loop continuation nudge', () => {
 // Fix 4: Web search result count improvements
 // ---------------------------------------------------------------------------
 describe('Web search result count improvements', () => {
-  test('Bing provider requests at least 15 results', async () => {
+  test('default result count is 15 for every provider', async () => {
     const content = await file(
-      'tools/WebSearchTool/providers/bing.ts',
+      'tools/WebSearchTool/providers/types.ts',
     ).text()
 
-    expect(content).toMatch(/count.*['"]15['"]/)
+    expect(content).toMatch(/DEFAULT_MAX_RESULTS\s*=\s*15/)
   })
 
-  test('Tavily provider requests at least 15 results', async () => {
-    const content = await file(
-      'tools/WebSearchTool/providers/tavily.ts',
-    ).text()
+  test('API providers request the shared result count', async () => {
+    const expectations: Array<[string, string]> = [
+      ['bing.ts', "String(getMaxResults(input))"],
+      ['tavily.ts', 'max_results: getMaxResults(input)'],
+      ['exa.ts', 'numResults: getMaxResults(input)'],
+      ['firecrawl.ts', 'limit: getMaxResults(input)'],
+    ]
 
-    expect(content).toMatch(/max_results:\s*15/)
+    for (const [provider, expected] of expectations) {
+      const content = await file(
+        `tools/WebSearchTool/providers/${provider}`,
+      ).text()
+
+      expect(content).toContain(expected)
+    }
   })
 
-  test('Exa provider requests at least 15 results', async () => {
-    const content = await file(
-      'tools/WebSearchTool/providers/exa.ts',
-    ).text()
-
-    expect(content).toMatch(/numResults:\s*15/)
-  })
-
-  test('Firecrawl provider requests at least 15 results', async () => {
-    const content = await file(
-      'tools/WebSearchTool/providers/firecrawl.ts',
-    ).text()
-
-    expect(content).toMatch(/limit:\s*15/)
-  })
-
-  test('Mojeek provider requests at least 10 results', async () => {
-    const content = await file(
-      'tools/WebSearchTool/providers/mojeek.ts',
-    ).text()
-
-    // Mojeek uses 't' param for result count — verify it's set to 10
-    expect(content).toMatch(/searchParams\.set\('t',\s*'10'\)/)
-  })
-
-  test('You.com provider requests at least 10 results', async () => {
-    const content = await file(
-      'tools/WebSearchTool/providers/you.ts',
-    ).text()
-
-    expect(content).toMatch(/num_web_results.*['"]10['"]/)
-  })
-
-  test('Jina provider requests at least 10 results', async () => {
-    const content = await file(
-      'tools/WebSearchTool/providers/jina.ts',
-    ).text()
-
-    expect(content).toMatch(/count.*['"]10['"]/)
-  })
-
-  test('Native Anthropic web search max_uses increased to 15', async () => {
+  test('web search no longer branches on the model provider', async () => {
     const content = await file(
       'tools/WebSearchTool/WebSearchTool.ts',
     ).text()
 
-    expect(content).toMatch(/max_uses:\s*15/)
+    expect(content).not.toContain('web_search_20250305')
+    expect(content).not.toContain('getAPIProvider')
+    expect(content).toContain('runSearch(')
   })
 
-  test('codex web search path guarantees a non-empty result body', async () => {
+  test('empty provider results still produce a non-empty body', async () => {
     const content = await file(
       'tools/WebSearchTool/WebSearchTool.ts',
     ).text()

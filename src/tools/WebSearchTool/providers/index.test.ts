@@ -1,49 +1,72 @@
-import { describe, expect, test, beforeEach, afterEach } from 'bun:test'
+import { describe, expect, test, beforeEach, afterEach, mock } from 'bun:test'
 import {
   acquireSharedMutationLock,
   releaseSharedMutationLock,
 } from '../../../test/sharedMutationLock.js'
-import { getProviderMode, getProviderChain, getAvailableProviders } from './index.js'
-import type { ProviderMode } from './index.js'
 
-const savedWebSearchEnv = {
+// `getProviderMode()` reads `/web-tools` settings from disk, which are not
+// part of this test. Pin that lookup to "unset" so the env-var assertions
+// below are deterministic. Spread the real module so nothing else is stubbed.
+const nonce = `${Date.now()}-${Math.random()}`
+const realWebToolsConfig = {
+  ...(await import('../../webToolsConfig.js?real=' + nonce)),
+}
+mock.module('../../webToolsConfig.js', () => ({
+  ...realWebToolsConfig,
+  getWebSearchAdapterSetting: () => undefined,
+}))
+
+const {
+  getProviderMode,
+  getProviderChain,
+  getAvailableProviders,
+  getConfiguredApiProviders,
+  isQuotaOrBillingError,
+  buildFallbackNotice,
+  runSearch,
+} = await import('./index.js')
+
+const originalFetch = globalThis.fetch
+
+const savedEnv = {
   WEB_SEARCH_PROVIDER: process.env.WEB_SEARCH_PROVIDER,
   FIRECRAWL_API_KEY: process.env.FIRECRAWL_API_KEY,
+  FIRECRAWL_API_URL: process.env.FIRECRAWL_API_URL,
   TAVILY_API_KEY: process.env.TAVILY_API_KEY,
   EXA_API_KEY: process.env.EXA_API_KEY,
-  YOU_API_KEY: process.env.YOU_API_KEY,
-  JINA_API_KEY: process.env.JINA_API_KEY,
   BRAVE_API_KEY: process.env.BRAVE_API_KEY,
   BING_API_KEY: process.env.BING_API_KEY,
-  MOJEEK_API_KEY: process.env.MOJEEK_API_KEY,
-  LINKUP_API_KEY: process.env.LINKUP_API_KEY,
 }
 
-function restoreWebSearchEnv() {
-  for (const [key, value] of Object.entries(savedWebSearchEnv)) {
-    if (value === undefined) {
-      delete process.env[key]
-    } else {
-      process.env[key] = value
-    }
+function restoreEnv() {
+  for (const [key, value] of Object.entries(savedEnv)) {
+    if (value === undefined) delete process.env[key]
+    else process.env[key] = value
   }
 }
 
-function clearApiProviderKeys() {
-  for (const key of Object.keys(savedWebSearchEnv)) {
-    if (key !== 'WEB_SEARCH_PROVIDER') {
-      delete process.env[key]
-    }
+function clearApiKeys() {
+  for (const key of [
+    'FIRECRAWL_API_KEY',
+    'FIRECRAWL_API_URL',
+    'TAVILY_API_KEY',
+    'EXA_API_KEY',
+    'BRAVE_API_KEY',
+    'BING_API_KEY',
+  ]) {
+    delete process.env[key]
   }
 }
 
 beforeEach(async () => {
   await acquireSharedMutationLock('WebSearchTool/providers/index.test.ts')
+  clearApiKeys()
 })
 
 afterEach(() => {
   try {
-    restoreWebSearchEnv()
+    restoreEnv()
+    globalThis.fetch = originalFetch
   } finally {
     releaseSharedMutationLock()
   }
@@ -59,29 +82,24 @@ describe('getProviderMode', () => {
     expect(getProviderMode()).toBe('auto')
   })
 
-  test('returns configured mode', () => {
-    process.env.WEB_SEARCH_PROVIDER = 'tavily'
-    expect(getProviderMode()).toBe('tavily')
-  })
+  test.each(['firecrawl', 'tavily', 'exa', 'brave', 'bing', 'ddg'] as const)(
+    'returns the explicitly configured mode %s',
+    mode => {
+      process.env.WEB_SEARCH_PROVIDER = mode
+      expect(getProviderMode()).toBe(mode)
+    },
+  )
 
-  test('returns ddg mode', () => {
-    process.env.WEB_SEARCH_PROVIDER = 'ddg'
+  test('maps the /web-tools display name duckduckgo to ddg', () => {
+    process.env.WEB_SEARCH_PROVIDER = 'duckduckgo'
     expect(getProviderMode()).toBe('ddg')
   })
 
-  test('returns native mode', () => {
-    process.env.WEB_SEARCH_PROVIDER = 'native'
-    expect(getProviderMode()).toBe('native')
-  })
-
-  test('returns brave mode', () => {
-    process.env.WEB_SEARCH_PROVIDER = 'brave'
-    expect(getProviderMode()).toBe('brave')
-  })
-
-  test('falls back to auto for invalid mode', () => {
-    process.env.WEB_SEARCH_PROVIDER = 'nonexistent_provider'
-    expect(getProviderMode()).toBe('auto')
+  test('falls back to auto for unknown or removed modes', () => {
+    for (const mode of ['nonexistent_provider', 'native', 'custom', 'you', 'jina']) {
+      process.env.WEB_SEARCH_PROVIDER = mode
+      expect(getProviderMode()).toBe('auto')
+    }
   })
 })
 
@@ -90,144 +108,183 @@ describe('getProviderMode', () => {
 // ---------------------------------------------------------------------------
 
 describe('getProviderChain', () => {
-  test('auto mode returns at least one configured provider', () => {
-    // DDG isAlways configured (no API key needed)
+  test('auto mode always ends with DuckDuckGo as the keyless fallback', () => {
     const chain = getProviderChain('auto')
-    expect(chain.length).toBeGreaterThan(0)
-    expect(chain.some(p => p.name === 'duckduckgo')).toBe(true)
+    expect(chain.map(p => p.name)).toEqual(['duckduckgo'])
   })
 
-  test('auto mode uses DuckDuckGo as the only provider when no API keys are configured', () => {
-    clearApiProviderKeys()
-    const chain = getProviderChain('auto')
-    expect(chain.map(provider => provider.name)).toEqual(['duckduckgo'])
-  })
-
-  test('auto mode tries configured API providers before DuckDuckGo fallback', () => {
-    clearApiProviderKeys()
+  test('auto mode tries configured API providers before DuckDuckGo', () => {
     process.env.TAVILY_API_KEY = 'test-key'
-    const chain = getProviderChain('auto')
-    expect(chain.map(provider => provider.name)).toEqual([
+    expect(getProviderChain('auto').map(p => p.name)).toEqual([
       'tavily',
       'duckduckgo',
     ])
   })
 
-  test('auto mode does NOT include custom provider', () => {
-    const chain = getProviderChain('auto')
-    expect(chain.some(p => p.name === 'custom')).toBe(false)
+  test('auto mode keeps registry priority order', () => {
+    process.env.TAVILY_API_KEY = 'test-key'
+    process.env.BRAVE_API_KEY = 'test-key'
+    process.env.BING_API_KEY = 'test-key'
+    expect(getProviderChain('auto').map(p => p.name)).toEqual([
+      'tavily',
+      'brave',
+      'bing',
+      'duckduckgo',
+    ])
   })
 
-  test('custom mode explicitly returns custom provider', () => {
-    const chain = getProviderChain('custom' as ProviderMode)
-    expect(chain).toHaveLength(1)
-    expect(chain[0].name).toBe('custom')
+  test('explicit configured provider falls back to DuckDuckGo', () => {
+    process.env.EXA_API_KEY = 'test-key'
+    expect(getProviderChain('exa').map(p => p.name)).toEqual([
+      'exa',
+      'duckduckgo',
+    ])
   })
 
-  test('specific mode returns exactly one provider', () => {
-    const chain = getProviderChain('tavily' as ProviderMode)
-    expect(chain).toHaveLength(1)
-    expect(chain[0].name).toBe('tavily')
+  test('explicit provider without a key resolves to DuckDuckGo alone', () => {
+    expect(getProviderChain('exa').map(p => p.name)).toEqual(['duckduckgo'])
   })
 
-  test('ddg mode returns duckduckgo provider', () => {
-    const chain = getProviderChain('ddg' as ProviderMode)
-    expect(chain).toHaveLength(1)
-    expect(chain[0].name).toBe('duckduckgo')
+  test('ddg mode returns only DuckDuckGo', () => {
+    expect(getProviderChain('ddg').map(p => p.name)).toEqual(['duckduckgo'])
   })
 
-  test('brave mode returns brave provider', () => {
-    const chain = getProviderChain('brave' as ProviderMode)
-    expect(chain).toHaveLength(1)
-    expect(chain[0].name).toBe('brave')
-  })
-
-  test('native mode returns empty chain', () => {
-    expect(getProviderChain('native')).toHaveLength(0)
-  })
-
-  test('unknown mode returns empty chain', () => {
-    expect(getProviderChain('nonexistent' as ProviderMode)).toHaveLength(0)
+  test('does not include a custom provider anymore', () => {
+    expect(getProviderChain('auto').some(p => p.name === 'custom')).toBe(false)
   })
 })
 
 // ---------------------------------------------------------------------------
-// AbortError stops the chain
+// getAvailableProviders / getConfiguredApiProviders
+// ---------------------------------------------------------------------------
+
+describe('provider availability', () => {
+  test('DuckDuckGo is always available without any key', () => {
+    expect(getAvailableProviders().map(p => p.name)).toEqual(['duckduckgo'])
+    expect(getConfiguredApiProviders()).toEqual([])
+  })
+
+  test('a configured provider key makes that provider available', () => {
+    process.env.BRAVE_API_KEY = 'test-key'
+    expect(getConfiguredApiProviders().map(p => p.name)).toEqual(['brave'])
+    expect(getAvailableProviders().map(p => p.name)).toEqual([
+      'brave',
+      'duckduckgo',
+    ])
+  })
+})
+
+// ---------------------------------------------------------------------------
+// Fallback detection / notice
+// ---------------------------------------------------------------------------
+
+describe('isQuotaOrBillingError', () => {
+  test('treats HTTP limit and auth statuses as fallback-worthy', () => {
+    for (const status of [401, 402, 403, 429]) {
+      expect(isQuotaOrBillingError(new Error(`search error ${status}: nope`))).toBe(true)
+    }
+  })
+
+  test('treats quota/billing wording as fallback-worthy', () => {
+    for (const message of [
+      'quota exceeded',
+      'rate limit reached',
+      'insufficient credits',
+      'billing problem on account',
+      'payment required',
+    ]) {
+      expect(isQuotaOrBillingError(new Error(message))).toBe(true)
+    }
+  })
+
+  test('does not treat unrelated network errors as quota errors', () => {
+    expect(isQuotaOrBillingError(new Error('fetch failed: ENOTFOUND'))).toBe(false)
+    expect(isQuotaOrBillingError(new Error('request timed out'))).toBe(false)
+  })
+})
+
+describe('buildFallbackNotice', () => {
+  test('names the failed provider, the reason, and the provider used', () => {
+    const notice = buildFallbackNotice(
+      'tavily',
+      new Error('429 Too Many Requests'),
+      'duckduckgo',
+    )
+    expect(notice).toContain('tavily')
+    expect(notice).toContain('limit or has a billing problem')
+    expect(notice).toContain('Fell back to duckduckgo')
+  })
+
+  test('calls out an invalid API key instead of a billing problem', () => {
+    const notice = buildFallbackNotice(
+      'tavily',
+      new Error('401 Unauthorized: missing or invalid API key.'),
+      'duckduckgo',
+    )
+    expect(notice).toContain('rejected its API key')
+    expect(notice).not.toContain('billing')
+  })
+
+  test('uses generic wording for non-limit failures', () => {
+    const notice = buildFallbackNotice(
+      'brave',
+      new Error('fetch failed'),
+      'duckduckgo',
+    )
+    expect(notice).toContain('failed')
+    expect(notice).not.toContain('billing')
+  })
+})
+
+// ---------------------------------------------------------------------------
+// runSearch
 // ---------------------------------------------------------------------------
 
 describe('runSearch', () => {
-  test('AbortError stops the chain immediately in auto mode', async () => {
-    // Use AbortController to cancel
+  test('AbortError stops the chain immediately', async () => {
     const controller = new AbortController()
-    controller.abort() // cancel immediately
+    controller.abort()
 
     await expect(
-      // Dynamic import to avoid circular issues
-      import('./index.js').then(m =>
-        m.runSearch({ query: 'test' }, controller.signal),
-      ),
+      runSearch({ query: 'test' }, controller.signal),
     ).rejects.toThrow()
   })
 
-  test('explicit mode fails fast when provider is not configured', async () => {
-    // Save and clear tavily key
-    const saved = process.env.TAVILY_API_KEY
-    delete process.env.TAVILY_API_KEY
-    const savedProvider = process.env.WEB_SEARCH_PROVIDER
+  test('a selected provider hitting its limit falls back to DuckDuckGo with a notice', async () => {
     process.env.WEB_SEARCH_PROVIDER = 'tavily'
+    process.env.TAVILY_API_KEY = 'tvly-test'
 
-    try {
-      const { runSearch } = await import('./index.js')
-      await expect(runSearch({ query: 'test' })).rejects.toThrow(
-        /not configured/i,
+    globalThis.fetch = (async (input: any) => {
+      const url = String(input)
+      if (url.includes('api.tavily.com')) {
+        return new Response('quota exceeded for this plan', { status: 429 })
+      }
+      return new Response(
+        `<a rel="nofollow" class="result__a" href="//duckduckgo.com/l/?uddg=https%3A%2F%2Fexample.com%2Fd&amp;rut=1">Example</a>`,
+        { status: 200 },
       )
-    } finally {
-      if (saved !== undefined) process.env.TAVILY_API_KEY = saved
-      else delete process.env.TAVILY_API_KEY
-      if (savedProvider !== undefined) process.env.WEB_SEARCH_PROVIDER = savedProvider
-      else delete process.env.WEB_SEARCH_PROVIDER
-    }
-  })
-})
+    }) as unknown as typeof fetch
 
-// ---------------------------------------------------------------------------
-// getAvailableProviders
-// ---------------------------------------------------------------------------
+    const out = await runSearch({ query: 'q' })
 
-describe('getAvailableProviders', () => {
-  test('always includes duckduckgo (no API key required)', () => {
-    const providers = getAvailableProviders()
-    expect(providers.some(p => p.name === 'duckduckgo')).toBe(true)
+    expect(out.providerName).toBe('duckduckgo')
+    expect(out.hits.map(h => h.url)).toEqual(['https://example.com/d'])
+    expect(out.notice).toContain('tavily')
+    expect(out.notice).toContain('Fell back to duckduckgo')
   })
 
-  test('does NOT include custom in available providers (auto chain)', () => {
-    const providers = getAvailableProviders()
-    expect(providers.some(p => p.name === 'custom')).toBe(false)
-  })
+  test('a selected provider without a key uses DuckDuckGo and says why', async () => {
+    process.env.WEB_SEARCH_PROVIDER = 'bing'
+    globalThis.fetch = (async () =>
+      new Response(
+        `<a rel="nofollow" class="result__a" href="//duckduckgo.com/l/?uddg=https%3A%2F%2Fexample.com%2Fb&amp;rut=1">Example</a>`,
+        { status: 200 },
+      )) as unknown as typeof fetch
 
-  test('includes providers when API keys are set', () => {
-    const saved = process.env.TAVILY_API_KEY
-    process.env.TAVILY_API_KEY = 'test-key'
-    const providers = getAvailableProviders()
-    expect(providers.some(p => p.name === 'tavily')).toBe(true)
-    if (saved === undefined) delete process.env.TAVILY_API_KEY
-    else process.env.TAVILY_API_KEY = saved
-  })
+    const out = await runSearch({ query: 'q' })
 
-  test('includes brave when BRAVE_API_KEY is set', () => {
-    const saved = process.env.BRAVE_API_KEY
-    process.env.BRAVE_API_KEY = 'test-key'
-    const providers = getAvailableProviders()
-    expect(providers.some(p => p.name === 'brave')).toBe(true)
-    if (saved === undefined) delete process.env.BRAVE_API_KEY
-    else process.env.BRAVE_API_KEY = saved
-  })
-
-  test('excludes providers when API keys are missing', () => {
-    const saved = process.env.TAVILY_API_KEY
-    delete process.env.TAVILY_API_KEY
-    const providers = getAvailableProviders()
-    expect(providers.some(p => p.name === 'tavily')).toBe(false)
-    if (saved !== undefined) process.env.TAVILY_API_KEY = saved
+    expect(out.providerName).toBe('duckduckgo')
+    expect(out.notice).toContain('bing is not configured')
+    expect(out.notice).toContain('DuckDuckGo')
   })
 })

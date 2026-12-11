@@ -2,124 +2,67 @@ import { describe, expect, test } from 'bun:test'
 import type { ProviderOutput } from './providers/types.js'
 import { __test } from './WebSearchTool.js'
 
-const {
-  buildEmptyAdapterResultHint,
-  formatProviderOutputWithEmptyHint,
-  buildAdapterUnavailableError,
-} = __test
+const { formatProviderOutput } = __test
 
-describe('buildEmptyAdapterResultHint', () => {
-  test('names the active provider and the failing backend', () => {
-    const msg = buildEmptyAdapterResultHint('minimax', 'duckduckgo')
-    expect(msg).toContain('minimax')
-    expect(msg).toContain('duckduckgo')
-  })
-
-  test('includes the actionable env-var list so the user can pick one', () => {
-    const msg = buildEmptyAdapterResultHint('moonshot', 'duckduckgo')
-    for (const key of [
-      'FIRECRAWL_API_KEY',
-      'TAVILY_API_KEY',
-      'EXA_API_KEY',
-      'JINA_API_KEY',
-      'BING_API_KEY',
-      'MOJEEK_API_KEY',
-      'LINKUP_API_KEY',
-      'YOU_API_KEY',
-    ]) {
-      expect(msg).toContain(key)
-    }
-  })
-
-  test('mentions DuckDuckGo as the default backend', () => {
-    const msg = buildEmptyAdapterResultHint('nvidia-nim', 'duckduckgo')
-    expect(msg).toContain('DuckDuckGo')
-    expect(msg).toContain('default DuckDuckGo backend')
-  })
-})
-
-describe('buildAdapterUnavailableError', () => {
-  test('names the active provider', () => {
-    const msg = buildAdapterUnavailableError('minimax', 'rate limited')
-    expect(msg).toContain('minimax')
-  })
-
-  test('embeds the underlying adapter error message verbatim', () => {
-    const msg = buildAdapterUnavailableError(
-      'moonshot',
-      'duckduckgo: 429 Too Many Requests',
-    )
-    expect(msg).toContain('duckduckgo: 429 Too Many Requests')
-  })
-
-  test('points the user at a native-search provider alternative', () => {
-    const msg = buildAdapterUnavailableError('nvidia-nim', 'timeout')
-    expect(msg).toContain('built-in web search')
-  })
-})
-
-describe('formatProviderOutputWithEmptyHint', () => {
-  test('replaces the empty placeholder with a diagnostic when 0 hits', () => {
+describe('formatProviderOutput', () => {
+  test('keeps the fallback notice as the first result entry', () => {
     const po: ProviderOutput = {
-      hits: [],
-      providerName: 'duckduckgo',
-      durationSeconds: 0.42,
-    }
-    const out = formatProviderOutputWithEmptyHint(po, 'cat facts', 'minimax')
-    expect(out.results.length).toBe(1)
-    expect(out.results[0]).toMatch(/^No results from "duckduckgo"/)
-    expect(out.durationSeconds).toBe(0.42)
-    expect(out.query).toBe('cat facts')
-  })
-
-  test('does not mutate the result when hits are present', () => {
-    const po: ProviderOutput = {
-      hits: [
-        {
-          title: 'Cats',
-          url: 'https://example.com/cats',
-          description: 'About cats.',
-        },
-      ],
+      hits: [{ title: 'Cats', url: 'https://example.com/cats', description: 'About cats.' }],
       providerName: 'duckduckgo',
       durationSeconds: 1.2,
+      notice: 'tavily hit its limit. Fell back to duckduckgo.',
     }
-    const out = formatProviderOutputWithEmptyHint(po, 'cat facts', 'minimax')
-    // hits-present case is delegated to the unmodified formatProviderOutput
-    // path, so the snippet block + tool_use_id are preserved.
-    expect(out.results.length).toBe(2)
-    expect(typeof out.results[0]).toBe('string')
-    expect(out.results[0]).toContain('Cats')
-    expect(out.results[0]).toContain('https://example.com/cats')
-  })
-})
 
-// Regression for #994: when the adapter path fails in auto mode on an
-// openai-shim provider with NO native web-search fallback (moonshot, minimax,
-// nvidia-nim, github copilot, etc.), the user must see the underlying adapter
-// failure embedded in the thrown error instead of getting "Did 0 searches"
-// from a silent fall-through to the native path. This is the only reachable
-// surfacing path under the current `shouldUseAdapterProvider()` /
-// `hasNativeSearchFallback()` semantics — auto mode prefers native whenever
-// it exists, so the "adapter tried then native ran" config is not actually
-// invoked today.
-describe('buildAdapterUnavailableError', () => {
-  test('names the active provider', () => {
-    const msg = buildAdapterUnavailableError('minimax', 'rate limited')
-    expect(msg).toContain('minimax')
+    const out = formatProviderOutput(po, 'cat facts')
+
+    expect(out.results[0]).toBe('tavily hit its limit. Fell back to duckduckgo.')
+    expect(out.results[1]).toContain('**Cats** — About cats. (https://example.com/cats)')
   })
 
-  test('embeds the underlying adapter error message verbatim', () => {
-    const msg = buildAdapterUnavailableError(
-      'moonshot',
-      'duckduckgo: 429 Too Many Requests',
+  test('returns a link block keyed by the provider that answered', () => {
+    const po: ProviderOutput = {
+      hits: [
+        { title: 'A', url: 'https://a.example' },
+        { title: 'B', url: 'https://b.example' },
+      ],
+      providerName: 'brave',
+      durationSeconds: 0.5,
+    }
+
+    const out = formatProviderOutput(po, 'q')
+    const linkBlock = out.results.find(r => typeof r !== 'string')
+
+    expect(linkBlock).toEqual({
+      tool_use_id: 'brave-search',
+      content: [
+        { title: 'A', url: 'https://a.example' },
+        { title: 'B', url: 'https://b.example' },
+      ],
+    })
+    expect(out.query).toBe('q')
+    expect(out.durationSeconds).toBe(0.5)
+  })
+
+  test('reports an explicit empty result set', () => {
+    const out = formatProviderOutput(
+      { hits: [], providerName: 'duckduckgo', durationSeconds: 0.1 },
+      'nothing',
     )
-    expect(msg).toContain('duckduckgo: 429 Too Many Requests')
+
+    expect(out.results).toEqual(['No results found.'])
   })
 
-  test('points the user at a working native-search provider', () => {
-    const msg = buildAdapterUnavailableError('nvidia-nim', 'timeout')
-    expect(msg).toMatch(/Anthropic/)
-    expect(msg).toMatch(/Codex/)
+  test('does not add a snippet block when hits have no description', () => {
+    const out = formatProviderOutput(
+      {
+        hits: [{ title: 'A', url: 'https://a.example' }],
+        providerName: 'duckduckgo',
+        durationSeconds: 0.1,
+      },
+      'q',
+    )
+
+    expect(out.results).toHaveLength(1)
+    expect(typeof out.results[0]).toBe('object')
   })
 })

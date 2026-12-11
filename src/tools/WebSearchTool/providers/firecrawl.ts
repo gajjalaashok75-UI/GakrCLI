@@ -1,12 +1,20 @@
+import {
+  getFirecrawlApiKey,
+  getFirecrawlApiUrl,
+} from '../../webToolsConfig.js'
 import type { SearchInput, SearchProvider } from './types.js'
-import { applyDomainFilters, type ProviderOutput } from './types.js'
+import {
+  applyDomainFilters,
+  getMaxResults,
+  type ProviderOutput,
+} from './types.js'
 import { firecrawlSearch } from '../../firecrawl/client.js'
 
 export const firecrawlProvider: SearchProvider = {
   name: 'firecrawl',
 
   isConfigured() {
-    return Boolean(process.env.FIRECRAWL_API_KEY) || Boolean(process.env.FIRECRAWL_API_URL)
+    return Boolean(getFirecrawlApiKey()) || Boolean(getFirecrawlApiUrl())
   },
 
   async search(input: SearchInput, signal?: AbortSignal): Promise<ProviderOutput> {
@@ -20,9 +28,9 @@ export const firecrawlProvider: SearchProvider = {
     }
 
     const data = await firecrawlSearch(query, {
-      apiKey: process.env.FIRECRAWL_API_KEY,
-      apiUrl: process.env.FIRECRAWL_API_URL,
-      limit: 15,
+      apiKey: getFirecrawlApiKey(),
+      apiUrl: getFirecrawlApiUrl(),
+      limit: getMaxResults(input),
       signal,
     })
 

@@ -16,6 +16,7 @@ import {
 import { getSettings_DEPRECATED } from '../../utils/settings/settings.js'
 import { asSystemPrompt } from '../../utils/systemPromptType.js'
 import { ssrfGuardedLookup } from '../../utils/hooks/ssrfGuard.js'
+import { getWebFetchHttpTimeoutMs } from '../webToolsConfig.js'
 import { isPreapprovedHost } from './preapproved.js'
 import { makeSecondaryModelPrompt } from './prompt.js'
 
@@ -150,9 +151,9 @@ const MAX_URL_LENGTH = 2000
 // request or user from overwhelming the system."
 const MAX_HTTP_CONTENT_LENGTH = 10 * 1024 * 1024
 
-// Timeout for the main HTTP fetch request (60 seconds).
-// Prevents hanging indefinitely on slow/unresponsive servers.
-const FETCH_TIMEOUT_MS = 60_000
+// Timeout for the main HTTP fetch request comes from `/web-tools`
+// (webFetchHttpTimeoutMs, default 60s). Prevents hanging indefinitely on
+// slow/unresponsive servers.
 
 // Timeout for the domain blocklist preflight check (10 seconds).
 const DOMAIN_CHECK_TIMEOUT_MS = 10_000
@@ -315,7 +316,7 @@ export async function getWithPermittedRedirects(
 
   const axiosConfig = {
     signal,
-    timeout: FETCH_TIMEOUT_MS,
+    timeout: getWebFetchHttpTimeoutMs(),
     maxRedirects: 0,
     responseType: 'arraybuffer' as const,
     maxContentLength: MAX_HTTP_CONTENT_LENGTH,

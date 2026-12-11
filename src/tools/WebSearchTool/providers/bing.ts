@@ -1,28 +1,37 @@
 /**
- * Bing Web Search API adapter.
+ * Bing Web Search API provider.
  * GET https://api.bing.microsoft.com/v7.0/search?q=...
  * Auth: Ocp-Apim-Subscription-Key: <key>
  */
 
+import { getBingApiKey } from '../../webToolsConfig.js'
 import type { SearchInput, SearchProvider } from './types.js'
-import { applyDomainFilters, type ProviderOutput } from './types.js'
+import {
+  applyDomainFilters,
+  getMaxResults,
+  type ProviderOutput,
+} from './types.js'
 
 export const bingProvider: SearchProvider = {
   name: 'bing',
 
   isConfigured() {
-    return Boolean(process.env.BING_API_KEY)
+    return Boolean(getBingApiKey())
   },
 
   async search(input: SearchInput, signal?: AbortSignal): Promise<ProviderOutput> {
     const start = performance.now()
+    const apiKey = getBingApiKey()
+    if (!apiKey) {
+      throw new Error('Bing is not configured. Set an API key in /web-tools or BING_API_KEY.')
+    }
 
     const url = new URL('https://api.bing.microsoft.com/v7.0/search')
     url.searchParams.set('q', input.query)
-    url.searchParams.set('count', '15')
+    url.searchParams.set('count', String(getMaxResults(input)))
 
     const res = await fetch(url.toString(), {
-      headers: { 'Ocp-Apim-Subscription-Key': process.env.BING_API_KEY! },
+      headers: { 'Ocp-Apim-Subscription-Key': apiKey },
       signal,
     })
 

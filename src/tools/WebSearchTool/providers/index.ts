@@ -1,141 +1,148 @@
 /**
  * Provider registry and selection logic.
  *
- * WEB_SEARCH_PROVIDER controls which backend to use:
+ * The backend is chosen from `/web-tools` (settings.webSearchAdapter) or the
+ * WEB_SEARCH_PROVIDER env var (env wins):
  *
- *   "auto"      (default) — try providers in priority order, fall through on failure
- *   "custom"    — use WEB_SEARCH_API / WEB_PROVIDER preset only (fail loudly)
- *   "firecrawl" — use Firecrawl only (fail loudly)
- *   "tavily"    — use Tavily only (fail loudly)
- *   "exa"       — use Exa only (fail loudly)
- *   "you"       — use You.com only (fail loudly)
- *   "jina"      — use Jina only (fail loudly)
- *   "brave"     — use Brave only (fail loudly)
- *   "bing"      — use Bing only (fail loudly)
- *   "mojeek"    — use Mojeek only (fail loudly)
- *   "linkup"    — use Linkup only (fail loudly)
- *   "ddg"       — use DuckDuckGo only (fail loudly)
- *   "native"    — use Anthropic native / Codex only (fail loudly)
+ *   "auto"      (default) — every configured provider in priority order,
+ *                           falling through to the next one on failure
+ *   "firecrawl" | "tavily" | "exa" | "brave" | "bing"
+ *               — that provider, falling back to DuckDuckGo when it fails
+ *                 (rate limit, quota/billing, network, …)
+ *   "ddg"       — DuckDuckGo only
  *
- * "auto" mode is the only mode that silently falls through to the next provider.
- * All other modes throw on failure — no silent backend switching.
+ * Every model provider (Anthropic, Codex/OpenAI shims, NVIDIA NIM, …) uses the
+ * same chain. Search backends are never chosen based on the model provider.
  *
- * NOTE: "custom" is NOT included in the "auto" fallback chain.
- *       It is only used when WEB_SEARCH_PROVIDER=custom is explicitly selected.
+ * DuckDuckGo needs no API key, is always available, and is the last link in
+ * every chain — so it is the fallback when no provider key is configured, and
+ * when every configured provider fails.
  */
 
-import type { SearchInput, SearchProvider } from './types.js'
-import type { ProviderOutput } from './types.js'
+import { getWebSearchAdapterSetting } from '../../webToolsConfig.js'
+import { withWebSearchTimeout } from './timeout.js'
+import type { ProviderOutput, SearchInput, SearchProvider } from './types.js'
 
-import { customProvider } from './custom.js'
+import { bingProvider } from './bing.js'
+import { braveProvider } from './brave.js'
 import { duckduckgoProvider } from './duckduckgo.js'
+import { exaProvider } from './exa.js'
 import { firecrawlProvider } from './firecrawl.js'
 import { tavilyProvider } from './tavily.js'
-import { exaProvider } from './exa.js'
-import { youProvider } from './you.js'
-import { jinaProvider } from './jina.js'
-import { braveProvider } from './brave.js'
-import { bingProvider } from './bing.js'
-import { mojeekProvider } from './mojeek.js'
-import { linkupProvider } from './linkup.js'
 
-export { type SearchInput, type SearchProvider, type ProviderOutput, type SearchHit } from './types.js'
-export { applyDomainFilters, safeHostname, hostMatchesDomain } from './types.js'
-export { extractHits } from './custom.js'
+export type { SearchHit, SearchInput, SearchProvider, ProviderOutput } from './types.js'
+export { applyDomainFilters, hostMatchesDomain, safeHostname } from './types.js'
+export { duckduckgoProvider } from './duckduckgo.js'
 
 // ---------------------------------------------------------------------------
 // All registered providers — order matters for auto mode
 // ---------------------------------------------------------------------------
-// Priority: firecrawl → tavily → exa → you → jina → brave → bing → mojeek → linkup → ddg
-// DDG is last because it's free but rate-limited.
-// Brave sits ahead of Bing because it runs an independent index (not Google/Bing
-// dependent) and has a usable free tier; Bing's hosted API was sunsetted in 2025
-// for new users, so it's a worse fallback in practice.
-// NOTE: customProvider is intentionally excluded from the auto chain.
-//       It is only available when WEB_SEARCH_PROVIDER=custom is explicitly set.
-//       This prevents the generic outbound provider from silently becoming the default backend.
+// Priority: firecrawl → tavily → exa → brave → bing → ddg.
+// Brave sits ahead of Bing because it runs an independent index and has a
+// usable free tier; Bing's hosted API was sunsetted for new users in 2025.
+// DuckDuckGo is last: free and keyless, but it is an HTML scrape and therefore
+// the least reliable of the set.
 
-const ALL_PROVIDERS: SearchProvider[] = [
+const API_PROVIDERS: SearchProvider[] = [
   firecrawlProvider,
   tavilyProvider,
   exaProvider,
-  youProvider,
-  jinaProvider,
   braveProvider,
   bingProvider,
-  mojeekProvider,
-  linkupProvider,
-  duckduckgoProvider,
 ]
+
+const ALL_PROVIDERS: SearchProvider[] = [...API_PROVIDERS, duckduckgoProvider]
+
+const PROVIDER_BY_NAME: Record<string, SearchProvider> = {
+  firecrawl: firecrawlProvider,
+  tavily: tavilyProvider,
+  exa: exaProvider,
+  brave: braveProvider,
+  bing: bingProvider,
+  ddg: duckduckgoProvider,
+}
+
+export type ProviderMode = 'auto' | keyof typeof PROVIDER_BY_NAME
 
 export function getAvailableProviders(): SearchProvider[] {
   return ALL_PROVIDERS.filter(p => p.isConfigured())
 }
 
-// ---------------------------------------------------------------------------
-// Selection
-// ---------------------------------------------------------------------------
-
-export type ProviderMode =
-  | 'auto'
-  | 'custom'
-  | 'firecrawl'
-  | 'ddg'
-  | 'tavily'
-  | 'exa'
-  | 'you'
-  | 'jina'
-  | 'brave'
-  | 'bing'
-  | 'mojeek'
-  | 'linkup'
-  | 'native'
-
-const PROVIDER_BY_NAME: Record<string, SearchProvider> = {
-  custom: customProvider,
-  firecrawl: firecrawlProvider,
-  ddg: duckduckgoProvider,
-  tavily: tavilyProvider,
-  exa: exaProvider,
-  you: youProvider,
-  jina: jinaProvider,
-  brave: braveProvider,
-  bing: bingProvider,
-  mojeek: mojeekProvider,
-  linkup: linkupProvider,
+/** Providers that need a key and have one configured. */
+export function getConfiguredApiProviders(): SearchProvider[] {
+  return API_PROVIDERS.filter(p => p.isConfigured())
 }
 
-const VALID_MODES = new Set<string>(Object.keys(PROVIDER_BY_NAME).concat(['auto', 'native']))
-
 export function getProviderMode(): ProviderMode {
-  const raw = process.env.WEB_SEARCH_PROVIDER ?? 'auto'
-  if (VALID_MODES.has(raw)) return raw as ProviderMode
+  const raw =
+    process.env.WEB_SEARCH_PROVIDER?.trim() || getWebSearchAdapterSetting() || 'auto'
+  // `/web-tools` uses the display name for DuckDuckGo; the registry key is "ddg".
+  const normalized = raw === 'duckduckgo' ? 'ddg' : raw
+  if (normalized === 'auto' || normalized in PROVIDER_BY_NAME) {
+    return normalized as ProviderMode
+  }
   return 'auto'
 }
 
 /**
  * Returns the list of providers to try, in order.
- * - Specific mode → single provider
- * - Auto → priority order (ALL_PROVIDERS, filtered by isConfigured)
+ * - Auto → every configured provider, DuckDuckGo last
+ * - Explicit → the selected provider (when configured), DuckDuckGo last
  */
 export function getProviderChain(mode: ProviderMode): SearchProvider[] {
   if (mode === 'auto') {
-    return ALL_PROVIDERS.filter(p => p.isConfigured())
+    return getAvailableProviders()
   }
-  if (mode === 'native') {
-    return []
-  }
-  const provider = PROVIDER_BY_NAME[mode]
-  if (!provider) return []
-  return [provider]
+
+  const selected = PROVIDER_BY_NAME[mode]
+  if (!selected) return [duckduckgoProvider]
+  if (selected === duckduckgoProvider) return [duckduckgoProvider]
+  return selected.isConfigured()
+    ? [selected, duckduckgoProvider]
+    : [duckduckgoProvider]
+}
+
+/** Errors worth falling back to DuckDuckGo for: limits, quota, billing, auth. */
+export function isQuotaOrBillingError(err: Error): boolean {
+  const msg = err.message.toLowerCase()
+  if (/\b(401|402|403|429)\b/.test(msg)) return true
+  return /quota|rate.?limit|too many requests|insufficient|billing|credit|payment required|unauthorized|forbidden|out of (?:credits|funds)/.test(
+    msg,
+  )
+}
+
+function summarizeError(err: Error): string {
+  const msg = err.message.replace(/\s+/g, ' ').trim()
+  return msg.length > 160 ? `${msg.slice(0, 157)}…` : msg
+}
+
+function isAuthError(err: Error): boolean {
+  const msg = err.message.toLowerCase()
+  if (/\b(401|403)\b/.test(msg)) return true
+  return /unauthorized|forbidden|invalid api key|api key (?:is )?(?:missing|invalid)/.test(msg)
+}
+
+/** User-facing explanation of an automatic provider fallback. */
+export function buildFallbackNotice(
+  failedProvider: string,
+  error: Error,
+  usedProvider: string,
+): string {
+  const reason = isAuthError(error)
+    ? `rejected its API key (${summarizeError(error)})`
+    : isQuotaOrBillingError(error)
+      ? `hit its limit or has a billing problem: ${summarizeError(error)}`
+      : `failed: ${summarizeError(error)}`
+  return `${failedProvider} ${reason} Fell back to ${usedProvider}.`
 }
 
 /**
  * Run a search using the configured provider chain.
  *
- * - Auto mode: tries each provider in order, falls through on failure.
- *   If ALL providers fail, throws the last error.
- * - Specific mode: runs the single provider, throws immediately on failure.
+ * Fallback is always automatic: a failing provider in the chain is skipped and
+ * the next one is tried. When a fallback happens, the result carries a
+ * `notice` explaining which provider failed and which one answered, so the
+ * user is told when a provider hit its limit.
  */
 export async function runSearch(
   input: SearchInput,
@@ -146,29 +153,42 @@ export async function runSearch(
 
   if (chain.length === 0) {
     throw new Error(
-      mode === 'native'
-        ? 'Native web search requires firstParty/vertex/foundry provider.'
-        : `No search providers available for mode "${mode}". Check your env vars.`,
+      `No search providers available for mode "${mode}". Check your env vars.`,
     )
   }
 
-  const errors: Error[] = []
+  const failures: Array<{ provider: string; error: Error }> = []
+  let preNotice: string | undefined
 
-  // Explicit provider mode: fail fast if the provider isn't configured
-  if (mode !== 'auto' && mode !== 'native') {
-    const provider = chain[0]
-    if (provider && !provider.isConfigured()) {
-      throw new Error(
-        `Search provider "${mode}" is not configured. ` +
-        `Set the required environment variable (e.g. ${mode.toUpperCase()}_API_KEY) ` +
-        `or switch to WEB_SEARCH_PROVIDER=auto.`,
-      )
+  // Explicit mode with no key: the chain is DuckDuckGo alone, but the user
+  // should still be told why their selection was not used.
+  if (mode !== 'auto') {
+    const selected = PROVIDER_BY_NAME[mode]
+    if (selected && selected !== duckduckgoProvider && !selected.isConfigured()) {
+      preNotice = `${selected.name} is not configured (set its API key in /web-tools). Using DuckDuckGo.`
     }
   }
 
   for (const provider of chain) {
     try {
-      return await provider.search(input, signal)
+      const output = await withWebSearchTimeout(
+        combinedSignal => provider.search(input, combinedSignal),
+        signal,
+        { providerName: provider.name },
+      )
+
+      if (failures.length > 0) {
+        const first = failures[0]!
+        output.notice = buildFallbackNotice(
+          first.provider,
+          first.error,
+          output.providerName,
+        )
+      } else if (preNotice) {
+        output.notice = preNotice
+      }
+
+      return output
     } catch (err) {
       const error = err instanceof Error ? err : new Error(String(err))
 
@@ -177,24 +197,19 @@ export async function runSearch(
         throw error
       }
 
-      errors.push(error)
-
-      // Specific mode: fail loudly, no fallback
-      if (mode !== 'auto') {
-        throw error
-      }
-
-      // Auto mode: log and try next
+      failures.push({ provider: provider.name, error })
       console.error(`[web-search] ${provider.name} failed: ${error.message}`)
     }
   }
 
-  // All providers failed in auto mode
-  const lastErr = errors[errors.length - 1]
+  // Every provider in the chain failed
+  const lastErr = failures[failures.length - 1]?.error
   if (!lastErr) throw new Error('All search providers failed with no error details.')
-  if (errors.length === 1) throw lastErr
+  if (failures.length === 1) throw lastErr
   throw new Error(
-    `All ${errors.length} search providers failed:\n` +
-    errors.map((e, i) => `  ${i + 1}. ${e.message}`).join('\n'),
+    `All ${failures.length} search providers failed:\n` +
+    failures
+      .map((f, i) => `  ${i + 1}. ${f.provider}: ${summarizeError(f.error)}`)
+      .join('\n'),
   )
 }
