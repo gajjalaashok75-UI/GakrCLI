@@ -17,19 +17,23 @@ import { unzipSync } from 'fflate'
 import { TOOL_SCHEMAS } from '@gakr-gakr/mcp-chrome-shared'
 
 const ROOT = join(import.meta.dir, '..')
+const EXTENSION_PACKAGE_PATH = join(
+  ROOT,
+  'packages',
+  'chrome-extension',
+  'package.json',
+)
+const extensionPackageVersion = (
+  JSON.parse(readFileSync(EXTENSION_PACKAGE_PATH, 'utf8')) as { version: string }
+).version
+// The docs site links the versioned file name (web/src/data/gakrcliInChrome.ts).
 const ZIP_PATH = join(
   ROOT,
   'web',
   'public',
   'docs',
   'gakrcli-in-chrome',
-  'gakrcli-in-chrome.zip',
-)
-const EXTENSION_PACKAGE_PATH = join(
-  ROOT,
-  'packages',
-  'chrome-extension',
-  'package.json',
+  `gakrcli-in-chrome-${extensionPackageVersion}.zip`,
 )
 
 type Manifest = {
@@ -50,10 +54,7 @@ describe('committed gakrcli-in-chrome.zip', () => {
   })
 
   test('was built from the current extension version', () => {
-    const extensionPackage = JSON.parse(
-      readFileSync(EXTENSION_PACKAGE_PATH, 'utf8'),
-    ) as { version: string }
-    expect(manifest.version).toBe(extensionPackage.version)
+    expect(manifest.version).toBe(extensionPackageVersion)
   })
 
   test('has no manifest key, so each install keeps its own id', () => {

@@ -18,7 +18,7 @@ The user-facing guide (install steps, screenshots, troubleshooting) lives at
 | MCP server | `src/utils/gakrcliInChrome/mcpServer.ts` |
 | Host socket client | `src/utils/gakrcliInChrome/chromeNativeHostClient.ts` |
 | Side-panel terminal backend | `src/utils/gakrcliInChrome/terminalBackend/` |
-| Bundle served by the docs site | `web/public/docs/gakrcli-in-chrome/gakrcli-in-chrome.zip` |
+| Bundle served by the docs site | `web/public/docs/gakrcli-in-chrome/gakrcli-in-chrome-<version>.zip` |
 
 The extension owns the tool implementations. The CLI advertises exactly
 `TOOL_SCHEMAS`, so the names cannot drift from what the extension dispatches

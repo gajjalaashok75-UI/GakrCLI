@@ -92,5 +92,6 @@ describe('provider-recommend OpenAI credential detection', () => {
     expect(stderr).toBe('')
     expect(exitCode).toBe(0)
     expect(JSON.parse(stdout).openAIConfigured).toBe(true)
-  })
+    // Spawns a real `bun run` process, which takes ~6s on Windows.
+  }, 30_000)
 })

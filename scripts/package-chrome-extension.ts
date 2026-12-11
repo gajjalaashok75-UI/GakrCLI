@@ -1,10 +1,12 @@
 /**
  * Rebuilds the Chrome extension bundle the docs page serves.
  *
- * The zip at web/public/docs/gakrcli-in-chrome/gakrcli-in-chrome.zip is a
- * committed build artifact with no link to its source, so it only stays honest
- * if regenerating it is a single command. WXT names its output after the
- * package, hence the copy.
+ * The zip at web/public/docs/gakrcli-in-chrome/ is a committed build artifact
+ * with no link to its source, so it only stays honest if regenerating it is a
+ * single command. WXT names its output after the package and nests the build
+ * under a top-level directory, so the archive is repacked flat — Chrome's
+ * "Load unpacked" and the docs both expect manifest.json at the archive root.
+ * The docs site links the versioned file name, so the copy carries the version.
  *
  * The bundle must not carry a manifest `key`: with a key, every install shares
  * one extension id; without it, Chrome derives a per-machine id, which is what
@@ -16,21 +18,14 @@
  */
 
 import { spawnSync } from 'node:child_process'
-import { copyFile, readdir } from 'node:fs/promises'
+import { readdir } from 'node:fs/promises'
 import { join } from 'node:path'
-import { unzipSync } from 'fflate'
+import { unzipSync, zipSync } from 'fflate'
 
 const ROOT = join(import.meta.dir, '..')
 const EXTENSION_DIR = join(ROOT, 'packages', 'chrome-extension')
 const OUTPUT_DIR = join(EXTENSION_DIR, '.output')
-const DEST = join(
-  ROOT,
-  'web',
-  'public',
-  'docs',
-  'gakrcli-in-chrome',
-  'gakrcli-in-chrome.zip',
-)
+const DEST_DIR = join(ROOT, 'web', 'public', 'docs', 'gakrcli-in-chrome')
 
 type Manifest = {
   name?: string
@@ -50,6 +45,26 @@ async function newestChromeZip(): Promise<string> {
   }
   zips.sort()
   return join(OUTPUT_DIR, zips[zips.length - 1]!)
+}
+
+/**
+ * WXT zips the build under one top-level directory. Repack it so manifest.json
+ * sits at the archive root; leave an already-flat archive untouched.
+ */
+function flattenZip(zip: Uint8Array): Uint8Array {
+  const files = unzipSync(zip)
+  const names = Object.keys(files).filter(name => !name.endsWith('/'))
+  if (names.includes('manifest.json')) return zip
+
+  const prefixes = new Set(names.map(name => name.slice(0, name.indexOf('/') + 1)))
+  const [prefix] = [...prefixes]
+  if (!prefix || prefix.length === 0 || prefixes.size !== 1) {
+    throw new Error('The zip is not a single extension directory; cannot flatten it.')
+  }
+
+  const flat: Record<string, Uint8Array> = {}
+  for (const name of names) flat[name.slice(prefix.length)] = files[name]!
+  return zipSync(flat)
 }
 
 function readManifest(zip: Uint8Array): Manifest {
@@ -79,7 +94,7 @@ async function main(): Promise<void> {
     zipPath = await newestChromeZip()
   }
 
-  const zip = new Uint8Array(await Bun.file(zipPath).arrayBuffer())
+  const zip = flattenZip(new Uint8Array(await Bun.file(zipPath).arrayBuffer()))
   const manifest = readManifest(zip)
 
   if (manifest.key) {
@@ -91,10 +106,14 @@ async function main(): Promise<void> {
   if (!manifest.permissions?.includes('nativeMessaging')) {
     throw new Error('The bundle does not request nativeMessaging; the CLI could never reach it.')
   }
+  if (!manifest.version) {
+    throw new Error('The bundle manifest has no version; the docs site links a versioned zip name.')
+  }
 
-  await copyFile(zipPath, DEST)
+  const dest = join(DEST_DIR, `gakrcli-in-chrome-${manifest.version}.zip`)
+  await Bun.write(dest, zip)
   console.log(
-    `Copied ${zipPath} → ${DEST} (version ${manifest.version ?? 'unknown'}, ${(zip.byteLength / 1024 / 1024).toFixed(1)} MB)`,
+    `Wrote ${dest} from ${zipPath} (version ${manifest.version}, ${(zip.byteLength / 1024 / 1024).toFixed(1)} MB)`,
   )
 }
 
