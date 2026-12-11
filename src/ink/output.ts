@@ -231,12 +231,19 @@ export default class Output {
    * becomes a cache hit.
    */
   reset(width: number, height: number, screen: Screen): void {
+    const dimensionsChanged = width !== this.width || height !== this.height
     this.width = width
     this.height = height
     this.screen = screen
     this.operations.length = 0
     resetScreen(screen, width, height)
     if (this.charCache.size > 16384) this.charCache.clear()
+    if (dimensionsChanged) {
+      this.resetHighWriteRatioStreak()
+      if (width <= SUSPICIOUS_TERMINAL_COLUMNS) {
+        this.suspiciousColumnsLogged = false
+      }
+    }
   }
 
   /**
