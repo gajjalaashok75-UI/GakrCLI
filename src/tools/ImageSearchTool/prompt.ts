@@ -2,9 +2,10 @@ export const IMAGE_SEARCH_TOOL_NAME = 'ImageSearch'
 
 export function getImageSearchPrompt(): string {
   return `
-- Searches the web for image references using DuckDuckGo as the primary provider
+- Searches the web for image references across several backends at once (DuckDuckGo, Bing, Openverse)
+- Adds the image APIs of any configured provider (Firecrawl, Tavily, Brave, Bing) to the same request
 - Returns image/page links that can be cited or opened by the user
-- Falls back to Firecrawl search when DuckDuckGo is unavailable
+- Keeps working when one backend is rate-limited or a key is rejected
 - Supports optional domain filtering (allow/block)
 
 CRITICAL REQUIREMENT - You MUST follow this:

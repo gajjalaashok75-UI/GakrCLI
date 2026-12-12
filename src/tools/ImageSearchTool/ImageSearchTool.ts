@@ -3,6 +3,12 @@ import { z } from 'zod/v4'
 import { buildTool, type ToolDef } from '../../Tool.js'
 import { lazySchema } from '../../utils/lazySchema.js'
 import { runCommunityImageSearch } from '../WebSearchTool/communityPort.js'
+import { getFreeProviders } from '../WebSearchTool/freeProviders/index.js'
+import {
+  getKeyedMediaProviders,
+  runKeyedMediaSearch,
+} from '../WebSearchTool/providers/index.js'
+import type { SearchHit } from '../WebSearchTool/providers/index.js'
 import { getImageSearchPrompt, IMAGE_SEARCH_TOOL_NAME } from './prompt.js'
 import {
   getToolUseSummary,
@@ -45,7 +51,7 @@ const imageHitSchema = lazySchema(() =>
     height: z.number().optional().describe('Image height in pixels'),
     snippet: z.string().optional().describe('Description of the image or page'),
     provider: z.string().optional().describe('Provider that returned this hit'),
-    position: z.number().optional().describe('Rank of the hit within its provider'),
+    position: z.number().optional().describe('Rank of the hit in the merged result list'),
   }),
 )
 
@@ -94,15 +100,6 @@ type NormalizedHit = {
   position?: number
 }
 
-type FirecrawlImageResult = {
-  title?: string
-  imageUrl?: string
-  imageWidth?: number
-  imageHeight?: number
-  url?: string
-  position?: number
-}
-
 function normalizeDomainRule(rule: string): string {
   return rule.trim().toLowerCase().replace(/^\.+/, '')
 }
@@ -114,10 +111,6 @@ function hostMatchesDomain(hostname: string, domain: string): boolean {
     normalizedHost === normalizedDomain ||
     normalizedHost.endsWith(`.${normalizedDomain}`)
   )
-}
-
-function isFirecrawlEnabled(): boolean {
-  return Boolean(process.env.FIRECRAWL_API_KEY)
 }
 
 function filterByDomains(hits: NormalizedHit[], input: Input): NormalizedHit[] {
@@ -238,68 +231,52 @@ function formatOutputFromHits(
   }
 }
 
-async function runDuckDuckGoImageSearch(
+async function runKeylessImageSearch(
   input: Input,
   maxResults: number,
-): Promise<NormalizedHit[]> {
+): Promise<{ hits: NormalizedHit[]; errors?: string[] }> {
   const community = await runCommunityImageSearch({
     query: input.query,
     max_results: maxResults,
     allowed_domains: input.allowed_domains,
     blocked_domains: input.blocked_domains,
-    retry_attempts: 2,
-    retry_backoff_seconds: 1,
   })
 
-  if (community.hits.length === 0 && community.error) {
-    throw new Error(community.error)
+  return {
+    hits: filterByDomains(community.hits as NormalizedHit[], input),
+    ...(community.error ? { errors: [community.error] } : {}),
   }
-
-  return filterByDomains(community.hits as NormalizedHit[], input)
 }
 
-async function runFirecrawlImageSearch(
+function toImageHit(hit: SearchHit): NormalizedHit {
+  return {
+    title: hit.title,
+    url: hit.url,
+    image_url: hit.image_url,
+    thumbnail_url: hit.thumbnail_url,
+    source: hit.source,
+    width: hit.width,
+    height: hit.height,
+    snippet: hit.description,
+    provider: hit.provider,
+  }
+}
+
+async function runKeyedImageSearch(
   input: Input,
   maxResults: number,
-): Promise<NormalizedHit[]> {
-  const { FirecrawlClient } = await import('@mendable/firecrawl-js')
-  const app = new FirecrawlClient({ apiKey: process.env.FIRECRAWL_API_KEY! })
-
-  const data = await app.search(input.query, {
-    sources: ['images'],
-    limit: maxResults,
-    ...(input.allowed_domains?.length
-      ? { includeDomains: input.allowed_domains }
-      : {}),
-    ...(input.blocked_domains?.length
-      ? { excludeDomains: input.blocked_domains }
-      : {}),
+): Promise<{ hits: NormalizedHit[]; errors?: string[] }> {
+  const result = await runKeyedMediaSearch('image', {
+    query: input.query,
+    num_results: maxResults,
+    allowed_domains: input.allowed_domains,
+    blocked_domains: input.blocked_domains,
   })
 
-  const images = (data.images ?? []) as FirecrawlImageResult[]
-
-  const hits = images.flatMap((image, index) => {
-    const pageUrl = image.url ?? image.imageUrl
-    if (!pageUrl) {
-      return []
-    }
-    const imageUrl = image.imageUrl
-
-    return [
-      {
-        title: image.title ?? pageUrl,
-        url: pageUrl,
-        image_url: imageUrl,
-        thumbnail_url: imageUrl,
-        width: image.imageWidth,
-        height: image.imageHeight,
-        provider: 'firecrawl',
-        position: image.position ?? index + 1,
-      },
-    ]
-  })
-
-  return filterByDomains(hits, input)
+  return {
+    hits: filterByDomains(result.hits.map(toImageHit), input),
+    ...(result.errors.length ? { errors: result.errors } : {}),
+  }
 }
 
 async function runImageSearch(input: Input): Promise<Output> {
@@ -307,21 +284,28 @@ async function runImageSearch(input: Input): Promise<Output> {
   const maxResults = input.max_results ?? 8
   const toolUseId = 'image-search'
 
-  const tasks: Array<{ name: string; run: () => Promise<NormalizedHit[]> }> = [
+  const keyed = getKeyedMediaProviders('image')
+  const tasks: Array<{
+    name: string
+    run: () => Promise<{ hits: NormalizedHit[]; errors?: string[] }>
+  }> = [
     {
-      name: 'duckduckgo',
-      run: () => runDuckDuckGoImageSearch(input, maxResults),
+      name: 'keyless',
+      run: () => runKeylessImageSearch(input, maxResults),
     },
   ]
 
-  if (isFirecrawlEnabled()) {
+  if (keyed.length > 0) {
     tasks.push({
-      name: 'firecrawl',
-      run: () => runFirecrawlImageSearch(input, maxResults),
+      name: 'keyed',
+      run: () => runKeyedImageSearch(input, maxResults),
     })
   }
 
-  const providers = tasks.map(task => task.name)
+  const providers = [
+    ...getFreeProviders('image').map(provider => provider.name),
+    ...keyed.map(provider => provider.name),
+  ]
   const settled = await Promise.allSettled(tasks.map(task => task.run()))
 
   const groups: NormalizedHit[][] = []
@@ -329,7 +313,8 @@ async function runImageSearch(input: Input): Promise<Output> {
 
   settled.forEach((result, index) => {
     if (result.status === 'fulfilled') {
-      groups.push(result.value)
+      groups.push(result.value.hits)
+      errors.push(...(result.value.errors ?? []))
     } else {
       const message =
         result.reason instanceof Error
@@ -339,7 +324,11 @@ async function runImageSearch(input: Input): Promise<Output> {
     }
   })
 
-  const hits = mergeHits(groups, maxResults)
+  // Renumber so `position` is the rank in the merged list, not per provider.
+  const hits = mergeHits(groups, maxResults).map((hit, index) => ({
+    ...hit,
+    position: index + 1,
+  }))
 
   return formatOutputFromHits(
     input.query,
