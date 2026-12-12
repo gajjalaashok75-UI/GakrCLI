@@ -11,6 +11,20 @@ export interface SearchHit {
   url: string
   description?: string
   source?: string
+  /** Direct image URL, when the provider returns one (image search). */
+  image_url?: string
+  thumbnail_url?: string
+  width?: number
+  height?: number
+  /** Media length as `m:ss` or `h:mm:ss` (video search). */
+  duration?: string
+  publisher?: string
+  /** ISO timestamp, when the provider reports it. */
+  published_at?: string
+  view_count?: number
+  embed_url?: string
+  /** Backend that returned the hit, when several are merged. */
+  provider?: string
 }
 
 export interface SearchInput {
@@ -46,6 +60,10 @@ export interface SearchProvider {
   isConfigured(): boolean
   /** Perform the search. Throw on unrecoverable errors. */
   search(input: SearchInput, signal?: AbortSignal): Promise<ProviderOutput>
+  /** Image search, when the vendor API offers one. */
+  searchImages?(input: SearchInput, signal?: AbortSignal): Promise<ProviderOutput>
+  /** Video search, when the vendor API offers one. */
+  searchVideos?(input: SearchInput, signal?: AbortSignal): Promise<ProviderOutput>
 }
 
 // ---------------------------------------------------------------------------

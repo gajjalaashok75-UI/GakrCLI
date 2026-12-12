@@ -13,6 +13,7 @@
  */
 
 import he from 'he'
+import { browserHeaders } from '../freeProviders/http.js'
 import type { SearchHit, SearchInput, SearchProvider } from './types.js'
 import {
   applyDomainFilters,
@@ -30,16 +31,7 @@ function summarize(message: string): string {
 }
 
 const DDG_RATE_LIMIT_HINT =
-  'DuckDuckGo is rate-limiting this network. Configure a search backend with ' +
-  'one of: FIRECRAWL_API_KEY, TAVILY_API_KEY, EXA_API_KEY, BRAVE_API_KEY, ' +
-  'BING_API_KEY — or retry later.'
-
-const DDG_HEADERS = {
-  'User-Agent':
-    'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
-  Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
-  'Accept-Language': 'en-US,en;q=0.9',
-} as const
+  'DuckDuckGo is rate-limiting this network (it answered with its block page)'
 
 // ---------------------------------------------------------------------------
 // Parsing
@@ -237,7 +229,7 @@ export const duckduckgoProvider: SearchProvider = {
 
       try {
         const res = await fetch(endpoint.url, {
-          headers: DDG_HEADERS,
+          headers: browserHeaders(),
           redirect: 'follow',
           signal,
         })
