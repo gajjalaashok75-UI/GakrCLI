@@ -4,7 +4,6 @@ import { z } from 'zod/v4'
 import { PRODUCT_DISPLAY_NAME } from '../../constants/product.js'
 import { buildTool, type ToolDef } from '../../Tool.js'
 import { lazySchema } from '../../utils/lazySchema.js'
-import { jsonStringify } from '../../utils/slowOperations.js'
 import { getWebSearchPrompt, WEB_SEARCH_TOOL_NAME } from './prompt.js'
 import {
   getToolUseSummary,
@@ -46,10 +45,21 @@ const searchResultSchema = lazySchema(() => {
   const searchHitSchema = z.object({
     title: z.string().describe('The title of the search result'),
     url: z.string().describe('The URL of the search result'),
+    description: z
+      .string()
+      .optional()
+      .describe('Snippet or excerpt returned by the provider'),
+    source: z
+      .string()
+      .optional()
+      .describe('Source site reported by the provider'),
+    provider: z.string().optional().describe('Provider that returned this hit'),
+    position: z.number().optional().describe('Rank of the hit within the result set'),
   })
 
   return z.object({
     tool_use_id: z.string().describe('ID of the tool use'),
+    provider: z.string().optional().describe('Provider that answered the search'),
     content: z.array(searchHitSchema).describe('Array of search hits'),
   })
 })
@@ -62,6 +72,10 @@ const outputSchema = lazySchema(() =>
     results: z
       .array(z.union([searchResultSchema(), z.string()]))
       .describe('Search results and/or text commentary from the backend'),
+    provider: z
+      .string()
+      .optional()
+      .describe('Provider that answered the search'),
     durationSeconds: z
       .number()
       .describe('Time taken to complete the search operation'),
@@ -87,16 +101,18 @@ function formatProviderOutput(po: ProviderOutput, query: string): Output {
     results.push(po.notice)
   }
 
-  const snippets = po.hits
-    .filter(h => h.description)
-    .map(h => `**${h.title}** — ${h.description} (${h.url})`)
-    .join('\n')
-  if (snippets) results.push(snippets)
-
   if (po.hits.length > 0) {
     results.push({
       tool_use_id: `${po.providerName}-search`,
-      content: po.hits.map(h => ({ title: h.title, url: h.url })),
+      provider: po.providerName,
+      content: po.hits.map((hit, index) => ({
+        title: hit.title,
+        url: hit.url,
+        description: hit.description,
+        source: hit.source,
+        provider: po.providerName,
+        position: index + 1,
+      })),
     })
   }
 
@@ -105,8 +121,28 @@ function formatProviderOutput(po: ProviderOutput, query: string): Output {
   return {
     query,
     results,
+    provider: po.providerName,
     durationSeconds: po.durationSeconds,
   }
+}
+
+function formatHitLine(
+  hit: SearchResult['content'][number],
+  index: number,
+): string {
+  const details: string[] = []
+  if (hit.source) details.push(`source: ${hit.source}`)
+  if (hit.provider) details.push(`provider: ${hit.provider}`)
+  if (hit.position) details.push(`rank: ${hit.position}`)
+
+  let line = `${index + 1}. ${hit.title} — ${hit.url}`
+  if (details.length) {
+    line += `\n   ${details.join(' | ')}`
+  }
+  if (hit.description) {
+    line += `\n   ${hit.description}`
+  }
+  return line
 }
 
 export const __test = {
@@ -211,9 +247,13 @@ export const WebSearchTool = buildTool({
     return { data: formatProviderOutput(providerOutput, input.query) }
   },
   mapToolResultToToolResultBlockParam(output, toolUseID) {
-    const { query, results } = output
+    const { query, results, provider } = output
 
-    let formattedOutput = `Web search results for query: "${query}"\n\n`
+    let formattedOutput = `Web search results for query: "${query}"\n`
+    if (provider) {
+      formattedOutput += `Provider: ${provider}\n`
+    }
+    formattedOutput += '\n'
 
     // Process the results array - it can contain both string summaries and search result objects.
     // Guard against null/undefined entries that can appear after JSON round-tripping
@@ -228,7 +268,9 @@ export const WebSearchTool = buildTool({
       } else {
         // Search result with links
         if (result.content?.length > 0) {
-          formattedOutput += `Links: ${jsonStringify(result.content)}\n\n`
+          formattedOutput +=
+            result.content.map((hit, index) => formatHitLine(hit, index)).join('\n\n') +
+            '\n\n'
         } else {
           formattedOutput += 'No links found.\n\n'
         }

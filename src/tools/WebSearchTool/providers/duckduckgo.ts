@@ -24,6 +24,11 @@ import {
 const HTML_ENDPOINT = 'https://html.duckduckgo.com/html/'
 const LITE_ENDPOINT = 'https://lite.duckduckgo.com/lite/'
 
+function summarize(message: string): string {
+  const flat = message.replace(/\s+/g, ' ').trim()
+  return flat.length > 160 ? `${flat.slice(0, 157)}…` : flat
+}
+
 const DDG_RATE_LIMIT_HINT =
   'DuckDuckGo is rate-limiting this network. Configure a search backend with ' +
   'one of: FIRECRAWL_API_KEY, TAVILY_API_KEY, EXA_API_KEY, BRAVE_API_KEY, ' +
@@ -264,13 +269,18 @@ export const duckduckgoProvider: SearchProvider = {
       }
     }
 
-    // At least one endpoint answered but returned no usable hits: a genuine
-    // empty result set, not a network/block failure.
+    // At least one endpoint answered but returned no usable hits. That is an
+    // empty result set — unless the other endpoint failed first, in which case
+    // the failure reason would otherwise be lost and the empty page would look
+    // like a genuine zero-result query.
     if (fetched) {
       return {
         hits: [],
         providerName: 'duckduckgo',
         durationSeconds: (performance.now() - start) / 1000,
+        ...(lastErr instanceof Error
+          ? { notice: `DuckDuckGo returned no usable hits: ${summarize(lastErr.message)}` }
+          : {}),
       }
     }
 

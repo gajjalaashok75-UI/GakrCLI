@@ -164,6 +164,32 @@ describe('duckduckgoProvider', () => {
     ])
   })
 
+  test('reports why an empty page was returned when the other endpoint failed', async () => {
+    globalThis.fetch = (async (input: any) => {
+      const url = String(input)
+      if (url.includes('html.duckduckgo.com')) {
+        return new Response('anomaly in the request', { status: 202 })
+      }
+      return new Response('<html><body>No results.</body></html>', { status: 200 })
+    }) as typeof fetch
+
+    const out = await duckduckgoProvider.search({ query: 'nothing matches this' })
+
+    expect(out.hits).toEqual([])
+    expect(out.notice).toContain('DuckDuckGo returned no usable hits')
+    expect(out.notice).toContain('rate-limiting')
+  })
+
+  test('adds no notice when both endpoints answer with an empty page', async () => {
+    globalThis.fetch = (async () =>
+      new Response('<html><body>No results.</body></html>', { status: 200 })) as unknown as typeof fetch
+
+    const out = await duckduckgoProvider.search({ query: 'nothing matches this' })
+
+    expect(out.hits).toEqual([])
+    expect(out.notice).toBeUndefined()
+  })
+
   test('applies domain filters to scraped hits', async () => {
     globalThis.fetch = (async () =>
       new Response(HTML_FIXTURE, { status: 200 })) as unknown as typeof fetch
