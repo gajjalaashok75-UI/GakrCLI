@@ -145,7 +145,6 @@
     "cross-spawn": "7.1.2",
     "diff": "8.0.3",
     "doubaoime-asr": "^0.1.0",
-    "duck-duck-scrape": "^2.2.7",
     "emoji-regex": "10.6.0",
     "env-paths": "3.0.0",
     "execa": "9.6.1",

@@ -330,7 +330,7 @@ bun run hardening:strict   # Typecheck + hardening
 
 | Variable | Description | Example |
 |----------|-------------|---------|
-| `WEB_SEARCH_PROVIDER` | Web search provider (falls back to DuckDuckGo) | `auto`, `firecrawl`, `tavily`, `exa`, `brave`, `bing`, `ddg` |
+| `WEB_SEARCH_PROVIDER` | Web search provider (keyed providers fall back to DuckDuckGo, then Bing) | `auto`, `firecrawl`, `tavily`, `exa`, `brave`, `bing`, `ddg`, `bing-html` |
 | `FIRECRAWL_API_KEY` | Firecrawl API key for web scraping | `fc-...` |
 | `GAKR_CODE_SIMPLE` | Enable simple/bare mode | `1` |
 | `GAKR_CODE_DEBUG` | Enable debug mode | `1` |

@@ -108,9 +108,9 @@ describe('getProviderMode', () => {
 // ---------------------------------------------------------------------------
 
 describe('getProviderChain', () => {
-  test('auto mode always ends with DuckDuckGo as the keyless fallback', () => {
+  test('auto mode always ends with the keyless fallbacks', () => {
     const chain = getProviderChain('auto')
-    expect(chain.map(p => p.name)).toEqual(['duckduckgo'])
+    expect(chain.map(p => p.name)).toEqual(['duckduckgo', 'bing-html'])
   })
 
   test('auto mode tries configured API providers before DuckDuckGo', () => {
@@ -118,6 +118,7 @@ describe('getProviderChain', () => {
     expect(getProviderChain('auto').map(p => p.name)).toEqual([
       'tavily',
       'duckduckgo',
+      'bing-html',
     ])
   })
 
@@ -130,19 +131,24 @@ describe('getProviderChain', () => {
       'brave',
       'bing',
       'duckduckgo',
+      'bing-html',
     ])
   })
 
-  test('explicit configured provider falls back to DuckDuckGo', () => {
+  test('explicit configured provider falls back to the keyless backends', () => {
     process.env.EXA_API_KEY = 'test-key'
     expect(getProviderChain('exa').map(p => p.name)).toEqual([
       'exa',
       'duckduckgo',
+      'bing-html',
     ])
   })
 
-  test('explicit provider without a key resolves to DuckDuckGo alone', () => {
-    expect(getProviderChain('exa').map(p => p.name)).toEqual(['duckduckgo'])
+  test('explicit provider without a key resolves to the keyless backends', () => {
+    expect(getProviderChain('exa').map(p => p.name)).toEqual([
+      'duckduckgo',
+      'bing-html',
+    ])
   })
 
   test('ddg mode returns only DuckDuckGo', () => {
@@ -159,8 +165,11 @@ describe('getProviderChain', () => {
 // ---------------------------------------------------------------------------
 
 describe('provider availability', () => {
-  test('DuckDuckGo is always available without any key', () => {
-    expect(getAvailableProviders().map(p => p.name)).toEqual(['duckduckgo'])
+  test('the keyless backends are always available without any key', () => {
+    expect(getAvailableProviders().map(p => p.name)).toEqual([
+      'duckduckgo',
+      'bing-html',
+    ])
     expect(getConfiguredApiProviders()).toEqual([])
   })
 
@@ -170,6 +179,7 @@ describe('provider availability', () => {
     expect(getAvailableProviders().map(p => p.name)).toEqual([
       'brave',
       'duckduckgo',
+      'bing-html',
     ])
   })
 })

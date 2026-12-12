@@ -241,7 +241,9 @@ Inside the REPL, `/daemon` manages the same thing with `status`, `start`, `stop`
 
 ## Web search and fetch
 
-On non-Anthropic models, `WebSearch` uses DuckDuckGo by default, so GPT-4o, DeepSeek, Gemini, and Ollama get free web search out of the box. DuckDuckGo works by scraping, so it can be rate-limited or blocked.
+On non-Anthropic models, `WebSearch` uses DuckDuckGo by default, so GPT-4o, DeepSeek, Gemini, and Ollama get free web search out of the box. DuckDuckGo works by scraping, so it can be rate-limited or blocked. When that happens, web search falls back to Bing's public result page, so a blocked DuckDuckGo no longer means an empty result list.
+
+`ImageSearch` and `VideoSearch` need no key at all: each query fans out to DuckDuckGo, Bing, Openverse (images) and YouTube (videos) in parallel and merges what comes back. One blocked backend cannot empty the list, and the answers are ordered by relevance across sources. When a Firecrawl, Tavily, Brave or Bing key is configured, that provider's image API joins the same fan-out; Brave and Bing also answer video queries.
 
 For something more reliable, set a Firecrawl key:
 

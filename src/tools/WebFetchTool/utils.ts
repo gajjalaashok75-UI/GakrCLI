@@ -132,7 +132,12 @@ let turndownServicePromise: Promise<InstanceType<TurndownCtor>> | undefined
 function getTurndownService(): Promise<InstanceType<TurndownCtor>> {
   return (turndownServicePromise ??= import('turndown').then(m => {
     const Turndown = (m as unknown as { default: TurndownCtor }).default
-    return new Turndown()
+    const service = new Turndown()
+    // Turndown keeps the text content of every element it has no rule for, so
+    // without this the inline <style>/<script> payload of a page lands in the
+    // markdown and crowds out the actual content.
+    service.remove(['script', 'style', 'noscript', 'template', 'svg', 'iframe', 'head'])
+    return service
   }))
 }
 
