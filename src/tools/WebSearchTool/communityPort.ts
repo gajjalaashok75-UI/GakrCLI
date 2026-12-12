@@ -19,7 +19,18 @@ export type CommunityHit = {
   url: string
   snippet?: string
   thumbnail_url?: string
+  image_url?: string
+  width?: number
+  height?: number
+  source?: string
   duration?: string
+  published_at?: string
+  publisher?: string
+  published_on?: string
+  view_count?: number
+  embed_url?: string
+  provider?: string
+  position?: number
 }
 
 export type CommunitySearchResult = {
@@ -262,6 +273,7 @@ async function fetchHtmlFallback(
           title: entry.title,
           url: entry.url,
           snippet: snippets[index],
+          provider: 'duckduckgo-html',
         }))
         .filter(hit => passesDomainFilters(hit.url, input))
         .filter(hit => isUsableResultUrl(hit.url))
@@ -311,6 +323,22 @@ function pickFirstString(
     const value = item[key]
     if (typeof value === 'string' && value.trim().length > 0) {
       return value
+    }
+  }
+  return undefined
+}
+
+function pickFirstNumber(
+  item: Record<string, unknown>,
+  keys: string[],
+): number | undefined {
+  for (const key of keys) {
+    const value = item[key]
+    if (typeof value === 'number' && Number.isFinite(value)) {
+      return value
+    }
+    if (typeof value === 'string' && value.trim() && !Number.isNaN(Number(value))) {
+      return Number(value)
     }
   }
   return undefined
@@ -525,6 +553,7 @@ async function runAttemptsParallel(
   fn: DuckFn,
   query: string,
   attempts: Array<Record<string, unknown> | undefined>,
+  errorSink?: string[],
 ): Promise<unknown[]> {
   // Execute all attempts in parallel and return the first successful result
   const promises = attempts.map(async options => {
@@ -542,8 +571,9 @@ async function runAttemptsParallel(
       } finally {
         clearTimeout(timeoutId)
       }
-    } catch {
-      // Continue to next attempt
+    } catch (error) {
+      // Continue to next attempt, but keep the reason so callers can report it.
+      errorSink?.push(error instanceof Error ? error.message : String(error))
     }
     return null
   })
@@ -671,6 +701,7 @@ export async function runCommunityImageSearch(
     // Try API first
     const duck = (await import('duck-duck-scrape')) as DuckModule
     const searchFn = getDuckFn(duck, ['searchImages', 'images', 'search_images'])
+    const apiErrors: string[] = []
 
     if (searchFn) {
       const retries = Math.max(0, input.retry_attempts ?? DEFAULT_RETRY_ATTEMPTS)
@@ -678,10 +709,15 @@ export async function runCommunityImageSearch(
         (input.retry_backoff_seconds ?? DEFAULT_RETRY_BACKOFF_SECONDS) * 1000
 
       for (let attempt = 0; attempt <= retries; attempt++) {
-        const rawResults = await runAttemptsParallel(searchFn, input.query, [
-          { safeSearch: DUCK_SAFE_SEARCH_OFF, locale: 'en-us' },
-          { safeSearch: DUCK_SAFE_SEARCH_MODERATE, locale: 'en-us' },
-        ])
+        const rawResults = await runAttemptsParallel(
+          searchFn,
+          input.query,
+          [
+            { safeSearch: DUCK_SAFE_SEARCH_OFF, locale: 'en-us' },
+            { safeSearch: DUCK_SAFE_SEARCH_MODERATE, locale: 'en-us' },
+          ],
+          apiErrors,
+        )
 
         const normalized: CommunityHit[] = rawResults
           .flatMap(entry => {
@@ -693,26 +729,34 @@ export async function runCommunityImageSearch(
             }
 
             const title = pickFirstString(item, ['title', 'alt']) ?? url
-            const thumbnailUrl = pickFirstString(item, [
-              'thumbnail',
-              'image',
-              'thumbnail_url',
-            ])
-            const snippet = pickFirstString(item, ['description', 'body', 'source'])
+            const thumbnailUrl = pickFirstString(item, ['thumbnail', 'thumbnail_url'])
+            const imageUrlRaw = pickFirstString(item, ['image', 'image_url'])
+            const imageUrl = imageUrlRaw
+              ? normalizeSearchUrl(imageUrlRaw) ?? imageUrlRaw
+              : undefined
+            const source = pickFirstString(item, ['source', 'domain'])
+            const snippet = pickFirstString(item, ['description', 'body'])
 
             return [
               {
                 title,
                 url,
-                thumbnail_url: thumbnailUrl,
+                image_url: imageUrl,
+                thumbnail_url: thumbnailUrl ?? imageUrl,
+                source,
+                width: pickFirstNumber(item, ['width']),
+                height: pickFirstNumber(item, ['height']),
                 snippet,
+                provider: 'duckduckgo',
               },
             ]
           })
           .filter(hit => isUsableResultUrl(hit.url))
           .filter(hit => passesDomainFilters(hit.url, input))
 
-        const ranked = rankImageHits(normalized).slice(0, maxResults)
+        const ranked = rankImageHits(normalized)
+          .slice(0, maxResults)
+          .map((hit, index) => ({ ...hit, position: index + 1 }))
         if (ranked.length > 0) {
           const result = { hits: ranked }
           setInCache(cacheKey, result)
@@ -732,12 +776,21 @@ export async function runCommunityImageSearch(
       input,
     )
     if (fallbackHits.length > 0) {
-      const result = { hits: rankImageHits(fallbackHits).slice(0, maxResults) }
+      const result = {
+        hits: rankImageHits(fallbackHits)
+          .slice(0, maxResults)
+          .map((hit, index) => ({ ...hit, position: index + 1 })),
+      }
       setInCache(cacheKey, result)
       return result
     }
 
-    return { hits: [] }
+    return {
+      hits: [],
+      ...(apiErrors.length > 0
+        ? { error: Array.from(new Set(apiErrors)).join('; ') }
+        : {}),
+    }
   } catch (error) {
     return {
       hits: [],
@@ -762,6 +815,7 @@ export async function runCommunityVideoSearch(
     // Try API first
     const duck = (await import('duck-duck-scrape')) as DuckModule
     const searchFn = getDuckFn(duck, ['searchVideos', 'videos', 'search_videos'])
+    const apiErrors: string[] = []
 
     if (searchFn) {
       const retries = Math.max(0, input.retry_attempts ?? DEFAULT_RETRY_ATTEMPTS)
@@ -769,18 +823,23 @@ export async function runCommunityVideoSearch(
         (input.retry_backoff_seconds ?? DEFAULT_RETRY_BACKOFF_SECONDS) * 1000
 
       for (let attempt = 0; attempt <= retries; attempt++) {
-        const rawResults = await runAttemptsParallel(searchFn, input.query, [
-          {
-            safeSearch: DUCK_SAFE_SEARCH_OFF,
-            locale: 'en-us',
-            duration: input.duration,
-          },
-          {
-            safeSearch: DUCK_SAFE_SEARCH_MODERATE,
-            locale: 'en-us',
-            duration: input.duration,
-          },
-        ])
+        const rawResults = await runAttemptsParallel(
+          searchFn,
+          input.query,
+          [
+            {
+              safeSearch: DUCK_SAFE_SEARCH_OFF,
+              locale: 'en-us',
+              duration: input.duration,
+            },
+            {
+              safeSearch: DUCK_SAFE_SEARCH_MODERATE,
+              locale: 'en-us',
+              duration: input.duration,
+            },
+          ],
+          apiErrors,
+        )
 
         const normalized: CommunityHit[] = rawResults
           .flatMap(entry => {
@@ -792,12 +851,7 @@ export async function runCommunityVideoSearch(
             }
 
             const title = pickFirstString(item, ['title', 'content']) ?? url
-            const snippet = pickFirstString(item, [
-              'description',
-              'body',
-              'snippet',
-            ])
-            const duration = pickFirstString(item, ['duration'])
+            const snippet = pickFirstString(item, ['description', 'body', 'snippet'])
             const thumbnailUrl = pickFirstString(item, [
               'image',
               'thumbnail',
@@ -809,15 +863,24 @@ export async function runCommunityVideoSearch(
                 title,
                 url,
                 snippet,
-                duration,
+                duration: pickFirstString(item, ['duration']),
                 thumbnail_url: thumbnailUrl,
+                image_url: thumbnailUrl,
+                published_at: pickFirstString(item, ['published']),
+                publisher: pickFirstString(item, ['publisher']),
+                published_on: pickFirstString(item, ['publishedOn']),
+                view_count: pickFirstNumber(item, ['viewCount']),
+                embed_url: pickFirstString(item, ['embed_url', 'embedUrl']),
+                provider: 'duckduckgo',
               },
             ]
           })
           .filter(hit => isUsableResultUrl(hit.url))
           .filter(hit => passesDomainFilters(hit.url, input))
 
-        const ranked = rankVideoHits(normalized).slice(0, maxResults)
+        const ranked = rankVideoHits(normalized)
+          .slice(0, maxResults)
+          .map((hit, index) => ({ ...hit, position: index + 1 }))
         if (ranked.length > 0) {
           const result = { hits: ranked }
           setInCache(cacheKey, result)
@@ -837,12 +900,21 @@ export async function runCommunityVideoSearch(
       input,
     )
     if (fallbackHits.length > 0) {
-      const result = { hits: rankVideoHits(fallbackHits).slice(0, maxResults) }
+      const result = {
+        hits: rankVideoHits(fallbackHits)
+          .slice(0, maxResults)
+          .map((hit, index) => ({ ...hit, position: index + 1 })),
+      }
       setInCache(cacheKey, result)
       return result
     }
 
-    return { hits: [] }
+    return {
+      hits: [],
+      ...(apiErrors.length > 0
+        ? { error: Array.from(new Set(apiErrors)).join('; ') }
+        : {}),
+    }
   } catch (error) {
     return {
       hits: [],

@@ -108,10 +108,47 @@ describe('community DuckDuckGo search adapter', () => {
       {
         title: 'OpenAI logo',
         url: 'https://openai.com/brand',
+        image_url: 'https://images.example/openai.png',
         thumbnail_url: 'https://images.example/openai-thumb.png',
-        snippet: 'OpenAI',
+        source: 'OpenAI',
+        provider: 'duckduckgo',
+        position: 1,
       },
     ])
+  })
+
+  test('keeps every image field DuckDuckGo returns', async () => {
+    searchImagesImpl = async () => ({
+      results: [
+        {
+          title: 'Red panda in a tree',
+          url: 'https://example.com/red-panda',
+          image: 'https://images.example/red-panda.jpg',
+          thumbnail: 'https://images.example/red-panda-thumb.jpg',
+          source: 'example.com',
+          width: 1920,
+          height: 1080,
+          description: 'A red panda resting on a branch.',
+        },
+      ],
+    })
+
+    const result = await runCommunityImageSearch({
+      query: 'red panda in a tree',
+      max_results: 1,
+      retry_attempts: 0,
+    })
+
+    expect(result.hits[0]).toMatchObject({
+      title: 'Red panda in a tree',
+      image_url: 'https://images.example/red-panda.jpg',
+      thumbnail_url: 'https://images.example/red-panda-thumb.jpg',
+      source: 'example.com',
+      width: 1920,
+      height: 1080,
+      snippet: 'A red panda resting on a branch.',
+      provider: 'duckduckgo',
+    })
   })
 
   test('uses structured DuckDuckGo video results with duration filters', async () => {
@@ -150,7 +187,46 @@ describe('community DuckDuckGo search adapter', () => {
         snippet: 'A practical Node.js tutorial.',
         duration: '4:20',
         thumbnail_url: 'https://img.youtube.com/vi/abc/hqdefault.jpg',
+        image_url: 'https://img.youtube.com/vi/abc/hqdefault.jpg',
+        provider: 'duckduckgo',
+        position: 1,
       },
     ])
+  })
+
+  test('keeps every video field DuckDuckGo returns', async () => {
+    searchVideosImpl = async () => ({
+      results: [
+        {
+          title: 'Red Panda Documentary',
+          url: 'https://www.youtube.com/watch?v=xyz',
+          description: 'A documentary about red pandas.',
+          image: 'https://i.ytimg.com/vi/xyz/hqdefault.jpg',
+          duration: '50:01',
+          published: '2025-09-06T11:59:54.0000000',
+          publishedOn: 'YouTube',
+          publisher: 'Free Documentary - Nature',
+          viewCount: 228061,
+        },
+      ],
+    })
+
+    const result = await runCommunityVideoSearch({
+      query: 'red panda documentary',
+      max_results: 1,
+      retry_attempts: 0,
+    })
+
+    expect(result.hits[0]).toMatchObject({
+      title: 'Red Panda Documentary',
+      url: 'https://www.youtube.com/watch?v=xyz',
+      snippet: 'A documentary about red pandas.',
+      duration: '50:01',
+      published_at: '2025-09-06T11:59:54.0000000',
+      published_on: 'YouTube',
+      publisher: 'Free Documentary - Nature',
+      view_count: 228061,
+      provider: 'duckduckgo',
+    })
   })
 })

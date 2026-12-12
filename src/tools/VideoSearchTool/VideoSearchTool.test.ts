@@ -86,6 +86,104 @@ describe('VideoSearchTool - Schema and Configuration', () => {
     expect(videoResults[1].duration).toBeTruthy()
   })
 
+  test('output schema keeps full video metadata', () => {
+    const parsed = VideoSearchTool.outputSchema.parse({
+      query: 'red panda documentary',
+      results: [
+        {
+          tool_use_id: 'video-search',
+          provider: 'duckduckgo,firecrawl',
+          content: [
+            {
+              title: 'Red Panda Documentary',
+              url: 'https://www.youtube.com/watch?v=xyz',
+              snippet: 'A documentary about red pandas.',
+              thumbnail_url: 'https://i.ytimg.com/vi/xyz/hqdefault.jpg',
+              image_url: 'https://i.ytimg.com/vi/xyz/hqdefault.jpg',
+              duration: '50:01',
+              published_at: '2025-09-06T11:59:54.0000000',
+              publisher: 'Free Documentary - Nature',
+              published_on: 'YouTube',
+              view_count: 228061,
+              provider: 'duckduckgo',
+              position: 1,
+            },
+          ],
+        },
+      ],
+      providers: ['duckduckgo', 'firecrawl'],
+      durationSeconds: 0.5,
+    })
+
+    const content = (parsed.results[0] as any).content[0]
+    expect(content.duration).toBe('50:01')
+    expect(content.published_at).toBe('2025-09-06T11:59:54.0000000')
+    expect(content.publisher).toBe('Free Documentary - Nature')
+    expect(content.view_count).toBe(228061)
+    expect(content.thumbnail_url).toBe('https://i.ytimg.com/vi/xyz/hqdefault.jpg')
+  })
+
+  test('tool result text lists every populated field without truncation', () => {
+    const longDescription = 'y'.repeat(1200)
+    const block = VideoSearchTool.mapToolResultToToolResultBlockParam(
+      {
+        query: 'red panda documentary',
+        results: [
+          {
+            tool_use_id: 'video-search',
+            provider: 'duckduckgo',
+            content: [
+              {
+                title: 'Red Panda Documentary',
+                url: 'https://www.youtube.com/watch?v=xyz',
+                snippet: longDescription,
+                thumbnail_url: 'https://i.ytimg.com/vi/xyz/hqdefault.jpg',
+                duration: '50:01',
+                published_at: '2025-09-06T11:59:54.0000000',
+                publisher: 'Free Documentary - Nature',
+                published_on: 'YouTube',
+                view_count: 228061,
+                provider: 'duckduckgo',
+                position: 1,
+              },
+            ],
+          },
+        ],
+        providers: ['duckduckgo'],
+        durationSeconds: 0.5,
+      },
+      'toolu_1',
+    )
+
+    const text = block.content as string
+    expect(text).toContain('duration: 50:01')
+    expect(text).toContain('publisher: Free Documentary - Nature')
+    expect(text).toContain('on: YouTube')
+    expect(text).toContain('published: 2025-09-06T11:59:54.0000000')
+    expect(text).toContain('views: 228061')
+    expect(text).toContain('thumbnail: https://i.ytimg.com/vi/xyz/hqdefault.jpg')
+    expect(text).toContain(longDescription)
+  })
+
+  test('reports provider errors when nothing was found', () => {
+    const block = VideoSearchTool.mapToolResultToToolResultBlockParam(
+      {
+        query: 'red panda documentary',
+        results: [
+          'No video results for query "red panda documentary". Providers attempted: duckduckgo, firecrawl. Errors: firecrawl: 401',
+        ],
+        providers: ['duckduckgo', 'firecrawl'],
+        errors: ['firecrawl: 401'],
+        durationSeconds: 0.2,
+      },
+      'toolu_2',
+    )
+
+    const text = block.content as string
+    expect(text).toContain('Providers queried in parallel: duckduckgo, firecrawl')
+    expect(text).toContain('Provider errors: firecrawl: 401')
+  })
+
   test('combined filters (duration + domain)', () => {
     const input = {
       query: 'web development',
