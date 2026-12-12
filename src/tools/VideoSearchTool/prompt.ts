@@ -2,9 +2,10 @@ export const VIDEO_SEARCH_TOOL_NAME = 'VideoSearch'
 
 export function getVideoSearchPrompt(): string {
   return `
-- Searches the web for videos using DuckDuckGo as the primary provider
+- Searches the web for videos across several backends at once (DuckDuckGo, Bing, YouTube)
+- Adds Brave and Bing video APIs when those keys are configured
 - Returns video links that can be cited or opened by the user
-- Falls back to Firecrawl search when DuckDuckGo is unavailable
+- Keeps working when one backend is rate-limited or a key is rejected
 - Supports optional domain filtering (allow/block)
 
 CRITICAL REQUIREMENT - You MUST follow this:

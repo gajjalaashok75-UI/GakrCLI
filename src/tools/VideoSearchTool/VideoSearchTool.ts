@@ -3,6 +3,12 @@ import { z } from 'zod/v4'
 import { buildTool, type ToolDef } from '../../Tool.js'
 import { lazySchema } from '../../utils/lazySchema.js'
 import { runCommunityVideoSearch } from '../WebSearchTool/communityPort.js'
+import { getFreeProviders } from '../WebSearchTool/freeProviders/index.js'
+import {
+  getKeyedMediaProviders,
+  runKeyedMediaSearch,
+} from '../WebSearchTool/providers/index.js'
+import type { SearchHit } from '../WebSearchTool/providers/index.js'
 import { getVideoSearchPrompt, VIDEO_SEARCH_TOOL_NAME } from './prompt.js'
 import {
   getToolUseSummary,
@@ -58,7 +64,7 @@ const videoHitSchema = lazySchema(() =>
     view_count: z.number().optional().describe('View count when reported'),
     embed_url: z.string().optional().describe('Embeddable player URL'),
     provider: z.string().optional().describe('Provider that returned this hit'),
-    position: z.number().optional().describe('Rank of the hit within its provider'),
+    position: z.number().optional().describe('Rank of the hit in the merged result list'),
   }),
 )
 
@@ -110,22 +116,6 @@ type NormalizedHit = {
   position?: number
 }
 
-type FirecrawlWebResult = {
-  url?: string
-  title?: string
-  description?: string
-  position?: number
-}
-
-type FirecrawlNewsResult = {
-  title?: string
-  url?: string
-  snippet?: string
-  date?: string
-  imageUrl?: string
-  position?: number
-}
-
 function normalizeDomainRule(rule: string): string {
   return rule.trim().toLowerCase().replace(/^\.+/, '')
 }
@@ -137,10 +127,6 @@ function hostMatchesDomain(hostname: string, domain: string): boolean {
     normalizedHost === normalizedDomain ||
     normalizedHost.endsWith(`.${normalizedDomain}`)
   )
-}
-
-function isFirecrawlEnabled(): boolean {
-  return Boolean(process.env.FIRECRAWL_API_KEY)
 }
 
 function filterByDomains(hits: NormalizedHit[], input: Input): NormalizedHit[] {
@@ -262,83 +248,55 @@ function formatOutputFromHits(
   }
 }
 
-async function runDuckDuckGoVideoSearch(
+async function runKeylessVideoSearch(
   input: Input,
   maxResults: number,
-): Promise<NormalizedHit[]> {
+): Promise<{ hits: NormalizedHit[]; errors?: string[] }> {
   const community = await runCommunityVideoSearch({
     query: input.query,
     max_results: maxResults,
     duration: input.duration,
     allowed_domains: input.allowed_domains,
     blocked_domains: input.blocked_domains,
-    retry_attempts: 2,
-    retry_backoff_seconds: 1,
   })
 
-  if (community.hits.length === 0 && community.error) {
-    throw new Error(community.error)
+  return {
+    hits: filterByDomains(community.hits as NormalizedHit[], input),
+    ...(community.error ? { errors: [community.error] } : {}),
   }
-
-  return filterByDomains(community.hits as NormalizedHit[], input)
 }
 
-async function runFirecrawlVideoSearch(
+function toVideoHit(hit: SearchHit): NormalizedHit {
+  return {
+    title: hit.title,
+    url: hit.url,
+    snippet: hit.description,
+    thumbnail_url: hit.thumbnail_url,
+    image_url: hit.image_url,
+    duration: hit.duration,
+    published_at: hit.published_at,
+    publisher: hit.publisher,
+    view_count: hit.view_count,
+    embed_url: hit.embed_url,
+    provider: hit.provider,
+  }
+}
+
+async function runKeyedVideoSearch(
   input: Input,
   maxResults: number,
-): Promise<NormalizedHit[]> {
-  const { FirecrawlClient } = await import('@mendable/firecrawl-js')
-  const app = new FirecrawlClient({ apiKey: process.env.FIRECRAWL_API_KEY! })
-
-  const durationHint = input.duration ? ` ${input.duration}` : ''
-  const data = await app.search(`${input.query} video${durationHint}`, {
-    sources: ['web', 'news'],
-    limit: maxResults,
-    ...(input.allowed_domains?.length
-      ? { includeDomains: input.allowed_domains }
-      : {}),
-    ...(input.blocked_domains?.length
-      ? { excludeDomains: input.blocked_domains }
-      : {}),
+): Promise<{ hits: NormalizedHit[]; errors?: string[] }> {
+  const result = await runKeyedMediaSearch('video', {
+    query: input.query,
+    num_results: maxResults,
+    allowed_domains: input.allowed_domains,
+    blocked_domains: input.blocked_domains,
   })
 
-  const webHits: NormalizedHit[] = (
-    (data.web ?? []) as FirecrawlWebResult[]
-  ).flatMap((entry, index) => {
-    if (!entry.url) {
-      return []
-    }
-    return [
-      {
-        title: entry.title ?? entry.url,
-        url: entry.url,
-        snippet: entry.description,
-        provider: 'firecrawl',
-        position: entry.position ?? index + 1,
-      },
-    ]
-  })
-
-  const newsHits: NormalizedHit[] = (
-    (data.news ?? []) as FirecrawlNewsResult[]
-  ).flatMap((entry, index) => {
-    if (!entry.url) {
-      return []
-    }
-    return [
-      {
-        title: entry.title ?? entry.url,
-        url: entry.url,
-        snippet: entry.snippet,
-        published_at: entry.date,
-        thumbnail_url: entry.imageUrl,
-        provider: 'firecrawl',
-        position: entry.position ?? index + 1,
-      },
-    ]
-  })
-
-  return filterByDomains([...webHits, ...newsHits], input)
+  return {
+    hits: filterByDomains(result.hits.map(toVideoHit), input),
+    ...(result.errors.length ? { errors: result.errors } : {}),
+  }
 }
 
 async function runVideoSearch(input: Input): Promise<Output> {
@@ -346,21 +304,28 @@ async function runVideoSearch(input: Input): Promise<Output> {
   const maxResults = input.max_results ?? 8
   const toolUseId = 'video-search'
 
-  const tasks: Array<{ name: string; run: () => Promise<NormalizedHit[]> }> = [
+  const keyed = getKeyedMediaProviders('video')
+  const tasks: Array<{
+    name: string
+    run: () => Promise<{ hits: NormalizedHit[]; errors?: string[] }>
+  }> = [
     {
-      name: 'duckduckgo',
-      run: () => runDuckDuckGoVideoSearch(input, maxResults),
+      name: 'keyless',
+      run: () => runKeylessVideoSearch(input, maxResults),
     },
   ]
 
-  if (isFirecrawlEnabled()) {
+  if (keyed.length > 0) {
     tasks.push({
-      name: 'firecrawl',
-      run: () => runFirecrawlVideoSearch(input, maxResults),
+      name: 'keyed',
+      run: () => runKeyedVideoSearch(input, maxResults),
     })
   }
 
-  const providers = tasks.map(task => task.name)
+  const providers = [
+    ...getFreeProviders('video').map(provider => provider.name),
+    ...keyed.map(provider => provider.name),
+  ]
   const settled = await Promise.allSettled(tasks.map(task => task.run()))
 
   const groups: NormalizedHit[][] = []
@@ -368,7 +333,8 @@ async function runVideoSearch(input: Input): Promise<Output> {
 
   settled.forEach((result, index) => {
     if (result.status === 'fulfilled') {
-      groups.push(result.value)
+      groups.push(result.value.hits)
+      errors.push(...(result.value.errors ?? []))
     } else {
       const message =
         result.reason instanceof Error
@@ -378,7 +344,11 @@ async function runVideoSearch(input: Input): Promise<Output> {
     }
   })
 
-  const hits = mergeHits(groups, maxResults)
+  // Renumber so `position` is the rank in the merged list, not per provider.
+  const hits = mergeHits(groups, maxResults).map((hit, index) => ({
+    ...hit,
+    position: index + 1,
+  }))
 
   return formatOutputFromHits(
     input.query,
