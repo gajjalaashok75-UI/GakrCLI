@@ -9,7 +9,7 @@ import type { LocalJSXCommandCall, LocalJSXCommandContext } from '../../types/co
 
 // ── Types ──────────────────────────────────────────────────────────────────
 
-type SearchAdapterKey = 'auto' | 'duckduckgo' | 'firecrawl' | 'tavily' | 'exa' | 'brave' | 'bing';
+type SearchAdapterKey = 'auto' | 'duckduckgo' | 'firecrawl' | 'tavily' | 'exa' | 'brave' | 'bing' | 'bing-html';
 type FetchAdapterKey = 'tavily' | 'http';
 
 interface AdapterMeta {
@@ -37,13 +37,14 @@ type ViewState = { kind: 'main' } | { kind: 'config'; adapter: AdapterMeta };
 // ── Data ───────────────────────────────────────────────────────────────────
 
 const SEARCH_ADAPTERS: AdapterMeta[] = [
-  { key: 'auto', label: 'Auto', description: 'First configured provider, DuckDuckGo last', hasConfig: false },
-  { key: 'duckduckgo', label: 'DuckDuckGo', description: 'Keyless fallback (no API key needed)', hasConfig: false },
+  { key: 'auto', label: 'Auto', description: 'First configured provider, then the keyless backends', hasConfig: false },
+  { key: 'duckduckgo', label: 'DuckDuckGo', description: 'Keyless backend (no API key needed)', hasConfig: false },
+  { key: 'bing-html', label: 'Bing (keyless)', description: 'Bing result page, used when DuckDuckGo is rate-limited', hasConfig: false },
   { key: 'tavily', label: 'Tavily', description: 'Tavily Search API (needs API key)', hasConfig: true },
   { key: 'firecrawl', label: 'Firecrawl', description: 'Firecrawl Search API (needs API key)', hasConfig: true },
   { key: 'exa', label: 'Exa', description: 'Exa AI search (needs API key)', hasConfig: true },
-  { key: 'brave', label: 'Brave', description: 'Brave Search API (needs API key)', hasConfig: true },
-  { key: 'bing', label: 'Bing', description: 'Bing Web Search API (needs API key)', hasConfig: true },
+  { key: 'brave', label: 'Brave', description: 'Brave Search API (needs API key); also serves image and video search', hasConfig: true },
+  { key: 'bing', label: 'Bing', description: 'Bing Web Search API (needs API key); also serves image and video search', hasConfig: true },
 ];
 
 const FETCH_ADAPTERS: AdapterMeta[] = [

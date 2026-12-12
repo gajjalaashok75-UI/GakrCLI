@@ -17,8 +17,18 @@ interface FirecrawlWebResult {
   description?: string
 }
 
+export interface FirecrawlImageResult {
+  title?: string
+  imageUrl?: string
+  imageWidth?: number
+  imageHeight?: number
+  url?: string
+  position?: number
+}
+
 interface FirecrawlSearchData {
   web?: FirecrawlWebResult[]
+  images?: FirecrawlImageResult[]
 }
 
 interface FirecrawlScrapeData {
@@ -36,6 +46,8 @@ interface FirecrawlRequestOptions {
 
 interface FirecrawlSearchOptions extends FirecrawlRequestOptions {
   limit?: number
+  /** Firecrawl source types to query: "web" (default), "news", "images". */
+  sources?: string[]
 }
 
 interface FirecrawlScrapeOptions extends FirecrawlRequestOptions {
@@ -168,6 +180,7 @@ export async function firecrawlSearch(
     {
       query,
       limit: options.limit ?? 15,
+      ...(options.sources?.length ? { sources: options.sources } : {}),
     },
     'search',
     options,

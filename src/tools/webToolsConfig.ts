@@ -115,11 +115,28 @@ export function getBingApiKey(): string | undefined {
 }
 
 const DEFAULT_TAVILY_BASE_URL = 'https://api.tavily.com'
+const DEFAULT_BRAVE_BASE_URL = 'https://api.search.brave.com'
+const DEFAULT_BING_BASE_URL = 'https://api.bing.microsoft.com'
 
 /** Tavily base URL from `/web-tools`, normalized without a trailing slash. */
 export function getTavilyBaseUrl(): string {
   const configured = getWebToolsSettings().tavilyEndpointUrl?.trim()
   return (configured || DEFAULT_TAVILY_BASE_URL).replace(/\/+$/, '')
+}
+
+/**
+ * Brave base URL. Env-only: a proxy or gateway in front of the API, or a local
+ * server in tests. The hosted API is the default.
+ */
+export function getBraveBaseUrl(): string {
+  const configured = process.env.BRAVE_API_BASE_URL?.trim()
+  return (configured || DEFAULT_BRAVE_BASE_URL).replace(/\/+$/, '')
+}
+
+/** Bing base URL. Env-only, same reasoning as `getBraveBaseUrl`. */
+export function getBingBaseUrl(): string {
+  const configured = process.env.BING_API_BASE_URL?.trim()
+  return (configured || DEFAULT_BING_BASE_URL).replace(/\/+$/, '')
 }
 
 export function getWebSearchAdapterSetting(): string | undefined {
