@@ -643,6 +643,15 @@ function buildFallbackMarkdownSummary(truncatedContent: string): string {
   ].join('\n')
 }
 
+// Truncate to the tool-result budget. Used both for the secondary-model prompt
+// (to avoid "Prompt is too long" errors) and for the no-prompt raw path.
+export function truncateMarkdownContent(markdownContent: string): string {
+  return markdownContent.length > MAX_MARKDOWN_LENGTH
+    ? markdownContent.slice(0, MAX_MARKDOWN_LENGTH) +
+        '\n\n[Content truncated due to length...]'
+    : markdownContent
+}
+
 export async function applyPromptToMarkdown(
   prompt: string,
   markdownContent: string,
@@ -650,12 +659,7 @@ export async function applyPromptToMarkdown(
   isNonInteractiveSession: boolean,
   isPreapprovedDomain: boolean,
 ): Promise<string> {
-  // Truncate content to avoid "Prompt is too long" errors from the secondary model
-  const truncatedContent =
-    markdownContent.length > MAX_MARKDOWN_LENGTH
-      ? markdownContent.slice(0, MAX_MARKDOWN_LENGTH) +
-        '\n\n[Content truncated due to length...]'
-      : markdownContent
+  const truncatedContent = truncateMarkdownContent(markdownContent)
 
   const modelPrompt = makeSecondaryModelPrompt(
     truncatedContent,

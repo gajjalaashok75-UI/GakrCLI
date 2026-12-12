@@ -20,6 +20,7 @@ import {
   getURLMarkdownContent,
   isPreapprovedUrl,
   MAX_MARKDOWN_LENGTH,
+  truncateMarkdownContent,
 } from './utils.js'
 import {
   getFirecrawlApiKey,
@@ -94,10 +95,39 @@ function withNotice(result: string, notice: string | undefined): string {
   return notice ? `${notice}\n\n${result}` : result
 }
 
+/**
+ * Without a prompt there is nothing to summarize, so skip the secondary model
+ * entirely and return the fetched markdown as-is (truncated to the result
+ * budget).
+ */
+async function shapeResult(
+  prompt: string | undefined,
+  markdownContent: string,
+  signal: AbortSignal,
+  isNonInteractiveSession: boolean,
+  isPreapprovedDomain: boolean,
+): Promise<string> {
+  if (!prompt) {
+    return truncateMarkdownContent(markdownContent)
+  }
+  return applyPromptToMarkdown(
+    prompt,
+    markdownContent,
+    signal,
+    isNonInteractiveSession,
+    isPreapprovedDomain,
+  )
+}
+
 const inputSchema = lazySchema(() =>
   z.strictObject({
     url: z.string().url().describe('The URL to fetch content from'),
-    prompt: z.string().describe('The prompt to run on the fetched content'),
+    prompt: z
+      .string()
+      .optional()
+      .describe(
+        'Optional prompt to run on the fetched content. Omit it to get the fetched page content (markdown) directly, without a model call.',
+      ),
   }),
 )
 type InputSchema = ReturnType<typeof inputSchema>
@@ -109,7 +139,9 @@ const outputSchema = lazySchema(() =>
     codeText: z.string().describe('HTTP response code text'),
     result: z
       .string()
-      .describe('Processed result from applying the prompt to the content'),
+      .describe(
+        'Processed result from applying the prompt to the content, or the raw fetched content when no prompt was given',
+      ),
     durationMs: z
       .number()
       .describe('Time taken to fetch and process the content'),
@@ -293,7 +325,7 @@ ${DESCRIPTION}`
           abortController.signal,
         )
         const cleanedMarkdown = applyCommunityWebCleaners(markdown)
-        const result = await applyPromptToMarkdown(
+        const result = await shapeResult(
           prompt,
           cleanedMarkdown,
           abortController.signal,
@@ -325,7 +357,7 @@ ${DESCRIPTION}`
           abortController.signal,
         )
         const cleanedMarkdown = applyCommunityWebCleaners(markdown)
-        const result = await applyPromptToMarkdown(
+        const result = await shapeResult(
           prompt,
           cleanedMarkdown,
           abortController.signal,
@@ -361,6 +393,7 @@ ${DESCRIPTION}`
               ? 'Temporary Redirect'
               : 'Found'
 
+      const promptHint = prompt ? `\n- prompt: "${prompt}"` : ''
       const message = `REDIRECT DETECTED: The URL redirects to a different host.
 
 Original URL: ${response.originalUrl}
@@ -368,8 +401,7 @@ Redirect URL: ${response.redirectUrl}
 Status: ${response.statusCode} ${statusText}
 
 To complete your request, I need to fetch content from the redirected URL. Please use WebFetch again with these parameters:
-- url: "${response.redirectUrl}"
-- prompt: "${prompt}"`
+- url: "${response.redirectUrl}"${promptHint}`
 
       const output: Output = {
         bytes: Buffer.byteLength(message),
@@ -407,7 +439,7 @@ To complete your request, I need to fetch content from the redirected URL. Pleas
     ) {
       result = content
     } else {
-      result = await applyPromptToMarkdown(
+      result = await shapeResult(
         prompt,
         content,
         abortController.signal,
