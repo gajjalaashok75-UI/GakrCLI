@@ -82,9 +82,18 @@ export function safeHostname(url: string | undefined): string | undefined {
  *          hostMatchesDomain('badexample.com', 'example.com') → false
  */
 export function hostMatchesDomain(host: string, domain: string): boolean {
-  if (host === domain) return true
+  // User-supplied rules arrive as typed: `Example.com`, `.example.com`,
+  // `example.com.` all mean the same domain as `example.com`.
+  const normalizedHost = host.trim().toLowerCase().replace(/\.+$/, '')
+  const normalizedDomain = domain
+    .trim()
+    .toLowerCase()
+    .replace(/^\.+/, '')
+    .replace(/\.+$/, '')
+  if (!normalizedHost || !normalizedDomain) return false
+  if (normalizedHost === normalizedDomain) return true
   // Subdomain: must end with `.domain` (not just `domain`)
-  return host.endsWith('.' + domain)
+  return normalizedHost.endsWith('.' + normalizedDomain)
 }
 
 export function applyDomainFilters(

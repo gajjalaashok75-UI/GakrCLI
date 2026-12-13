@@ -5,11 +5,16 @@ import { useExitOnCtrlCDWithKeybindings } from '../../hooks/useExitOnCtrlCDWithK
 import { useTerminalSize } from '../../hooks/useTerminalSize.js';
 import { useIsInsideModal } from '../../context/modalContext.js';
 import { getSettings_DEPRECATED, updateSettingsForSource } from '../../utils/settings/settings.js';
+import {
+  getWebSearchOrder,
+  moveWebSearchOrder,
+  resetWebToolsSettingsCache,
+} from '../../tools/webToolsConfig.js';
 import type { LocalJSXCommandCall, LocalJSXCommandContext } from '../../types/command.js';
 
 // ── Types ──────────────────────────────────────────────────────────────────
 
-type SearchAdapterKey = 'auto' | 'duckduckgo' | 'firecrawl' | 'tavily' | 'exa' | 'brave' | 'bing' | 'bing-html';
+type SearchAdapterKey = 'auto' | 'duckduckgo' | 'firecrawl' | 'tavily' | 'exa' | 'you' | 'jina' | 'brave' | 'bing' | 'mojeek' | 'linkup' | 'bing-html' | 'custom';
 type FetchAdapterKey = 'tavily' | 'http';
 
 interface AdapterMeta {
@@ -22,6 +27,7 @@ interface AdapterMeta {
 type SettingsJson = Record<string, unknown> & {
   webSearchAdapter?: SearchAdapterKey;
   webFetchAdapter?: FetchAdapterKey;
+  webSearchOrder?: string[];
   tavilyApiKey?: string;
   tavilyEndpointUrl?: string;
   firecrawlApiKey?: string;
@@ -29,23 +35,63 @@ type SettingsJson = Record<string, unknown> & {
   exaApiKey?: string;
   braveApiKey?: string;
   bingApiKey?: string;
+  youApiKey?: string;
+  jinaApiKey?: string;
+  mojeekApiKey?: string;
+  linkupApiKey?: string;
   webFetchHttpTimeoutMs?: number;
+  customSearchPreset?: string;
+  customSearchUrl?: string;
+  customSearchMethod?: string;
+  customSearchQueryParam?: string;
+  customSearchJsonPath?: string;
+  customSearchParams?: string;
+  customSearchHeaders?: string;
+  customSearchBodyTemplate?: string;
+  customSearchApiKey?: string;
+  customSearchAuthHeader?: string;
+  customSearchAuthScheme?: string;
+  customSearchTimeoutSec?: number;
 };
 
 type ViewState = { kind: 'main' } | { kind: 'config'; adapter: AdapterMeta };
 
 // ── Data ───────────────────────────────────────────────────────────────────
 
-const SEARCH_ADAPTERS: AdapterMeta[] = [
-  { key: 'auto', label: 'Auto', description: 'First configured provider, then the keyless backends', hasConfig: false },
+// Rows that are not part of the auto-mode priority list.
+const SEARCH_FIXED_ADAPTERS: AdapterMeta[] = [
+  { key: 'auto', label: 'Auto', description: 'Configured providers in priority order, then the keyless backends', hasConfig: false },
   { key: 'duckduckgo', label: 'DuckDuckGo', description: 'Keyless backend (no API key needed)', hasConfig: false },
   { key: 'bing-html', label: 'Bing (keyless)', description: 'Bing result page, used when DuckDuckGo is rate-limited', hasConfig: false },
-  { key: 'tavily', label: 'Tavily', description: 'Tavily Search API (needs API key)', hasConfig: true },
-  { key: 'firecrawl', label: 'Firecrawl', description: 'Firecrawl Search API (needs API key)', hasConfig: true },
-  { key: 'exa', label: 'Exa', description: 'Exa AI search (needs API key)', hasConfig: true },
-  { key: 'brave', label: 'Brave', description: 'Brave Search API (needs API key); also serves image and video search', hasConfig: true },
-  { key: 'bing', label: 'Bing', description: 'Bing Web Search API (needs API key); also serves image and video search', hasConfig: true },
 ];
+
+// Keyed providers, looked up by the names used in settings.webSearchOrder.
+const SEARCH_PROVIDER_ADAPTERS: Record<string, AdapterMeta> = {
+  tavily: { key: 'tavily', label: 'Tavily', description: 'Tavily Search API (needs API key)', hasConfig: true },
+  firecrawl: { key: 'firecrawl', label: 'Firecrawl', description: 'Firecrawl Search API (needs API key)', hasConfig: true },
+  exa: { key: 'exa', label: 'Exa', description: 'Exa AI search (needs API key)', hasConfig: true },
+  you: { key: 'you', label: 'You.com', description: 'You.com Search API (needs API key)', hasConfig: true },
+  jina: { key: 'jina', label: 'Jina', description: 'Jina Search API (needs API key); snippets only by default', hasConfig: true },
+  brave: { key: 'brave', label: 'Brave', description: 'Brave Search API (needs API key); also serves image and video search', hasConfig: true },
+  bing: { key: 'bing', label: 'Bing', description: 'Bing Web Search API (needs API key); also serves image and video search', hasConfig: true },
+  mojeek: { key: 'mojeek', label: 'Mojeek', description: 'Mojeek Search API (needs API key, independent index)', hasConfig: true },
+  linkup: { key: 'linkup', label: 'Linkup', description: 'Linkup Search API (needs API key); filters domains upstream', hasConfig: true },
+};
+
+const CUSTOM_ADAPTER: AdapterMeta = {
+  key: 'custom',
+  label: 'Custom',
+  description: 'Your own endpoint: SearXNG, SerpAPI or a generic JSON API (explicit selection only)',
+  hasConfig: true,
+};
+
+/** Search rows: fixed head, keyed providers in saved priority order, custom last. */
+function buildSearchAdapters(order: string[]): AdapterMeta[] {
+  const providers = order
+    .map(name => SEARCH_PROVIDER_ADAPTERS[name])
+    .filter((adapter): adapter is AdapterMeta => Boolean(adapter));
+  return [...SEARCH_FIXED_ADAPTERS, ...providers, CUSTOM_ADAPTER];
+}
 
 const FETCH_ADAPTERS: AdapterMeta[] = [
   { key: 'tavily', label: 'Tavily Extract', description: 'Use Tavily /extract when a key is set, else direct HTTP', hasConfig: true },
@@ -73,6 +119,8 @@ function MainView({
   onConfigure,
   onSwitchTab,
   onSelectAdapter,
+  onReorder,
+  reorderableKeys,
   onClose,
   contentHeight,
 }: {
@@ -83,6 +131,9 @@ function MainView({
   onConfigure: (adapter: AdapterMeta) => void;
   onSwitchTab: (tab: 'search' | 'fetch') => void;
   onSelectAdapter: (key: string) => void;
+  /** Move a provider one slot; returns false when it is already at the edge. */
+  onReorder?: (key: string, direction: -1 | 1) => boolean;
+  reorderableKeys?: Set<string>;
   onClose: () => void;
   contentHeight: number;
 }): React.ReactNode {
@@ -94,7 +145,18 @@ function MainView({
   );
 
   useInput((input, key) => {
-    if (key.upArrow) {
+    if (key.upArrow && key.shift) {
+      // Reorder: the cursor travels with the provider it moved.
+      const adapter = adapters[cursor];
+      if (adapter && reorderableKeys?.has(adapter.key) && onReorder?.(adapter.key, -1)) {
+        setCursor(c => Math.max(0, c - 1));
+      }
+    } else if (key.downArrow && key.shift) {
+      const adapter = adapters[cursor];
+      if (adapter && reorderableKeys?.has(adapter.key) && onReorder?.(adapter.key, 1)) {
+        setCursor(c => Math.min(c + 1, adapters.length - 1));
+      }
+    } else if (key.upArrow) {
       setCursor(c => Math.max(0, c - 1));
     } else if (key.downArrow) {
       setCursor(c => Math.min(c + 1, adapters.length - 1));
@@ -149,9 +211,14 @@ function MainView({
           );
         })}
       </Box>
-      <Box marginTop={1} flexDirection="row" gap={2}>
-        <Text dimColor>{'\u2191\u2193'} navigate · Space select · Enter config · Esc close</Text>
-        <Text dimColor>Tab switch tab</Text>
+      <Box marginTop={1} flexDirection="column">
+        <Box flexDirection="row" gap={2}>
+          <Text dimColor>{'\u2191\u2193'} navigate · Space select · Enter config · Esc close</Text>
+          <Text dimColor>Tab switch tab</Text>
+        </Box>
+        {reorderableKeys && reorderableKeys.size > 0 ? (
+          <Text dimColor>Shift+{'\u2191\u2193'} reorder provider priority (saved immediately)</Text>
+        ) : null}
       </Box>
     </Box>
   );
@@ -226,6 +293,144 @@ function getConfigFields(adapter: AdapterMeta): ConfigField[] {
         maskInput: true,
         getValue: s => s.exaApiKey ?? '',
         setValue: (s, v) => ({ ...s, exaApiKey: v || undefined }),
+      });
+      break;
+    case 'you':
+      fields.push({
+        key: 'youApiKey',
+        label: 'API Key',
+        placeholder: 'You.com API key',
+        maskInput: true,
+        getValue: s => s.youApiKey ?? '',
+        setValue: (s, v) => ({ ...s, youApiKey: v || undefined }),
+      });
+      break;
+    case 'jina':
+      fields.push({
+        key: 'jinaApiKey',
+        label: 'API Key',
+        placeholder: 'jina-...',
+        maskInput: true,
+        getValue: s => s.jinaApiKey ?? '',
+        setValue: (s, v) => ({ ...s, jinaApiKey: v || undefined }),
+      });
+      break;
+    case 'mojeek':
+      fields.push({
+        key: 'mojeekApiKey',
+        label: 'API Key',
+        placeholder: 'Mojeek API key',
+        maskInput: true,
+        getValue: s => s.mojeekApiKey ?? '',
+        setValue: (s, v) => ({ ...s, mojeekApiKey: v || undefined }),
+      });
+      break;
+    case 'linkup':
+      fields.push({
+        key: 'linkupApiKey',
+        label: 'API Key',
+        placeholder: 'Linkup API key',
+        maskInput: true,
+        getValue: s => s.linkupApiKey ?? '',
+        setValue: (s, v) => ({ ...s, linkupApiKey: v || undefined }),
+      });
+      break;
+    case 'custom':
+      fields.push({
+        key: 'customSearchPreset',
+        label: 'Preset',
+        placeholder: 'searxng | serpapi | (blank for generic)',
+        maskInput: false,
+        getValue: s => s.customSearchPreset ?? '',
+        setValue: (s, v) => ({ ...s, customSearchPreset: v || undefined }),
+      });
+      fields.push({
+        key: 'customSearchUrl',
+        label: 'Endpoint URL',
+        placeholder: 'https://searx.example.com/search',
+        maskInput: false,
+        getValue: s => s.customSearchUrl ?? '',
+        setValue: (s, v) => ({ ...s, customSearchUrl: v || undefined }),
+      });
+      fields.push({
+        key: 'customSearchMethod',
+        label: 'Method',
+        placeholder: 'GET',
+        maskInput: false,
+        getValue: s => s.customSearchMethod ?? 'GET',
+        setValue: (s, v) => ({ ...s, customSearchMethod: v ? v.toUpperCase() : undefined }),
+      });
+      fields.push({
+        key: 'customSearchQueryParam',
+        label: 'Query param',
+        placeholder: 'q',
+        maskInput: false,
+        getValue: s => s.customSearchQueryParam ?? 'q',
+        setValue: (s, v) => ({ ...s, customSearchQueryParam: v || undefined }),
+      });
+      fields.push({
+        key: 'customSearchJsonPath',
+        label: 'Results path',
+        placeholder: 'results (dotted path, blank = auto-detect)',
+        maskInput: false,
+        getValue: s => s.customSearchJsonPath ?? '',
+        setValue: (s, v) => ({ ...s, customSearchJsonPath: v || undefined }),
+      });
+      fields.push({
+        key: 'customSearchParams',
+        label: 'Extra params',
+        placeholder: '{"language":"en"}',
+        maskInput: false,
+        getValue: s => s.customSearchParams ?? '',
+        setValue: (s, v) => ({ ...s, customSearchParams: v || undefined }),
+      });
+      fields.push({
+        key: 'customSearchHeaders',
+        label: 'Headers',
+        placeholder: 'X-Api-Version: 2; Accept-Language: en',
+        maskInput: false,
+        getValue: s => s.customSearchHeaders ?? '',
+        setValue: (s, v) => ({ ...s, customSearchHeaders: v || undefined }),
+      });
+      fields.push({
+        key: 'customSearchBodyTemplate',
+        label: 'POST body',
+        placeholder: '{"q":"{query}","limit":10}',
+        maskInput: false,
+        getValue: s => s.customSearchBodyTemplate ?? '',
+        setValue: (s, v) => ({ ...s, customSearchBodyTemplate: v || undefined }),
+      });
+      fields.push({
+        key: 'customSearchApiKey',
+        label: 'API Key',
+        placeholder: 'sent as header or ?api_key= depending on preset',
+        maskInput: true,
+        getValue: s => s.customSearchApiKey ?? '',
+        setValue: (s, v) => ({ ...s, customSearchApiKey: v || undefined }),
+      });
+      fields.push({
+        key: 'customSearchAuthHeader',
+        label: 'Auth header',
+        placeholder: 'Authorization (blank = preset default, "-" = none)',
+        maskInput: false,
+        getValue: s => s.customSearchAuthHeader ?? '',
+        setValue: (s, v) => ({ ...s, customSearchAuthHeader: v === '-' ? '' : v || undefined }),
+      });
+      fields.push({
+        key: 'customSearchAuthScheme',
+        label: 'Auth scheme',
+        placeholder: 'Bearer (blank = default, "-" = bare token)',
+        maskInput: false,
+        getValue: s => s.customSearchAuthScheme ?? '',
+        setValue: (s, v) => ({ ...s, customSearchAuthScheme: v === '-' ? '' : v || undefined }),
+      });
+      fields.push({
+        key: 'customSearchTimeoutSec',
+        label: 'Timeout (s)',
+        placeholder: '30',
+        maskInput: false,
+        getValue: s => String(s.customSearchTimeoutSec ?? 30),
+        setValue: (s, v) => ({ ...s, customSearchTimeoutSec: v ? Number(v) || undefined : undefined }),
       });
       break;
     case 'http':
@@ -365,6 +570,9 @@ function ConfigFieldsEditor({
       updated = f.setValue(updated, currentVal);
     }
     updateSettingsForSource('userSettings', updated as Record<string, unknown> & SettingsJson);
+    // webToolsConfig caches settings for a second; drop it so the next search
+    // in this session sees the values that were just saved.
+    resetWebToolsSettingsCache();
     onSave(`Configuration saved for ${adapter.label}.`);
   }, [fields, settings, adapter.label, onSave]);
 
@@ -509,6 +717,8 @@ function WebToolsPanel({
 }): React.ReactNode {
   const [currentTab, setCurrentTab] = useState<'search' | 'fetch'>('search');
   const [view, setView] = useState<ViewState>({ kind: 'main' });
+  // Priority order for auto mode, held locally so a reorder re-renders at once.
+  const [order, setOrder] = useState<string[]>(() => getWebSearchOrder());
 
   const settings = getSettings_DEPRECATED() as unknown as SettingsJson;
   const currentSearch = settings.webSearchAdapter ?? 'auto';
@@ -525,11 +735,24 @@ function WebToolsPanel({
       const t = currentTab;
       const field = t === 'search' ? 'webSearchAdapter' : ('webFetchAdapter' as keyof SettingsJson);
       updateSettingsForSource('userSettings', { [field]: key } as SettingsJson);
-      const adapters = t === 'search' ? SEARCH_ADAPTERS : FETCH_ADAPTERS;
+      resetWebToolsSettingsCache();
+      const adapters = t === 'search' ? buildSearchAdapters(order) : FETCH_ADAPTERS;
       const label = adapters.find(a => a.key === key)?.label ?? key;
       onClose(`${t === 'search' ? 'Web search' : 'Web fetch'} backend set to ${label}.`);
     },
-    [currentTab, onClose],
+    [currentTab, onClose, order],
+  );
+
+  const handleReorder = useCallback(
+    (key: string, direction: -1 | 1): boolean => {
+      const next = moveWebSearchOrder(order, key, direction);
+      if (next.join(',') === order.join(',')) return false;
+      setOrder(next);
+      updateSettingsForSource('userSettings', { webSearchOrder: next } as SettingsJson);
+      resetWebToolsSettingsCache();
+      return true;
+    },
+    [order],
   );
 
   const handleConfigure = useCallback((adapter: AdapterMeta) => {
@@ -551,13 +774,16 @@ function WebToolsPanel({
     (msg: string) => {
       // Also save the adapter selection when coming from config detail
       const adapter = (view as Extract<ViewState, { kind: 'config' }>).adapter;
-      const tab =
-        view.kind === 'config' ? (SEARCH_ADAPTERS.some(a => a.key === adapter.key) ? 'search' : 'fetch') : currentTab;
+      const isSearchAdapter =
+        SEARCH_FIXED_ADAPTERS.some(a => a.key === adapter.key) ||
+        order.includes(adapter.key) ||
+        adapter.key === CUSTOM_ADAPTER.key;
+      const tab = view.kind === 'config' ? (isSearchAdapter ? 'search' : 'fetch') : currentTab;
       const field = tab === 'search' ? ('webSearchAdapter' as const) : ('webFetchAdapter' as const);
       updateSettingsForSource('userSettings', { [field]: adapter.key } as SettingsJson);
       onClose(msg);
     },
-    [onClose, view, currentTab],
+    [onClose, view, currentTab, order],
   );
 
   if (view.kind === 'config') {
@@ -572,7 +798,8 @@ function WebToolsPanel({
   }
 
   // Main view with tabs
-  const adapters = currentTab === 'search' ? SEARCH_ADAPTERS : FETCH_ADAPTERS;
+  const searchAdapters = buildSearchAdapters(order);
+  const reorderableKeys = new Set(order);
   const current = currentTab === 'search' ? currentSearch : currentFetch;
 
   return (
@@ -580,12 +807,14 @@ function WebToolsPanel({
       <Tab key="search" title="Search">
         <MainView
           tab={currentTab}
-          adapters={SEARCH_ADAPTERS}
+          adapters={searchAdapters}
           current={currentSearch}
           fieldLabel="Choose a web search backend:"
           onConfigure={handleConfigure}
           onSwitchTab={setCurrentTab}
           onSelectAdapter={handleSelectAdapter}
+          onReorder={handleReorder}
+          reorderableKeys={reorderableKeys}
           onClose={() => onClose('Web tools panel dismissed')}
           contentHeight={contentHeight}
         />

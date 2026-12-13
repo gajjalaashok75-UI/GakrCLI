@@ -6,9 +6,16 @@
  *
  *   "auto"      (default) — every configured provider in priority order,
  *                           falling through to the next one on failure
- *   "firecrawl" | "tavily" | "exa" | "brave" | "bing"
+ *   "firecrawl" | "tavily" | "exa" | "you" | "jina" | "brave" | "bing"
+ *               | "mojeek" | "linkup"
  *               — that provider, falling back to the keyless backends
+ *   "custom"    — the user's own endpoint (never part of auto mode)
  *   "ddg"       — DuckDuckGo only
+ *
+ * Auto mode follows `webSearchOrder` from `/web-tools` (Shift+↑/↓ reorders),
+ * which defaults to the order of `API_PROVIDERS` below. Custom endpoints are
+ * excluded from auto mode on purpose: an arbitrary URL should be chosen
+ * explicitly, not picked up because a key happens to be set.
  *
  * Every model provider (Anthropic, Codex/OpenAI shims, NVIDIA NIM, …) uses the
  * same chain. Search backends are never chosen based on the model provider.
@@ -19,7 +26,11 @@
  * DuckDuckGo serves its rate-limit page.
  */
 
-import { getWebSearchAdapterSetting } from '../../webToolsConfig.js'
+import {
+  getWebSearchAdapterSetting,
+  getWebSearchOrder,
+} from '../../webToolsConfig.js'
+import { runKeylessWebSearch } from '../communityPort.js'
 import { withWebSearchTimeout } from './timeout.js'
 import type {
   ProviderOutput,
@@ -31,10 +42,15 @@ import type {
 import { bingProvider } from './bing.js'
 import { bingHtmlProvider } from './bingHtml.js'
 import { braveProvider } from './brave.js'
+import { customProvider } from './custom.js'
 import { duckduckgoProvider } from './duckduckgo.js'
 import { exaProvider } from './exa.js'
 import { firecrawlProvider } from './firecrawl.js'
+import { jinaProvider } from './jina.js'
+import { linkupProvider } from './linkup.js'
+import { mojeekProvider } from './mojeek.js'
 import { tavilyProvider } from './tavily.js'
+import { youProvider } from './you.js'
 
 export type { SearchHit, SearchInput, SearchProvider, ProviderOutput } from './types.js'
 export { applyDomainFilters, hostMatchesDomain, safeHostname } from './types.js'
@@ -43,42 +59,76 @@ export { duckduckgoProvider } from './duckduckgo.js'
 // ---------------------------------------------------------------------------
 // All registered providers — order matters for auto mode
 // ---------------------------------------------------------------------------
-// Priority: firecrawl → tavily → exa → brave → bing → ddg → bing-html.
+// Priority: firecrawl → tavily → exa → you → jina → brave → bing → mojeek →
+// linkup → ddg → bing-html.
 // Brave sits ahead of Bing because it runs an independent index and has a
 // usable free tier; Bing's hosted API was sunsetted for new users in 2025.
-// The two keyless HTML backends come last.
+// Mojeek and Linkup come last among the keyed providers: both are keyed-only
+// and have smaller allowances, so they add coverage without spending the
+// faster vendors' quota first. The two keyless HTML backends come last.
 
 const API_PROVIDERS: SearchProvider[] = [
   firecrawlProvider,
   tavilyProvider,
   exaProvider,
+  youProvider,
+  jinaProvider,
   braveProvider,
   bingProvider,
+  mojeekProvider,
+  linkupProvider,
 ]
 
 const KEYLESS_PROVIDERS: SearchProvider[] = [duckduckgoProvider, bingHtmlProvider]
 
-const ALL_PROVIDERS: SearchProvider[] = [...API_PROVIDERS, ...KEYLESS_PROVIDERS]
+// `custom` is registered in PROVIDER_BY_NAME but deliberately absent from
+// API_PROVIDERS and KEYLESS_PROVIDERS: an arbitrary endpoint is chosen
+// explicitly, never picked up by auto mode.
 
 const PROVIDER_BY_NAME: Record<string, SearchProvider> = {
   firecrawl: firecrawlProvider,
   tavily: tavilyProvider,
   exa: exaProvider,
+  you: youProvider,
+  jina: jinaProvider,
   brave: braveProvider,
   bing: bingProvider,
+  mojeek: mojeekProvider,
+  linkup: linkupProvider,
   ddg: duckduckgoProvider,
   'bing-html': bingHtmlProvider,
+  custom: customProvider,
 }
 
 export type ProviderMode = 'auto' | keyof typeof PROVIDER_BY_NAME
 
 export function getAvailableProviders(): SearchProvider[] {
-  return ALL_PROVIDERS.filter(p => p.isConfigured())
+  return [...getConfiguredApiProviders(), ...KEYLESS_PROVIDERS]
 }
 
-/** Providers that need a key and have one configured. */
+/**
+ * Providers that need a key and have one configured, in auto-mode priority
+ * order. A provider missing from `webSearchOrder` (added after the order was
+ * saved, or dropped by a stale settings file) still runs, at the end.
+ */
 export function getConfiguredApiProviders(): SearchProvider[] {
-  return API_PROVIDERS.filter(p => p.isConfigured())
+  const ordered: SearchProvider[] = []
+  const included = new Set<string>()
+
+  for (const name of getWebSearchOrder()) {
+    const provider = PROVIDER_BY_NAME[name]
+    if (!provider || included.has(provider.name)) continue
+    included.add(provider.name)
+    if (provider.isConfigured()) ordered.push(provider)
+  }
+
+  for (const provider of API_PROVIDERS) {
+    if (included.has(provider.name)) continue
+    included.add(provider.name)
+    if (provider.isConfigured()) ordered.push(provider)
+  }
+
+  return ordered
 }
 
 export type MediaKind = 'image' | 'video'
@@ -89,9 +139,8 @@ export type MediaKind = 'image' | 'video'
  * search falls back to Brave and Bing plus the keyless backends.
  */
 export function getKeyedMediaProviders(kind: MediaKind): SearchProvider[] {
-  return API_PROVIDERS.filter(
+  return getConfiguredApiProviders().filter(
     provider =>
-      provider.isConfigured() &&
       typeof (kind === 'image' ? provider.searchImages : provider.searchVideos) ===
         'function',
   )
@@ -221,6 +270,10 @@ export function buildFallbackNotice(
  * the next one is tried. When a fallback happens, the result carries a
  * `notice` explaining which provider failed and which one answered, so the
  * user is told when a provider hit its limit.
+ *
+ * The keyless backends are queried in parallel (one round-trip, merged and
+ * ranked) whenever more than one of them is in the chain. A single explicit
+ * keyless selection still runs alone, because the user asked for that backend.
  */
 export async function runSearch(
   input: SearchInput,
@@ -238,45 +291,77 @@ export async function runSearch(
   const failures: Array<{ provider: string; error: Error }> = []
   let preNotice: string | undefined
 
-  // Explicit mode with no key: the chain is DuckDuckGo alone, but the user
+  // Explicit mode with no key: the chain is keyless alone, but the user
   // should still be told why their selection was not used.
   if (mode !== 'auto') {
     const selected = PROVIDER_BY_NAME[mode]
-    if (selected && selected !== duckduckgoProvider && !selected.isConfigured()) {
-      preNotice = `${selected.name} is not configured (set its API key in /web-tools). Using DuckDuckGo and Bing instead.`
+    if (selected && !KEYLESS_PROVIDERS.includes(selected) && !selected.isConfigured()) {
+      preNotice =
+        selected.name === 'custom'
+          ? 'custom is not configured (set its endpoint in /web-tools → Custom). Using DuckDuckGo and Bing instead.'
+          : `${selected.name} is not configured (set its API key in /web-tools). Using DuckDuckGo and Bing instead.`
     }
   }
 
-  for (const provider of chain) {
-    try {
-      const output = await withWebSearchTimeout(
-        combinedSignal => provider.search(input, combinedSignal),
-        signal,
-        { providerName: provider.name },
+  const finish = (output: ProviderOutput): ProviderOutput => {
+    if (failures.length > 0) {
+      const first = failures[0]!
+      output.notice = buildFallbackNotice(
+        first.provider,
+        first.error,
+        output.providerName,
       )
+    } else if (preNotice) {
+      output.notice = preNotice
+    }
+    return output
+  }
 
-      if (failures.length > 0) {
-        const first = failures[0]!
-        output.notice = buildFallbackNotice(
-          first.provider,
-          first.error,
-          output.providerName,
-        )
-      } else if (preNotice) {
-        output.notice = preNotice
-      }
+  const runOne = async (provider: SearchProvider): Promise<ProviderOutput> =>
+    withWebSearchTimeout(
+      combinedSignal => provider.search(input, combinedSignal),
+      signal,
+      { providerName: provider.name },
+    )
 
-      return output
+  const recordFailure = (provider: string, err: unknown): void => {
+    const error = err instanceof Error ? err : new Error(String(err))
+    // Cancellation must stop immediately — don't fall through to other providers
+    if (error.name === 'AbortError' || signal?.aborted) throw error
+    failures.push({ provider, error })
+    console.error(`[web-search] ${provider} failed: ${error.message}`)
+  }
+
+  const keyed = chain.filter(provider => !KEYLESS_PROVIDERS.includes(provider))
+  const keyless = chain.filter(provider => KEYLESS_PROVIDERS.includes(provider))
+
+  for (const provider of keyed) {
+    try {
+      return finish(await runOne(provider))
     } catch (err) {
-      const error = err instanceof Error ? err : new Error(String(err))
+      recordFailure(provider.name, err)
+    }
+  }
 
-      // Cancellation must stop immediately — don't fall through to other providers
-      if (error.name === 'AbortError' || signal?.aborted) {
-        throw error
-      }
-
-      failures.push({ provider: provider.name, error })
-      console.error(`[web-search] ${provider.name} failed: ${error.message}`)
+  if (keyless.length === 1) {
+    const provider = keyless[0]!
+    try {
+      return finish(await runOne(provider))
+    } catch (err) {
+      recordFailure(provider.name, err)
+    }
+  } else if (keyless.length > 1) {
+    const names = keyless.map(provider => provider.name)
+    try {
+      return finish(
+        await withWebSearchTimeout(
+          combinedSignal => runKeylessFanOut(input, combinedSignal, names),
+          signal,
+          { providerName: names.join('+') },
+        ),
+      )
+    } catch (err) {
+      recordFailure(names.join(' + '), err)
     }
   }
 
@@ -290,4 +375,83 @@ export async function runSearch(
       .map((f, i) => `  ${i + 1}. ${f.provider}: ${summarizeError(f.error)}`)
       .join('\n'),
   )
+}
+
+/**
+ * Query every keyless backend in parallel and merge the hits.
+ *
+ * The merged result names the backends that actually answered, so a blocked
+ * DuckDuckGo shows up as `bing-html` instead of an empty set. When every
+ * backend fails, the individual `backend: message` entries are combined into
+ * one error so the caller can report why the whole stage produced nothing.
+ */
+async function runKeylessFanOut(
+  input: SearchInput,
+  signal: AbortSignal | undefined,
+  queriedNames: string[],
+): Promise<ProviderOutput> {
+  const start = performance.now()
+  const outcome = await runKeylessWebSearch({
+    query: input.query,
+    max_results: input.num_results,
+    allowed_domains: input.allowed_domains,
+    blocked_domains: input.blocked_domains,
+    signal,
+  })
+
+  const hits: SearchHit[] = outcome.hits.map(hit => ({
+    title: hit.title,
+    url: hit.url,
+    description: hit.snippet,
+    source: hit.source,
+    provider: hit.provider,
+    thumbnail_url: hit.thumbnail_url,
+    image_url: hit.image_url,
+    width: hit.width,
+    height: hit.height,
+    duration: hit.duration,
+    published_at: hit.published_at,
+    publisher: hit.publisher,
+    view_count: hit.view_count,
+    embed_url: hit.embed_url,
+  }))
+
+  const answered = Array.from(
+    new Set(hits.map(hit => hit.provider).filter((name): name is string => Boolean(name))),
+  )
+
+  // Nothing came back and every backend threw: report the combined failure
+  // rather than pretending the query simply had no results.
+  if (
+    hits.length === 0 &&
+    outcome.errors.length > 0 &&
+    outcome.errors.length >= outcome.queried.length
+  ) {
+    throw new Error(Array.from(new Set(outcome.errors)).join('; '))
+  }
+
+  let notice: string | undefined
+  if (hits.length > 0 && outcome.errors.length > 0) {
+    const failed = outcome.queried.filter(name =>
+      outcome.errors.some(entry => entry.startsWith(`${name}: `)),
+    )
+    if (failed.length > 0) {
+      const first = failed[0]!
+      const reason = outcome.errors
+        .find(entry => entry.startsWith(`${first}: `))!
+        .slice(first.length + 2)
+      notice = buildFallbackNotice(
+        first,
+        new Error(reason),
+        (answered.length > 0 ? answered : queriedNames).join('+'),
+      )
+    }
+  }
+
+  return {
+    hits,
+    providerName: (answered.length > 0 ? answered : queriedNames).join('+'),
+    durationSeconds: (performance.now() - start) / 1000,
+    ...(notice ? { notice } : {}),
+  }
 }

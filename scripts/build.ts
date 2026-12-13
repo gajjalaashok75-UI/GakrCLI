@@ -1132,8 +1132,6 @@ if (result?.success) {
     '@aws-sdk/credential-provider-node',
     '@smithy/core',
     '@smithy/node-http-handler',
-    // Dynamically-imported web search tools behind feature gates
-    '@mendable/firecrawl-js',
   ])
 
   // Stub markers are not byte-stable across build hosts: the per-importer

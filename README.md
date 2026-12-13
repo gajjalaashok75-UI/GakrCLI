@@ -241,17 +241,18 @@ Inside the REPL, `/daemon` manages the same thing with `status`, `start`, `stop`
 
 ## Web search and fetch
 
-On non-Anthropic models, `WebSearch` uses DuckDuckGo by default, so GPT-4o, DeepSeek, Gemini, and Ollama get free web search out of the box. DuckDuckGo works by scraping, so it can be rate-limited or blocked. When that happens, web search falls back to Bing's public result page, so a blocked DuckDuckGo no longer means an empty result list.
+On non-Anthropic models, `WebSearch` needs no key: DuckDuckGo and Bing's public result page are queried **in parallel** in a single round-trip and their answers are merged, ranked and de-duplicated, so GPT-4o, DeepSeek, Gemini and Ollama get free web search out of the box. Both backends scrape server-rendered pages and can be rate-limited; because they run together, a blocked DuckDuckGo still leaves Bing's results instead of an empty list. If both fail, the error names both failures. Configure a keyed provider in `/web-tools` — Firecrawl, Tavily, Exa, You.com, Jina, Brave, Bing, Mojeek or Linkup — and it is tried first, in that priority order. `Shift + ↑/↓` in the panel reorders that priority list (saved immediately), and `/web-tools` → Custom points search at your own endpoint — a self-hosted SearXNG, SerpAPI, or any JSON API — with SSRF, header and body-size guardrails.
 
 `ImageSearch` and `VideoSearch` need no key at all: each query fans out to DuckDuckGo, Bing, Openverse (images) and YouTube (videos) in parallel and merges what comes back. One blocked backend cannot empty the list, and the answers are ordered by relevance across sources. When a Firecrawl, Tavily, Brave or Bing key is configured, that provider's image API joins the same fan-out; Brave and Bing also answer video queries.
 
-For something more reliable, set a Firecrawl key:
+For something more reliable, set a keyed provider's API key in `/web-tools` (or as an environment variable):
 
 ```bash
 export FIRECRAWL_API_KEY=your-key
+export TAVILY_API_KEY=tvly-your-key     # or EXA/YOU/JINA/BRAVE/BING/MOJEEK/LINKUP
 ```
 
-With Firecrawl enabled, `WebSearch` uses its search API and `WebFetch` uses its scrape endpoint, which handles JavaScript-rendered pages correctly. The free tier includes 500 credits, and the key is optional.
+Every key is optional. Providers without a key are skipped automatically; nothing breaks, and the keyless backends keep answering. With Firecrawl enabled, `WebSearch` uses its search API and `WebFetch` uses its scrape endpoint, which handles JavaScript-rendered pages correctly.
 
 ## Headless gRPC server
 

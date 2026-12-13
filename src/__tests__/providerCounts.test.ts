@@ -16,6 +16,10 @@ describe('Provider result counts', () => {
     'firecrawl.ts',
     'brave.ts',
     'duckduckgo.ts',
+    'you.ts',
+    'jina.ts',
+    'mojeek.ts',
+    'linkup.ts',
   ]
 
   for (const name of providers) {

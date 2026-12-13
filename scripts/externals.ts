@@ -202,7 +202,6 @@ export const INTENTIONALLY_BUNDLED: string[] = [
   // Networking
   'axios',
   'cross-spawn',
-  'duck-duck-scrape',
   'execa',
   'https-proxy-agent',
   'tree-kill',

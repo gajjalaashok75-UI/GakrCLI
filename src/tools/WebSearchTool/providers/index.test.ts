@@ -11,9 +11,12 @@ const nonce = `${Date.now()}-${Math.random()}`
 const realWebToolsConfig = {
   ...(await import('../../webToolsConfig.js?real=' + nonce)),
 }
+/** Set by ordering tests to pin the saved priority list. */
+let mockOrder: string[] | undefined
 mock.module('../../webToolsConfig.js', () => ({
   ...realWebToolsConfig,
   getWebSearchAdapterSetting: () => undefined,
+  getWebSearchOrder: () => mockOrder ?? realWebToolsConfig.getWebSearchOrder(),
 }))
 
 const {
@@ -36,6 +39,13 @@ const savedEnv = {
   EXA_API_KEY: process.env.EXA_API_KEY,
   BRAVE_API_KEY: process.env.BRAVE_API_KEY,
   BING_API_KEY: process.env.BING_API_KEY,
+  YOU_API_KEY: process.env.YOU_API_KEY,
+  JINA_API_KEY: process.env.JINA_API_KEY,
+  MOJEEK_API_KEY: process.env.MOJEEK_API_KEY,
+  LINKUP_API_KEY: process.env.LINKUP_API_KEY,
+  WEB_SEARCH_API: process.env.WEB_SEARCH_API,
+  WEB_PROVIDER: process.env.WEB_PROVIDER,
+  WEB_KEY: process.env.WEB_KEY,
 }
 
 function restoreEnv() {
@@ -53,6 +63,13 @@ function clearApiKeys() {
     'EXA_API_KEY',
     'BRAVE_API_KEY',
     'BING_API_KEY',
+    'YOU_API_KEY',
+    'JINA_API_KEY',
+    'MOJEEK_API_KEY',
+    'LINKUP_API_KEY',
+    'WEB_SEARCH_API',
+    'WEB_PROVIDER',
+    'WEB_KEY',
   ]) {
     delete process.env[key]
   }
@@ -61,6 +78,7 @@ function clearApiKeys() {
 beforeEach(async () => {
   await acquireSharedMutationLock('WebSearchTool/providers/index.test.ts')
   clearApiKeys()
+  mockOrder = undefined
 })
 
 afterEach(() => {
@@ -96,9 +114,16 @@ describe('getProviderMode', () => {
   })
 
   test('falls back to auto for unknown or removed modes', () => {
-    for (const mode of ['nonexistent_provider', 'native', 'custom', 'you', 'jina']) {
+    for (const mode of ['nonexistent_provider', 'native']) {
       process.env.WEB_SEARCH_PROVIDER = mode
       expect(getProviderMode()).toBe('auto')
+    }
+  })
+
+  test('accepts the restored providers as explicit modes', () => {
+    for (const mode of ['you', 'jina', 'mojeek', 'linkup']) {
+      process.env.WEB_SEARCH_PROVIDER = mode
+      expect(getProviderMode()).toBe(mode)
     }
   })
 })
@@ -178,6 +203,77 @@ describe('provider availability', () => {
     expect(getConfiguredApiProviders().map(p => p.name)).toEqual(['brave'])
     expect(getAvailableProviders().map(p => p.name)).toEqual([
       'brave',
+      'duckduckgo',
+      'bing-html',
+    ])
+  })
+
+  test('auto mode follows the saved priority order', () => {
+    process.env.BRAVE_API_KEY = 'brave-key'
+    process.env.TAVILY_API_KEY = 'tavily-key'
+    mockOrder = ['tavily', 'brave']
+
+    expect(getConfiguredApiProviders().map(p => p.name)).toEqual(['tavily', 'brave'])
+    expect(getProviderChain('auto').map(p => p.name)).toEqual([
+      'tavily',
+      'brave',
+      'duckduckgo',
+      'bing-html',
+    ])
+  })
+
+  test('auto mode skips providers without a key but keeps the order', () => {
+    process.env.BRAVE_API_KEY = 'brave-key'
+    process.env.EXA_API_KEY = 'exa-key'
+    mockOrder = ['exa', 'tavily', 'brave']
+
+    expect(getProviderChain('auto').map(p => p.name)).toEqual([
+      'exa',
+      'brave',
+      'duckduckgo',
+      'bing-html',
+    ])
+  })
+
+  test('a provider missing from the saved order still runs, last', () => {
+    process.env.BRAVE_API_KEY = 'brave-key'
+    process.env.LINKUP_API_KEY = 'linkup-key'
+    // Saved before Linkup existed.
+    mockOrder = ['brave']
+
+    expect(getProviderChain('auto').map(p => p.name)).toEqual([
+      'brave',
+      'linkup',
+      'duckduckgo',
+      'bing-html',
+    ])
+  })
+
+  test('explicit selection ignores the saved order', () => {
+    process.env.BRAVE_API_KEY = 'brave-key'
+    process.env.TAVILY_API_KEY = 'tavily-key'
+    mockOrder = ['tavily', 'brave']
+
+    expect(getProviderChain('brave').map(p => p.name)).toEqual([
+      'brave',
+      'duckduckgo',
+      'bing-html',
+    ])
+    expect(getProviderChain('tavily').map(p => p.name)).toEqual([
+      'tavily',
+      'duckduckgo',
+      'bing-html',
+    ])
+  })
+
+  test('a configured custom endpoint never joins auto mode', () => {
+    process.env.WEB_SEARCH_API = 'https://search.example.com/search'
+    process.env.BRAVE_API_KEY = 'brave-key'
+
+    expect(getAvailableProviders().map(p => p.name)).not.toContain('custom')
+    expect(getProviderChain('auto').map(p => p.name)).not.toContain('custom')
+    expect(getProviderChain('custom').map(p => p.name)).toEqual([
+      'custom',
       'duckduckgo',
       'bing-html',
     ])

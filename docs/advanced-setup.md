@@ -330,7 +330,11 @@ bun run hardening:strict   # Typecheck + hardening
 
 | Variable | Description | Example |
 |----------|-------------|---------|
-| `WEB_SEARCH_PROVIDER` | Web search provider (keyed providers fall back to DuckDuckGo, then Bing) | `auto`, `firecrawl`, `tavily`, `exa`, `brave`, `bing`, `ddg`, `bing-html` |
+| `WEB_SEARCH_PROVIDER` | Web search provider (keyed providers fall back to DuckDuckGo, then Bing) | `auto`, `firecrawl`, `tavily`, `exa`, `you`, `jina`, `brave`, `bing`, `mojeek`, `linkup`, `custom`, `ddg`, `bing-html` |
+| `WEB_SEARCH_API` | Custom search endpoint URL (same as `/web-tools` → Custom) | `https://searx.example.com/search` |
+| `WEB_PROVIDER` | Custom search preset | `searxng`, `serpapi` |
+| `WEB_KEY` | Credential for the custom search endpoint | `sk-...` |
+| `WEB_CUSTOM_ALLOW_PRIVATE` | Allow the custom endpoint to target localhost / private IPs | `true` (local SearXNG) |
 | `FIRECRAWL_API_KEY` | Firecrawl API key for web scraping | `fc-...` |
 | `GAKR_CODE_SIMPLE` | Enable simple/bare mode | `1` |
 | `GAKR_CODE_DEBUG` | Enable debug mode | `1` |

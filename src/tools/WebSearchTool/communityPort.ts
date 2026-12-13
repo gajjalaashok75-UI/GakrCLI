@@ -288,32 +288,58 @@ function summarizeErrors(errors: string[]): string | undefined {
 export async function runCommunityTextSearch(
   input: BaseSearchInput,
 ): Promise<CommunitySearchResult> {
+  const outcome = await runKeylessWebSearch(input)
+  const error = summarizeErrors(outcome.errors)
+  return {
+    hits: outcome.hits,
+    providers: outcome.queried,
+    ...(error ? { error } : {}),
+  }
+}
+
+export type KeylessWebOutcome = {
+  hits: CommunityHit[]
+  /** Backends that were queried, whether or not they answered. */
+  queried: string[]
+  /** `backend: message` entries for the backends that threw. */
+  errors: string[]
+}
+
+/**
+ * Parallel keyless web search with the raw per-backend failures kept separate.
+ * `runSearch` needs them to tell "one backend was blocked, the other simply had
+ * nothing" apart from "every backend failed", which a joined string cannot.
+ */
+export async function runKeylessWebSearch(
+  input: BaseSearchInput & { signal?: AbortSignal },
+): Promise<KeylessWebOutcome> {
   const maxResults = input.max_results ?? DEFAULT_MAX_RESULTS
   const cacheKey = getCacheKey(input.query, 'text')
   const cached = getFromCache(cacheKey)
-  if (cached) return cached
+  if (cached) {
+    return { hits: cached.hits, queried: cached.providers ?? [], errors: [] }
+  }
 
   try {
     const { hits, providers, errors } = await runFreeSearch('web', input.query, {
       limit: maxResults,
       allowed_domains: input.allowed_domains,
       blocked_domains: input.blocked_domains,
+      signal: input.signal,
     })
 
-    const ranked = rankTextHits(toCommunityHits(hits)).slice(0, maxResults)
-    const error = summarizeErrors(errors)
-    const result: CommunitySearchResult = {
-      hits: withPositions(ranked),
-      providers,
-      ...(error ? { error } : {}),
+    const ranked = withPositions(
+      rankTextHits(toCommunityHits(hits)).slice(0, maxResults),
+    )
+    if (ranked.length > 0) {
+      setInCache(cacheKey, { hits: ranked, providers })
     }
-
-    if (result.hits.length > 0) setInCache(cacheKey, result)
-    return result
+    return { hits: ranked, queried: providers, errors }
   } catch (error) {
     return {
       hits: [],
-      error: error instanceof Error ? error.message : String(error),
+      queried: [],
+      errors: [error instanceof Error ? error.message : String(error)],
     }
   }
 }

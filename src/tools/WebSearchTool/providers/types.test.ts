@@ -57,6 +57,18 @@ describe('hostMatchesDomain', () => {
     expect(hostMatchesDomain('notexample.com', 'example.com')).toBe(false)
     expect(hostMatchesDomain('xample.com', 'example.com')).toBe(false)
   })
+
+  test('a rule is normalized before matching', () => {
+    expect(hostMatchesDomain('example.com', 'Example.COM')).toBe(true)
+    expect(hostMatchesDomain('sub.example.com', '.example.com')).toBe(true)
+    expect(hostMatchesDomain('example.com', 'example.com.')).toBe(true)
+    expect(hostMatchesDomain('sub.example.com', ' example.com ')).toBe(true)
+  })
+
+  test('an empty rule never matches', () => {
+    expect(hostMatchesDomain('example.com', '.')).toBe(false)
+    expect(hostMatchesDomain('', 'example.com')).toBe(false)
+  })
 })
 
 // ---------------------------------------------------------------------------

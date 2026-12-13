@@ -7,9 +7,13 @@ import {
   setGakrCLIConfigHomeDirForTesting,
 } from '../utils/envUtils.js'
 import {
+  DEFAULT_WEB_SEARCH_ORDER,
   getBraveApiKey,
   getTavilyApiKey,
   getTavilyBaseUrl,
+  getWebSearchOrder,
+  moveWebSearchOrder,
+  sanitizeWebSearchOrder,
   getWebFetchAdapter,
   getWebFetchHttpTimeoutMs,
   getWebSearchAdapterSetting,
@@ -110,5 +114,66 @@ describe('adapter selection', () => {
   test('invalid timeout values fall back to the default', () => {
     writeSettings({ webFetchHttpTimeoutMs: -5 })
     expect(getWebFetchHttpTimeoutMs()).toBe(60_000)
+  })
+})
+
+describe('provider priority order', () => {
+  test('defaults to the built-in order when nothing is saved', () => {
+    expect(getWebSearchOrder()).toEqual([...DEFAULT_WEB_SEARCH_ORDER])
+  })
+
+  test('reads a saved order from the panel', () => {
+    writeSettings({ webSearchOrder: ['tavily', 'brave', 'exa'] })
+    expect(getWebSearchOrder()).toEqual([
+      'tavily',
+      'brave',
+      'exa',
+      'firecrawl',
+      'you',
+      'jina',
+      'bing',
+      'mojeek',
+      'linkup',
+    ])
+  })
+
+  test('drops unknown, duplicate and malformed entries', () => {
+    expect(
+      sanitizeWebSearchOrder(['tavily', 'nope', 'TAVILY', ' tavily ', 7, null, 'brave']),
+    ).toEqual(['tavily', 'brave'])
+    expect(sanitizeWebSearchOrder('tavily')).toEqual([])
+    expect(sanitizeWebSearchOrder(undefined)).toEqual([])
+  })
+
+  test('appends providers added after the order was saved', () => {
+    writeSettings({ webSearchOrder: ['brave', 'tavily'] })
+    const order = getWebSearchOrder()
+    expect(order.slice(0, 2)).toEqual(['brave', 'tavily'])
+    expect(order).toContain('linkup')
+    expect(order).toHaveLength(DEFAULT_WEB_SEARCH_ORDER.length)
+  })
+
+  test('a saved order naming only unknown providers falls back to the default', () => {
+    writeSettings({ webSearchOrder: ['gone', 'removed'] })
+    expect(getWebSearchOrder()).toEqual([...DEFAULT_WEB_SEARCH_ORDER])
+  })
+
+  test('moveWebSearchOrder moves a provider up and down', () => {
+    const order = ['a', 'b', 'c']
+    expect(moveWebSearchOrder(order, 'b', -1)).toEqual(['b', 'a', 'c'])
+    expect(moveWebSearchOrder(order, 'b', 1)).toEqual(['a', 'c', 'b'])
+  })
+
+  test('moveWebSearchOrder leaves the order alone at the edges and for unknown names', () => {
+    const order = ['a', 'b', 'c']
+    expect(moveWebSearchOrder(order, 'a', -1)).toEqual(['a', 'b', 'c'])
+    expect(moveWebSearchOrder(order, 'c', 1)).toEqual(['a', 'b', 'c'])
+    expect(moveWebSearchOrder(order, 'zzz', 1)).toEqual(['a', 'b', 'c'])
+  })
+
+  test('moveWebSearchOrder does not mutate its input', () => {
+    const order = ['a', 'b']
+    moveWebSearchOrder(order, 'a', 1)
+    expect(order).toEqual(['a', 'b'])
   })
 })
