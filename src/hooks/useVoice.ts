@@ -27,7 +27,6 @@ import { toError } from '../utils/errors.js'
 import { getSystemLocaleLanguage } from '../utils/intl.js'
 import { logError } from '../utils/log.js'
 import { getInitialSettings } from '../utils/settings/settings.js'
-import { sleep } from '../utils/sleep.js'
 
 // ─── Language normalization ─────────────────────────────────────────────
 
@@ -246,9 +245,6 @@ export function useVoice({
   // True if the early-error retry fired during this session.
   // Tracked for the tengu_voice_recording_completed analytics event.
   const retryUsedRef = useRef(false)
-  // Full audio captured this session. Kept so a failed decode can be retried
-  // without asking the user to speak again. Bounded: 32KB/s × ~60s ≈ 2MB.
-  const fullAudioRef = useRef<Buffer[]>([])
   // Bumped when the early-error retry is scheduled. Captured per
   // attemptConnect — onError swallows stale-gen events (conn 1's
   // trailing close-error) but surfaces current-gen ones (conn 2's
@@ -275,6 +271,10 @@ export function useVoice({
     null,
   )
   const awaitingConnectRef = useRef(false)
+  // Incremented whenever a recording start is cancelled (stop/disable/new
+  // session). Async startup steps compare this token with the value they
+  // captured and bail out if a stop or newer session superseded them.
+  const startupTokenRef = useRef(0)
   // Throttle audio-level state updates (100 chunks/s would flood React).
   const lastLevelUpdateRef = useRef(0)
   const isFocused = useTerminalFocus()
@@ -319,6 +319,7 @@ export function useVoice({
     toggleActiveRef.current = false
     awaitingConnectRef.current = false
     pendingConnectRef.current = null
+    startupTokenRef.current++
     voiceModule?.stopRecording()
     if (connectionRef.current) {
       connectionRef.current.close()
@@ -326,7 +327,6 @@ export function useVoice({
     }
     accumulatedRef.current = ''
     audioLevelsRef.current = []
-    fullAudioRef.current = []
     setVoiceState(prev => {
       if (prev.voiceInterimTranscript === '' && !prev.voiceAudioLevels.length)
         return prev
@@ -351,9 +351,14 @@ export function useVoice({
   }
 
   function finishRecording(): void {
+    // Idempotent: repeated stop/blur/toggle events must not start two
+    // finalize passes or overwrite a newer session's state.
+    if (stateRef.current !== 'recording') return
     logForDebugging(
       '[voice] finishRecording: stopping recording, transitioning to processing',
     )
+    // Cancel any async startup step that is still running for this session.
+    startupTokenRef.current++
     // Session ending — stale any in-flight attempt so its late onError
     // (conn 2 responding after user released key) doesn't double-fire on
     // top of the "check network" message below.
@@ -421,7 +426,6 @@ export function useVoice({
         // Read after the finalize wait: onReady may fire while processing
         // when the user stops before the model has finished loading.
         const wsConnected = everConnectedRef.current
-        fullAudioRef.current = []
 
         const text = accumulatedRef.current.trim()
         logForDebugging(
@@ -642,16 +646,27 @@ export function useVoice({
     }
     hasAudioSignalRef.current = false
     retryUsedRef.current = false
-    fullAudioRef.current = []
     focusFlushedCharsRef.current = 0
     everConnectedRef.current = false
     pendingConnectRef.current = null
     awaitingConnectRef.current = false
     lastLevelUpdateRef.current = 0
     const myGen = ++sessionGenRef.current
+    const myStartup = ++startupTokenRef.current
+    const isStartupStale = (): boolean => {
+      const stale =
+        sessionGenRef.current !== myGen || startupTokenRef.current !== myStartup
+      if (stale) {
+        logForDebugging(
+          `[voice] discarding stale recording startup (session ${myGen}->${sessionGenRef.current}, startup ${myStartup}->${startupTokenRef.current})`,
+        )
+      }
+      return stale
+    }
 
     // ── Pre-check: can we actually record audio? ──────────────
     const availability = await voiceModule.checkRecordingAvailability()
+    if (isStartupStale()) return
     if (!availability.available) {
       logForDebugging(
         `[voice] Recording not available: ${availability.reason ?? 'unknown'}`,
@@ -669,6 +684,7 @@ export function useVoice({
     // of starting a capture that silently yields silence. 'not-determined'
     // (macOS TCC) is prompted here, while the key is still held.
     const authorization = await voiceModule.getMicrophoneAuthorization()
+    if (isStartupStale()) return
     if (authorization === 'denied' || authorization === 'restricted') {
       onErrorRef.current?.(
         'Microphone access is blocked. Enable it in your system privacy settings, then hold Space again.',
@@ -683,6 +699,7 @@ export function useVoice({
     }
     if (authorization === 'not-determined') {
       const granted = await voiceModule.requestMicrophonePermission()
+      if (isStartupStale()) return
       if (!granted) {
         onErrorRef.current?.(
           'Microphone permission was not granted. Voice input needs microphone access.',
@@ -713,18 +730,10 @@ export function useVoice({
     audioLevelsRef.current = []
     const started = await voiceModule.startRecording(
       (chunk: Buffer) => {
-        // Copy for fullAudioRef replay buffer. send() on the local session
-        // copies again defensively — acceptable overhead at audio rates.
-        // Skip buffering in focus mode — replay is gated on !focusTriggered
-        // so the buffer is dead weight (up to ~20MB for a 10min session).
-        const owned = Buffer.from(chunk)
-        if (!focusTriggeredRef.current) {
-          fullAudioRef.current.push(owned)
-        }
         if (connectionRef.current) {
-          connectionRef.current.send(owned)
+          connectionRef.current.send(chunk)
         } else {
-          audioBuffer.push(owned)
+          audioBuffer.push(chunk)
         }
         // Update audio level histogram for the recording visualizer
         const level = computeLevel(chunk)
@@ -753,6 +762,16 @@ export function useVoice({
       },
       { silenceDetection: false },
     )
+
+    if (isStartupStale()) {
+      // Stop/disable happened while native recording was starting. Release
+      // the microphone unless a newer session now owns it.
+      audioBuffer.length = 0
+      if (started && stateRef.current !== 'recording') {
+        voiceModule.stopRecording()
+      }
+      return
+    }
 
     if (!started) {
       const after = await voiceModule.getMicrophoneAuthorization()
@@ -803,6 +822,7 @@ export function useVoice({
 
     const attemptConnect = (): void => {
       const myAttemptGen = attemptGenRef.current
+      let reportedConnectError = false
       const connectPromise = connectLocalStt(
         {
           onTranscript: (text: string, isFinal: boolean) => {
@@ -915,6 +935,7 @@ export function useVoice({
             }
             // Surfacing — bump gen so this attempt's trailing close error
             // is swallowed above.
+            reportedConnectError = true
             attemptGenRef.current++
             logError(new Error(`[voice] STT error: ${error}`))
             onErrorRef.current?.(`Voice input error: ${error}`)
@@ -1000,9 +1021,11 @@ export function useVoice({
             // connectLocalStt already reported the specific reason (no model,
             // unknown model, not downloaded, engine failure) through onError.
             logForDebugging('[voice] Local STT session did not start')
-            onErrorRef.current?.(
-              'Voice input is not ready. Open /voice → STT to enable a model.',
-            )
+            if (!reportedConnectError) {
+              onErrorRef.current?.(
+                'Voice input is not ready. Open /voice → STT to enable a model.',
+              )
+            }
             // Clear the audio buffer on failure
             audioBuffer.length = 0
             cleanup()

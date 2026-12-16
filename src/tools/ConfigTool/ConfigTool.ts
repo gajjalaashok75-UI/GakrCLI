@@ -12,6 +12,7 @@ import {
   getRemoteControlAtStartup,
   saveGlobalConfig,
 } from '../../utils/config.js'
+import { logForDebugging } from '../../utils/debug.js'
 import { errorMessage } from '../../utils/errors.js'
 import { lazySchema } from '../../utils/lazySchema.js'
 import { logError } from '../../utils/log.js'
@@ -120,7 +121,7 @@ export const ConfigTool = buildTool({
       )
       if (!isVoiceGrowthBookEnabled()) {
         return {
-          data: { success: false, error: `Unknown setting: "${setting}"` },
+          data: { success: false, error: 'Voice mode is not available.' },
         }
       }
     }
@@ -239,13 +240,11 @@ export const ConfigTool = buildTool({
         '../../voice/voiceModeEnabled.js'
       )
       if (!isVoiceModeEnabled()) {
-        const { isAnthropicAuthEnabled } = await import('../../utils/auth.js')
+        logForDebugging('[voice] config: voice mode is not available')
         return {
           data: {
             success: false,
-            error: !isAnthropicAuthEnabled()
-              ? 'Voice mode requires a Gakr.ai account. Please run /login to sign in.'
-              : 'Voice mode is not available.',
+            error: 'Voice mode is not available.',
           },
         }
       }
@@ -269,12 +268,49 @@ export const ConfigTool = buildTool({
           },
         }
       }
-      if (!getActiveModelId()) {
+      const activeModelId = getActiveModelId()
+      if (!activeModelId) {
+        logForDebugging('[voice] config: no active STT model')
         return {
           data: {
             success: false,
             error:
               'No STT model is enabled. Open /voice → STT and enable a model to use voice input.',
+          },
+        }
+      }
+      const { getSttModel, installBlockReason } = await import(
+        '../../voice/stt/catalog.js'
+      )
+      const model = getSttModel(activeModelId)
+      if (!model) {
+        logForDebugging(
+          `[voice] config: unknown active STT model ${activeModelId}`,
+        )
+        return {
+          data: {
+            success: false,
+            error: `The active STT model (${activeModelId}) is no longer available. Open /voice → STT to choose another.`,
+          },
+        }
+      }
+      const blocked = installBlockReason(model)
+      if (blocked) {
+        logForDebugging(`[voice] config: active model blocked: ${blocked}`)
+        return {
+          data: {
+            success: false,
+            error: `${model.displayName} cannot be used: ${blocked}`,
+          },
+        }
+      }
+      const { isModelInstalled } = await import('../../voice/stt/store.js')
+      if (!(await isModelInstalled(model))) {
+        logForDebugging(`[voice] config: active model not installed: ${model.id}`)
+        return {
+          data: {
+            success: false,
+            error: `${model.displayName} is not downloaded. Open /voice → STT and download it first.`,
           },
         }
       }

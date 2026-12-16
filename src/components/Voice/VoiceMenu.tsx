@@ -1,11 +1,12 @@
 import * as React from 'react'
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Box, Dialog, Text, useInput } from '../../ink.js'
 import { Byline } from '../design-system/Byline.js'
 import { KeyboardShortcutHint } from '../design-system/KeyboardShortcutHint.js'
 import { ListItem } from '../design-system/ListItem.js'
 import { useRegisterOverlay } from '../../context/overlayContext.js'
 import { settingsChangeDetector } from '../../utils/settings/changeDetector.js'
+import { logForDebugging } from '../../utils/debug.js'
 import {
   getInitialSettings,
   updateSettingsForSource,
@@ -19,6 +20,7 @@ import {
 import { isVoiceRuntimeInstalled } from '../../voice/stt/runtime.js'
 import type { SttModelDescriptor } from '../../voice/stt/types.js'
 import {
+  canEnable,
   clampIndex,
   modelActions,
   modelStatus,
@@ -35,6 +37,31 @@ type Props = {
 
 const NO_MODEL_WARNING =
   'No STT model is enabled. Open /voice → STT and enable a model to use voice input.'
+
+/** Returns a user-facing reason when the active STT model is not usable. */
+async function activeModelProblem(
+  activeModelId: string | null,
+): Promise<string | null> {
+  if (!activeModelId) {
+    logForDebugging('[voice] enable blocked: no active STT model')
+    return NO_MODEL_WARNING
+  }
+  const model = STT_MODELS.find(m => m.id === activeModelId)
+  if (!model) {
+    logForDebugging(`[voice] enable blocked: unknown active model ${activeModelId}`)
+    return `The active STT model "${activeModelId}" is no longer available. Open STT and choose a model.`
+  }
+  const blocked = installBlockReason(model)
+  if (blocked) {
+    logForDebugging(`[voice] enable blocked: ${blocked}`)
+    return `${model.displayName} cannot be used: ${blocked}`
+  }
+  if (!(await isInstalled(model))) {
+    logForDebugging(`[voice] enable blocked: ${model.id} not installed`)
+    return `${model.displayName} is not downloaded. Open /voice → STT and download it first.`
+  }
+  return null
+}
 
 function Hints({
   items,
@@ -72,6 +99,7 @@ export function VoiceMenu({ onDone }: Props): React.ReactNode {
   const [voiceEnabled, setVoiceEnabled] = useState<boolean>(
     () => getInitialSettings().voiceEnabled === true,
   )
+  const toggleInFlightRef = useRef(false)
 
   const refreshInstalled = useCallback(async () => {
     const found: string[] = []
@@ -89,6 +117,9 @@ export function VoiceMenu({ onDone }: Props): React.ReactNode {
     (patch: Record<string, unknown>): boolean => {
       const result = updateSettingsForSource('userSettings', patch)
       if (result.error) {
+        logForDebugging(
+          `[voice] settings update failed: ${String(result.error)}`,
+        )
         setMessage('Failed to update settings. Check your settings file.')
         return false
       }
@@ -99,7 +130,7 @@ export function VoiceMenu({ onDone }: Props): React.ReactNode {
   )
 
   const setActiveModel = useCallback(
-    (id: string | null) => {
+    (id: string | null): boolean => {
       const installed = { ...(getVoiceSettings().stt?.installed ?? {}) }
       if (id) {
         const model = STT_MODELS.find(m => m.id === id)
@@ -110,15 +141,13 @@ export function VoiceMenu({ onDone }: Props): React.ReactNode {
           }
         }
       }
-      if (
-        persist({
-          voice: {
-            stt: { ...(getVoiceSettings().stt ?? {}), activeModelId: id, installed },
-          },
-        })
-      ) {
-        setActiveModelId(id)
-      }
+      const ok = persist({
+        voice: {
+          stt: { ...(getVoiceSettings().stt ?? {}), activeModelId: id, installed },
+        },
+      })
+      if (ok) setActiveModelId(id)
+      return ok
     },
     [persist],
   )
@@ -150,34 +179,62 @@ export function VoiceMenu({ onDone }: Props): React.ReactNode {
   const runInstall = useCallback(
     async (model: SttModelDescriptor) => {
       setBusy(`Downloading ${model.displayName}…`)
-      const result = await installModel(model.id, progress => {
-        setBusy(progress.message)
-      })
-      setBusy(null)
-      if (result.ok) {
-        await refreshInstalled()
-        setMessage(
-          `Installed ${model.displayName} (${(result.sizeBytes / 1e6).toFixed(1)} MB).`,
-        )
-      } else {
-        setMessage(result.error)
+      try {
+        const result = await installModel(model.id, progress => {
+          setBusy(progress.message)
+        })
+        if (result.ok) {
+          await refreshInstalled()
+          logForDebugging(`[voice] menu install ok: ${model.id}`)
+          setMessage(
+            `Installed ${model.displayName} (${(result.sizeBytes / 1e6).toFixed(1)} MB).`,
+          )
+        } else {
+          logForDebugging(`[voice] menu install failed: ${result.error}`)
+          setMessage(`Install failed: ${result.error}`)
+        }
+      } catch (error) {
+        const detail = error instanceof Error ? error.message : String(error)
+        logForDebugging(`[voice] menu install threw: ${detail}`)
+        setMessage(`Install failed: ${detail}`)
+      } finally {
+        setBusy(null)
       }
     },
     [refreshInstalled],
   )
 
-  const toggleVoice = useCallback(() => {
-    const next = !voiceEnabled
-    if (next && !activeModelId) {
-      setMessage(NO_MODEL_WARNING)
+  const toggleVoice = useCallback(async () => {
+    if (toggleInFlightRef.current) {
+      logForDebugging('[voice] toggle ignored: already in flight')
+      return
     }
-    if (persist({ voiceEnabled: next })) {
-      setVoiceEnabled(next)
-      if (next && activeModelId) {
-        setMessage('Voice enabled. Hold Space to dictate.')
-      } else if (!next) {
-        setMessage('Voice disabled.')
+    toggleInFlightRef.current = true
+    try {
+      const next = !voiceEnabled
+      if (!next) {
+        if (persist({ voiceEnabled: false })) {
+          setVoiceEnabled(false)
+          setMessage('Voice disabled.')
+        }
+        return
       }
+      const problem = await activeModelProblem(activeModelId)
+      if (problem) {
+        setMessage(problem)
+        return
+      }
+      if (persist({ voiceEnabled: true })) {
+        setVoiceEnabled(true)
+        const model = STT_MODELS.find(m => m.id === activeModelId)
+        setMessage(
+          model
+            ? `Voice enabled with ${model.displayName}. Hold Space to dictate.`
+            : 'Voice enabled. Hold Space to dictate.',
+        )
+      }
+    } finally {
+      toggleInFlightRef.current = false
     }
   }, [activeModelId, persist, voiceEnabled])
 
@@ -195,20 +252,34 @@ export function VoiceMenu({ onDone }: Props): React.ReactNode {
 
   const onModelAction = useCallback(
     async (model: SttModelDescriptor) => {
-      const installed = installedIds.includes(model.id)
-      if (!installed) {
+      // Clear the active selection first even if the install manifest is gone.
+      if (activeModelId === model.id) {
+        if (setActiveModel(null)) {
+          logForDebugging(`[voice] active model cleared: ${model.id}`)
+          setMessage(`${model.displayName} disabled.`)
+        }
+        return
+      }
+      const blocked = installBlockReason(model)
+      if (blocked) {
+        logForDebugging(`[voice] enable blocked for ${model.id}: ${blocked}`)
+        setMessage(`${model.displayName} cannot be enabled: ${blocked}`)
+        return
+      }
+      const installed =
+        installedIds.includes(model.id) || (await isInstalled(model))
+      const status = modelStatus(model, installed, false)
+      if (!canEnable(status)) {
+        logForDebugging(`[voice] enable blocked for ${model.id}: not installed`)
         setMessage(
           `${model.displayName} is not downloaded. Download it before enabling.`,
         )
         return
       }
-      if (activeModelId === model.id) {
-        setActiveModel(null)
-        setMessage(`${model.displayName} disabled.`)
-        return
+      if (setActiveModel(model.id)) {
+        logForDebugging(`[voice] active model set: ${model.id}`)
+        setMessage(`${model.displayName} is now the active STT model.`)
       }
-      setActiveModel(model.id)
-      setMessage(`${model.displayName} is now the active STT model.`)
     },
     [activeModelId, installedIds, setActiveModel],
   )
@@ -216,19 +287,29 @@ export function VoiceMenu({ onDone }: Props): React.ReactNode {
   const onDelete = useCallback(
     async (model: SttModelDescriptor) => {
       if (activeModelId === model.id) {
+        logForDebugging(`[voice] delete blocked for ${model.id}: model is active`)
         setMessage(
           `${model.displayName} is enabled. Disable it before deleting.`,
         )
         return
       }
       setBusy(`Deleting ${model.displayName}…`)
-      const result = await deleteModel(model)
-      setBusy(null)
-      if (result.ok) {
-        await refreshInstalled()
-        setMessage(`${model.displayName} deleted.`)
-      } else {
-        setMessage(result.error)
+      try {
+        const result = await deleteModel(model)
+        if (result.ok) {
+          await refreshInstalled()
+          logForDebugging(`[voice] menu delete ok: ${model.id}`)
+          setMessage(`${model.displayName} deleted.`)
+        } else {
+          logForDebugging(`[voice] menu delete failed: ${result.error}`)
+          setMessage(`Delete failed: ${result.error}`)
+        }
+      } catch (error) {
+        const detail = error instanceof Error ? error.message : String(error)
+        logForDebugging(`[voice] menu delete threw: ${detail}`)
+        setMessage(`Delete failed: ${detail}`)
+      } finally {
+        setBusy(null)
       }
     },
     [activeModelId, refreshInstalled],
@@ -273,7 +354,7 @@ export function VoiceMenu({ onDone }: Props): React.ReactNode {
           setIndex(0)
           setMessage(null)
         } else if (option.key === 'voice') {
-          toggleVoice()
+          void toggleVoice()
         } else if (option.key === 'done') {
           onDone(message ?? 'Voice settings closed.')
         }
@@ -308,6 +389,7 @@ export function VoiceMenu({ onDone }: Props): React.ReactNode {
       if (key.return) {
         const action = selectedActions[index]
         if (!action || action === 'Back') {
+          setMessage(null)
           setScreen('catalog')
           setIndex(0)
           return

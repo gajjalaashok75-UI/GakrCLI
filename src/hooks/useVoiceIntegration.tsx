@@ -216,8 +216,7 @@ export function useVoiceIntegration({
   }, [setInputValueRaw, insertTextRef]);
 
   // Voice state selectors. useVoiceEnabled = user intent (settings) +
-  // auth + GB kill-switch, with the auth half memoized on authVersion so
-  // render loops never hit a cold keychain spawn.
+  // GrowthBook kill-switch. Local STT needs no account.
   const voiceEnabledRaw = useVoiceEnabled();
   const voiceEnabled = feature('VOICE_MODE') ? voiceEnabledRaw : false;
   const voiceStateRaw = useVoiceState(s => s.voiceState);

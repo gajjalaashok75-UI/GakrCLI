@@ -63,23 +63,33 @@ describe('voice sources carry no cloud transport', () => {
   ]
   const files: string[] = []
   for (const root of roots) {
-    for (const entry of readdirSync(join(process.cwd(), root), {
+    const rootAbs = join(process.cwd(), root)
+    const entries = readdirSync(rootAbs, {
       withFileTypes: true,
-    })) {
-      if (entry.isFile() && entry.name.endsWith('.ts')) {
-        files.push(join(root, entry.name))
-      } else if (entry.isFile() && entry.name.endsWith('.tsx')) {
-        files.push(join(root, entry.name))
-      }
+      recursive: true,
+    })
+    for (const entry of entries) {
+      if (!entry.isFile()) continue
+      if (!entry.name.endsWith('.ts') && !entry.name.endsWith('.tsx')) continue
+      const parent = entry.parentPath ?? rootAbs
+      files.push(join(parent, entry.name))
     }
   }
-  files.push('src/hooks/useVoice.ts', 'src/services/voice.ts')
+  for (const extra of [
+    'src/hooks/useVoice.ts',
+    'src/hooks/useVoiceIntegration.tsx',
+    'src/hooks/useVoiceEnabled.ts',
+    'src/services/voice.ts',
+    'src/voice/voiceModeEnabled.ts',
+  ]) {
+    files.push(join(process.cwd(), extra))
+  }
 
   test('no Doubao or Anthropic voice_stream imports remain', () => {
     const offenders: string[] = []
     for (const file of files) {
       if (file.includes('.test.')) continue
-      const text = readFileSync(join(process.cwd(), file), 'utf8')
+      const text = readFileSync(file, 'utf8')
       if (/doubaoSTT|voiceStreamSTT|voiceKeyterms|connectVoiceStream|connectDoubaoStream/.test(text)) {
         offenders.push(file)
       }
