@@ -1,15 +1,34 @@
-import { describe, expect, mock, test } from 'bun:test'
+import { afterAll, describe, expect, mock, test } from 'bun:test'
+import { mkdtempSync, rmSync } from 'fs'
+import { tmpdir } from 'os'
+import { join } from 'path'
+
+const sandbox = mkdtempSync(join(tmpdir(), 'gakr-voice-connection-'))
+const originalConfigDir = process.env.GAKR_CONFIG_DIR
+process.env.GAKR_CONFIG_DIR = sandbox
 
 // The connection reads the active model from settings; stub that seam so the
 // guard chain can be exercised without touching the user's config.
+const actualSettings = await import(
+  `../../voice/stt/settings.js?real=${Date.now()}`
+)
 let activeModelId: string | null = null
 mock.module('../../voice/stt/settings.js', () => ({
+  ...actualSettings,
   getActiveModelIdFromSettings: () => activeModelId,
   getVoiceSettings: () => ({}),
 }))
 
 const { connectLocalStt, NO_MODEL_MESSAGE } = await import('./connection.js')
 const { installModel } = await import('./install.js')
+
+afterAll(() => {
+  mock.module('../../voice/stt/settings.js', () => ({ ...actualSettings }))
+  mock.restore()
+  if (originalConfigDir === undefined) delete process.env.GAKR_CONFIG_DIR
+  else process.env.GAKR_CONFIG_DIR = originalConfigDir
+  rmSync(sandbox, { recursive: true, force: true })
+})
 
 type Captured = {
   errors: { message: string; fatal?: boolean }[]
