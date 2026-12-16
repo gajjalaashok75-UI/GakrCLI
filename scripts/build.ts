@@ -37,7 +37,6 @@ cleanDistDirectory()
 const featureFlags: Record<string, boolean> = {
   // ── Disabled: require Anthropic infrastructure or missing source ─────
   VOICE_MODE: true,               // Voice settings UI (local STT)
-  VOICE_LOCAL_STT: true,          // On-device STT engines
   PROACTIVE: true,                // Autonomous agent mode (tick-driven agent, 12/12 tests pass)
   KAIROS: true,                  // Persistent assistant/session mode (cloud backend)
   BRIDGE_MODE: true,             // Remote desktop bridge via CCR infrastructure

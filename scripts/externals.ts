@@ -82,8 +82,6 @@ export const COMMON_EXTERNALS: string[] = [
   'he',
   // Sentry telemetry
   '@sentry/node',
-  // Doubao speech recognition (native ASR client)
-  'doubaoime-asr',
   'react-dom',
 ]
 

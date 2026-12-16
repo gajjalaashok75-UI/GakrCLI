@@ -1,5 +1,6 @@
+import { existsSync } from 'node:fs'
 import { createRequire } from 'node:module'
-import { dirname, resolve, sep } from 'node:path'
+import { dirname, join, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 // createRequire works in both Bun and Node.js ESM contexts.
 // Needed because this package is "type": "module" but uses require() for
@@ -24,7 +25,10 @@ function getVendorRoot(): string {
   if (distIdx !== -1) {
     return parts.slice(0, distIdx + 1).join(sep) + sep + 'vendor'
   }
-  // Dev mode — go up from packages/audio-capture-napi/src/ to project root
+  // Dev mode — this wrapper lives beside the binaries in vendor/audio-capture-src/.
+  const parent = resolve(dir, '..')
+  if (existsSync(join(parent, 'audio-capture'))) return parent
+  // Legacy package layout fallback: packages/audio-capture-napi/src → vendor/.
   return resolve(dir, '..', '..', '..', 'vendor')
 }
 

@@ -681,7 +681,6 @@ Total distinct variable names found: 653.
 | `TILIX_ID` | runtime | Environment value read by GakrCLI or related tracked code. Source: src/utils/env.ts. | `1` | `src/utils/env.ts` |
 | `UV_THREADPOOL_SIZE` | runtime | Environment value read by GakrCLI or related tracked code. Source: src/services/mcp/client.ts. | `128000` | `src/services/mcp/client.ts` |
 | `VERTEX_BASE_URL` | runtime | URL/base endpoint override for the related service. Source: src/utils/status.tsx. | `https://example.com` | `src/utils/status.tsx` |
-| `VOICE_STREAM_BASE_URL` | runtime | URL/base endpoint override for the related service. Source: src/services/voiceStreamSTT.ts. | `https://example.com` | `src/services/voiceStreamSTT.ts` |
 | `WSL_DISTRO_NAME` | runtime | Environment value read by GakrCLI or related tracked code. Source: src/hooks/useDiffInIDE.ts. | `1` | `src/hooks/useDiffInIDE.ts` |
 | `XTERM_VERSION` | runtime | Environment value read by GakrCLI or related tracked code. Source: src/utils/env.ts. | `1` | `src/utils/env.ts` |
 
