@@ -1173,6 +1173,25 @@ export const SettingsSchema = lazySchema(() =>
               .boolean()
               .optional()
               .describe('Enable voice mode (hold-to-talk dictation)'),
+            voice: z
+              .object({
+                stt: z
+                  .object({
+                    activeModelId: z.string().nullable().optional(),
+                    installed: z
+                      .record(
+                        z.string(),
+                        z.object({
+                          revision: z.string(),
+                          installedAt: z.string(),
+                        }),
+                      )
+                      .optional(),
+                  })
+                  .optional(),
+              })
+              .optional()
+              .describe('Local speech-to-text settings (managed by /voice)'),
           }
         : {}),
       ...(feature('KAIROS')

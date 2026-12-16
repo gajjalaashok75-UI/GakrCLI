@@ -1,9 +1,5 @@
 import { feature } from 'bun:bundle'
 import { getFeatureValue_CACHED_MAY_BE_STALE } from '../services/analytics/growthbook.js'
-import {
-  getGakrCLIAIOAuthTokens,
-  isAnthropicAuthEnabled,
-} from '../utils/auth.js'
 
 /**
  * Kill-switch check for voice mode. Returns true unless the
@@ -23,44 +19,20 @@ export function isVoiceGrowthBookEnabled(): boolean {
 }
 
 /**
- * Auth-only check for voice mode. Returns true when the user has a valid
- * Anthropic OAuth token. Backed by the memoized getGakrCLIAIOAuthTokens —
- * first call spawns `security` on macOS (~20-50ms), subsequent calls are
- * cache hits. The memoize clears on token refresh (~once/hour), so one
- * cold spawn per refresh is expected. Cheap enough for usage-time checks.
- */
-export function hasVoiceAuth(): boolean {
-  // Voice mode requires Anthropic OAuth — it uses the voice_stream
-  // endpoint on gakrcli.ai which is not available with API keys,
-  // Bedrock, Vertex, or Foundry.
-  if (!isAnthropicAuthEnabled()) {
-    return false
-  }
-  // isAnthropicAuthEnabled only checks the auth *provider*, not whether
-  // a token exists. Without this check, the voice UI renders but
-  // connectVoiceStream fails silently when the user isn't logged in.
-  const tokens = getGakrCLIAIOAuthTokens()
-  return Boolean(tokens?.accessToken)
-}
-
-/**
- * Full runtime check for Anthropic voice_stream backend.
- * Returns true when both auth + GrowthBook kill-switch pass.
- */
-/**
- * Full runtime check: auth + GrowthBook kill-switch. Callers: `/voice`
- * (voice.ts, voice/index.ts), ConfigTool, VoiceModeNotice — command-time
- * paths where a fresh keychain read is acceptable. For React render
- * paths use useVoiceEnabled() instead (memoizes the auth half).
+ * Full runtime check for voice mode. Callers: `/voice` (voice/index.ts),
+ * ConfigTool, VoiceModeNotice — command-time paths.
+ *
+ * Local STT runs on-device and needs no account, so only the GrowthBook
+ * kill-switch gates it.
  */
 export function isVoiceModeEnabled(): boolean {
-  return hasVoiceAuth() && isVoiceGrowthBookEnabled()
+  return isVoiceGrowthBookEnabled()
 }
 
 /**
- * Check if voice mode can be activated with any STT backend.
- * Always returns true when VOICE_MODE feature flag is on and GrowthBook
- * kill-switch is off — the Doubao backend does not require Anthropic auth.
+ * Check if voice mode can be activated with any STT backend. True whenever
+ * the VOICE_MODE feature flag is on and the GrowthBook kill-switch is off;
+ * no backend needs an account.
  */
 export function isVoiceAvailable(): boolean {
   return isVoiceGrowthBookEnabled()

@@ -32,6 +32,8 @@ import { useHistorySearch } from '../../hooks/useHistorySearch.js';
 import type { IDESelection } from '../../hooks/useIdeSelection.js';
 import { useInputBuffer } from '../../hooks/useInputBuffer.js';
 import { useMainLoopModel } from '../../hooks/useMainLoopModel.js';
+import { useVoiceEnabled } from '../../hooks/useVoiceEnabled.js';
+import { useVoiceState } from '../../context/voice.js';
 import { usePromptSuggestion } from '../../hooks/usePromptSuggestion.js';
 import { useTerminalSize } from '../../hooks/useTerminalSize.js';
 import { useTypeahead } from '../../hooks/useTypeahead.js';
@@ -224,6 +226,7 @@ type Props = {
     cursorOffset: number;
   } | null>;
   voiceInterimRange?: { start: number; end: number } | null;
+  onVoiceToggle?: () => void;
 };
 
 // Bottom slot has maxHeight="50%"; reserve lines for footer, border, status.
@@ -273,7 +276,10 @@ function PromptInput({
   isLocalJSXCommandActive = false,
   insertTextRef,
   voiceInterimRange,
+  onVoiceToggle,
 }: Props): React.ReactNode {
+  const voiceEnabled = feature('VOICE_MODE') ? useVoiceEnabled() : false;
+  const voiceState = feature('VOICE_MODE') ? useVoiceState(s => s.voiceState) : ('idle' as const);
   const mainLoopModel = useMainLoopModel();
   // A local-jsx command (e.g., /mcp while agent is running) renders a full-
   // screen dialog on top of PromptInput via the immediate-command path with
@@ -555,6 +561,7 @@ function PromptInput({
       [
         bgAgentFooterVisible && 'bg_agent',
         tasksFooterVisible && 'tasks',
+        voiceEnabled && 'voice',
         tmuxFooterVisible && 'tmux',
         bagelFooterVisible && 'bagel',
         teamsFooterVisible && 'teams',
@@ -564,6 +571,7 @@ function PromptInput({
     [
       bgAgentFooterVisible,
       tasksFooterVisible,
+      voiceEnabled,
       tmuxFooterVisible,
       bagelFooterVisible,
       teamsFooterVisible,
@@ -586,6 +594,7 @@ function PromptInput({
   }, [rawFooterSelection, footerItemSelected, setAppState]);
 
   const tasksSelected = footerItemSelected === 'tasks';
+  const voiceSelected = footerItemSelected === 'voice';
   const tmuxSelected = footerItemSelected === 'tmux';
   const bagelSelected = footerItemSelected === 'bagel';
   const teamsSelected = footerItemSelected === 'teams';
@@ -2171,6 +2180,16 @@ function PromptInput({
               void onSubmit('/buddy');
             }
             break;
+          case 'voice':
+            if (feature('VOICE_MODE')) {
+              const wasListening = voiceState === 'recording';
+              onVoiceToggle?.();
+              // Stop returns focus to the prompt so the transcript can be
+              // edited or submitted. Starting keeps the pill selected so a
+              // second Enter stops listening.
+              if (wasListening) selectFooterItem(null);
+            }
+            break;
           case 'tasks':
             if (isTeammateMode) {
               // Enter switches to the selected agent's view
@@ -2822,6 +2841,7 @@ function PromptInput({
         suppressHint={input.length > 0}
         isLoading={isLoading}
         tasksSelected={tasksSelected}
+        voiceSelected={voiceSelected}
         teamsSelected={teamsSelected}
         bridgeSelected={bridgeSelected}
         tmuxSelected={tmuxSelected}

@@ -8,7 +8,7 @@
  * - src/ path aliases
  */
 
-import { existsSync, mkdirSync, readFileSync, rmSync } from 'fs'
+import { cpSync, existsSync, mkdirSync, readFileSync, rmSync } from 'fs'
 import { createRequire } from 'module'
 import { basename, dirname, join, resolve } from 'path'
 import { noTelemetryPlugin } from './no-telemetry-plugin'
@@ -36,7 +36,8 @@ cleanDistDirectory()
 // selectively enabled here when their full source exists in the mirror.
 const featureFlags: Record<string, boolean> = {
   // ── Disabled: require Anthropic infrastructure or missing source ─────
-  VOICE_MODE: false,              // Push-to-talk STT via gakrcli.ai OAuth endpoint
+  VOICE_MODE: true,               // Voice settings UI (local STT)
+  VOICE_LOCAL_STT: true,          // On-device STT engines
   PROACTIVE: true,                // Autonomous agent mode (tick-driven agent, 12/12 tests pass)
   KAIROS: true,                  // Persistent assistant/session mode (cloud backend)
   BRIDGE_MODE: true,             // Remote desktop bridge via CCR infrastructure
@@ -274,6 +275,20 @@ for (const [specifier, resolvedPath] of productionReactModules) {
  * depth differs between `vendor/` (pre-install) and `node_modules/` (post-
  * install), so no relative rewrite works for both. Anchor to the project root.
  */
+/**
+ * `audio-capture-napi` is not an npm dependency: the native addons and their
+ * ESM loader are vendored under vendor/. Map the bare specifier to the loader
+ * so the bundle keeps resolving binaries from dist/vendor/audio-capture/.
+ */
+const audioCaptureVendorPlugin = {
+  name: 'audio-capture-vendor',
+  setup(build: Bun.PluginBuilder) {
+    build.onResolve({ filter: /^audio-capture-napi$/ }, () => ({
+      path: resolve(__dirname, '../vendor/audio-capture-src/index.ts'),
+    }))
+  },
+}
+
 const srcAliasPlugin = {
   name: 'src-alias',
   setup(build: Bun.PluginBuilder) {
@@ -345,6 +360,7 @@ result = await Bun.build({
     featureFlagPreprocessPlugin,
     productionReactPlugin,
     srcAliasPlugin,
+    audioCaptureVendorPlugin,
     {
       name: 'bun-bundle-shim',
       setup(build) {
@@ -354,8 +370,6 @@ result = await Bun.build({
         // react/compiler-runtime is shipped natively by React 19.2.4+.
         // Resolve native addon and missing snapshot imports to stubs
         for (const mod of [
-          'audio-capture-napi',
-          'audio-capture.node',
           'image-processor-napi',
           'modifiers-napi',
           'url-handler-napi',
@@ -601,6 +615,10 @@ if (!result.success) {
   process.exitCode = 1
 } else {
   console.log(`✓ Built GakrCLI v${version} → dist/cli.mjs`)
+
+// Native audio capture addons ship next to the bundle: the wrapper resolves
+// them from dist/vendor/audio-capture/<arch>-<platform>/.
+cpSync('vendor/audio-capture', 'dist/vendor/audio-capture', { recursive: true })
 }
 
 // ── SDK Bundle Build ──────────────────────────────────────────────────────
@@ -641,7 +659,7 @@ sdkResult = await Bun.build({
         const missingModules = [
           '@anthropic-ai/mcpb',
           '@anthropic-ai/sandbox-runtime',
-          'audio-capture-napi', 'audio-capture.node',
+          'audio-capture-napi',
           'image-processor-napi', 'modifiers-napi', 'url-handler-napi', 'color-diff-napi',
           'asciichart', 'plist', 'cacache', 'fuse',
           'vscode-jsonrpc/node.js',

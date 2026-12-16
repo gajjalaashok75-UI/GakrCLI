@@ -5,15 +5,13 @@ import {
 } from '../../voice/voiceModeEnabled.js'
 
 const voice = {
-  type: 'local',
+  type: 'local-jsx',
   name: 'voice',
-  description: 'Toggle voice mode',
-  availability: ['gakrcli-ai'],
+  description: 'Voice settings',
   isEnabled: () => isVoiceGrowthBookEnabled(),
   get isHidden() {
     return !isVoiceModeEnabled()
   },
-  supportsNonInteractive: false,
   load: () => import('./voice.js'),
 } satisfies Command
 

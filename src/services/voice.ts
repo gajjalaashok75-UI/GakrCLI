@@ -256,6 +256,40 @@ export async function requestMicrophonePermission(): Promise<boolean> {
   return false
 }
 
+export type MicrophoneAuthorization =
+  | 'not-determined'
+  | 'restricted'
+  | 'denied'
+  | 'authorized'
+  | 'unknown'
+
+/**
+ * OS-level microphone authorization. `unknown` means the native module (or
+ * this platform's status API) is unavailable, in which case callers fall back
+ * to the probe recording in requestMicrophonePermission().
+ */
+export async function getMicrophoneAuthorization(): Promise<MicrophoneAuthorization> {
+  const napi = await loadAudioNapi()
+  if (
+    !napi.isNativeAudioAvailable() ||
+    typeof napi.microphoneAuthorizationStatus !== 'function'
+  ) {
+    return 'unknown'
+  }
+  switch (napi.microphoneAuthorizationStatus()) {
+    case 0:
+      return 'not-determined'
+    case 1:
+      return 'restricted'
+    case 2:
+      return 'denied'
+    case 3:
+      return 'authorized'
+    default:
+      return 'unknown'
+  }
+}
+
 export async function checkRecordingAvailability(): Promise<RecordingAvailability> {
   // Remote environments have no local microphone
   if (isRunningOnHomespace() || isEnvTruthy(process.env.GAKR_CODE_REMOTE)) {

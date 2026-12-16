@@ -25,6 +25,7 @@ const voiceNs: { useVoice: typeof import('./useVoice.js').useVoice } = feature('
       useVoice: ({ enabled: _e }: { onTranscript: (t: string) => void; enabled: boolean }) => ({
         state: 'idle' as const,
         handleKeyEvent: (_fallbackMs?: number) => {},
+        toggleListening: () => {},
       }),
     };
 /* eslint-enable @typescript-eslint/no-require-imports */
@@ -111,6 +112,7 @@ type UseVoiceIntegrationResult = {
   // Undo the gap space and reset anchor refs after a failed voice activation.
   resetAnchor: () => void;
   handleKeyEvent: (fallbackMs?: number) => void;
+  toggleListening: () => void;
   interimRange: InterimRange | null;
 };
 
@@ -339,6 +341,7 @@ export function useVoiceIntegration({
     stripTrailing,
     resetAnchor,
     handleKeyEvent: voice.handleKeyEvent,
+    toggleListening: voice.toggleListening,
     interimRange,
   };
 }
@@ -456,10 +459,16 @@ export function useVoiceKeybindingHandler({
   // while the transcript finalizes.
   useEffect(() => {
     if (voiceState !== 'recording') {
-      isHoldActiveRef.current = false;
-      rapidCountRef.current = 0;
-      charsInInputRef.current = 0;
-      recordingFloorRef.current = 0;
+      // Keep the hold state through 'processing' for key-hold sessions: the
+      // user may still be holding Space while the final transcript runs, and
+      // leftover auto-repeat spaces must not leak into the prompt. Reset only
+      // after the session returns to idle.
+      if (voiceState === 'idle') {
+        isHoldActiveRef.current = false;
+        rapidCountRef.current = 0;
+        charsInInputRef.current = 0;
+        recordingFloorRef.current = 0;
+      }
       setVoiceState(prev => {
         if (!prev.voiceWarmingUp) return prev;
         return { ...prev, voiceWarmingUp: false };

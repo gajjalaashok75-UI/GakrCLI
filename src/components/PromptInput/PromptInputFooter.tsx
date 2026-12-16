@@ -92,6 +92,7 @@ type Props = {
   suppressHint: boolean;
   isLoading: boolean;
   tasksSelected: boolean;
+  voiceSelected: boolean;
   teamsSelected: boolean;
   bridgeSelected: boolean;
   tmuxSelected: boolean;
@@ -128,6 +129,7 @@ function PromptInputFooter({
   suppressHint: suppressHintFromProps,
   isLoading,
   tasksSelected,
+  voiceSelected,
   teamsSelected,
   bridgeSelected,
   tmuxSelected,
@@ -224,6 +226,7 @@ function PromptInputFooter({
             suppressHint={suppressHint}
             isLoading={isLoading}
             tasksSelected={pillSelected}
+            voiceSelected={voiceSelected}
             teamsSelected={teamsSelected}
             teammateFooterIndex={teammateFooterIndex}
             tmuxSelected={tmuxSelected}

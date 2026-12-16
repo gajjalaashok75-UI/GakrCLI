@@ -249,8 +249,8 @@ export const ConfigTool = buildTool({
           },
         }
       }
-      const { isVoiceStreamAvailable } = await import(
-        '../../services/voiceStreamSTT.js'
+      const { getActiveModelId } = await import(
+        '../../voice/stt/connection.js'
       )
       const {
         checkRecordingAvailability,
@@ -269,12 +269,12 @@ export const ConfigTool = buildTool({
           },
         }
       }
-      if (!isVoiceStreamAvailable()) {
+      if (!getActiveModelId()) {
         return {
           data: {
             success: false,
             error:
-              'Voice mode requires a Gakr.ai account. Please run /login to sign in.',
+              'No STT model is enabled. Open /voice → STT and enable a model to use voice input.',
           },
         }
       }

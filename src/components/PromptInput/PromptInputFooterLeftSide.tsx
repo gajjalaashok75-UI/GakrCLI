@@ -91,6 +91,7 @@ type Props = {
   isLoading: boolean;
   showMemoryTypeSelector?: boolean;
   tasksSelected: boolean;
+  voiceSelected: boolean;
   teamsSelected: boolean;
   tmuxSelected: boolean;
   bagelSelected: boolean;
@@ -191,6 +192,7 @@ export function PromptInputFooterLeftSide({
   suppressHint,
   isLoading,
   tasksSelected,
+  voiceSelected,
   teamsSelected,
   tmuxSelected,
   bagelSelected,
@@ -245,6 +247,7 @@ export function PromptInputFooterLeftSide({
         showHint={!suppressHint && !showVim}
         isLoading={isLoading}
         tasksSelected={tasksSelected}
+        voiceSelected={voiceSelected}
         teamsSelected={teamsSelected}
         teammateFooterIndex={teammateFooterIndex}
         tmuxSelected={tmuxSelected}
@@ -261,6 +264,7 @@ type ModeIndicatorProps = {
   showHint: boolean;
   isLoading: boolean;
   tasksSelected: boolean;
+  voiceSelected: boolean;
   teamsSelected: boolean;
   tmuxSelected: boolean;
   bagelSelected: boolean;
@@ -274,6 +278,7 @@ function ModeIndicator({
   showHint,
   isLoading,
   tasksSelected,
+  voiceSelected,
   teamsSelected,
   tmuxSelected,
   bagelSelected,
@@ -415,6 +420,10 @@ function ModeIndicator({
   // Build parts array - exclude BackgroundTaskStatus when we have teammate pills
   // (teammate pills get their own row)
   const parts = [
+    // Footer Speak toggle — visible only while /voice is enabled.
+    ...(feature('VOICE_MODE') && voiceEnabled
+      ? [<VoiceFooterPill key="voice" selected={voiceSelected} voiceState={voiceState} />]
+      : []),
     // Remote session indicator
     ...(remoteSessionUrl
       ? [
@@ -643,6 +652,35 @@ function ModeIndicator({
         </Text>
       )}
     </Box>
+  );
+}
+
+function VoiceFooterPill({
+  selected,
+  voiceState,
+}: {
+  selected: boolean;
+  voiceState: 'idle' | 'recording' | 'processing';
+}): React.ReactNode {
+  const listening = voiceState === 'recording';
+  const processing = voiceState === 'processing';
+  const icon = listening ? '●' : processing ? '◐' : '○';
+  const label = listening ? 'speak on' : processing ? 'speak…' : 'speak off';
+  return (
+    <>
+      <Text
+        inverse={selected}
+        color={listening ? 'success' : processing ? 'warning' : undefined}
+        dimColor={!listening && !processing && !selected}
+      >
+        {icon} {label}
+      </Text>
+      {selected ? (
+        <Text dimColor>
+          {' '}· Enter to {listening ? 'stop' : 'listen'}
+        </Text>
+      ) : null}
+    </>
   );
 }
 

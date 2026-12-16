@@ -83,6 +83,7 @@ export const IDLE_SPECULATION_STATE: SpeculationState = { status: 'idle' }
 
 export type FooterItem =
   | 'tasks'
+  | 'voice'
   | 'tmux'
   | 'bagel'
   | 'teams'

@@ -50,9 +50,15 @@ declare module 'audio-capture-napi' {
     onEnd: () => void,
   ): boolean
   export function stopNativeRecording(): void
-  export function startRecording(options: unknown): Promise<unknown>
-  export function stopRecording(): Promise<unknown>
-  export const cancelRecording: (() => Promise<void>) | undefined
+  export function startNativePlayback(
+    sampleRate: number,
+    channels: number,
+  ): boolean
+  export function writeNativePlaybackData(data: Buffer): void
+  export function stopNativePlayback(): void
+  export function isNativePlaying(): boolean
+  /** 0 notDetermined · 1 restricted · 2 denied · 3 authorized */
+  export function microphoneAuthorizationStatus(): number
 }
 
 declare module 'image-processor-napi' {
