@@ -387,7 +387,10 @@ export async function startRecording(
     }
     const started = napi.startNativeRecording(
       (data: Buffer) => {
-        onData(data)
+        // Normalize to Buffer in case native module passes Array on Windows (cpal)
+        const chunk = Buffer.isBuffer(data) ? data : Buffer.from(data)
+        logForDebugging(`[voice] native onData: chunk.length=${chunk.length}, isBuffer=${Buffer.isBuffer(chunk)}`)
+        onData(chunk)
       },
       () => {
         if (useSilenceDetection) {
@@ -479,7 +482,10 @@ function startSoxRecording(
   activeRecorder = child
 
   child.stdout?.on('data', (chunk: Buffer) => {
-    onData(chunk)
+    // Normalize in case child_process passes something other than Buffer
+    const normalized = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)
+    logForDebugging(`[voice] sox onData: chunk.length=${normalized.length}`)
+    onData(normalized)
   })
 
   // Consume stderr to prevent backpressure
@@ -526,7 +532,10 @@ function startArecordRecording(
   activeRecorder = child
 
   child.stdout?.on('data', (chunk: Buffer) => {
-    onData(chunk)
+    // Normalize in case child_process passes something other than Buffer
+    const normalized = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)
+    logForDebugging(`[voice] arecord onData: chunk.length=${normalized.length}`)
+    onData(normalized)
   })
 
   // Consume stderr to prevent backpressure
