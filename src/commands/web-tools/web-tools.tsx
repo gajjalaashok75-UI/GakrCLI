@@ -4,6 +4,9 @@ import { Box, Text, Tabs, Tab, useInput } from '../../ink.js';
 import { useExitOnCtrlCDWithKeybindings } from '../../hooks/useExitOnCtrlCDWithKeybindings.js';
 import { useTerminalSize } from '../../hooks/useTerminalSize.js';
 import { useIsInsideModal } from '../../context/modalContext.js';
+import { Select } from '../../components/CustomSelect/index.js';
+import { Dialog } from '../../components/design-system/Dialog.js';
+import { TextEntryDialog } from '../provider/provider.js';
 import { getSettings_DEPRECATED, updateSettingsForSource } from '../../utils/settings/settings.js';
 import {
   getWebSearchOrder,
@@ -461,13 +464,116 @@ function ConfigView({
   onSelect: (msg: string) => void;
 }): React.ReactNode {
   const fields = getConfigFields(adapter);
-  const settings = getSettings_DEPRECATED() as unknown as SettingsJson;
+  const [step, setStep] = useState(0);
+  const [draft, setDraft] = useState<SettingsJson>(() => ({ ...getSettings_DEPRECATED() }) as SettingsJson);
 
   if (fields.length === 0) {
     return <NoConfigView adapter={adapter} onBack={onBack} onSelect={onSelect} />;
   }
 
-  return <ConfigFieldsEditor fields={fields} adapter={adapter} onBack={onBack} onSave={onSave} settings={settings} />;
+  if (step < fields.length) {
+    const field = fields[step]!;
+    return (
+      <TextEntryDialog
+        resetStateKey={`${adapter.key}:${field.key}:${step}`}
+        title={`${adapter.label} setup`}
+        subtitle={`Step ${step + 1} of ${fields.length}`}
+        description={`Enter the ${field.label} for ${adapter.label}. Leave blank to clear it.`}
+        initialValue={field.getValue(draft)}
+        placeholder={field.placeholder}
+        mask={field.maskInput ? '*' : undefined}
+        allowEmpty
+        onSubmit={value => {
+          setDraft(current => field.setValue({ ...current }, value.trim()));
+          setStep(s => s + 1);
+        }}
+        onCancel={() => {
+          if (step === 0) {
+            onBack();
+          } else {
+            setStep(s => s - 1);
+          }
+        }}
+      />
+    );
+  }
+
+  return (
+    <SaveConfigStep
+      adapter={adapter}
+      fields={fields}
+      draft={draft}
+      onBack={() => setStep(fields.length - 1)}
+      onCancel={onBack}
+      onSave={() => {
+        let updated = { ...getSettings_DEPRECATED() } as SettingsJson;
+        for (const f of fields) {
+          updated = f.setValue(updated, f.getValue(draft));
+        }
+        updateSettingsForSource('userSettings', updated as Record<string, unknown> & SettingsJson);
+        // webToolsConfig caches settings for a second; drop it so the next search
+        // in this session sees the values that were just saved.
+        resetWebToolsSettingsCache();
+        onSave(`Configuration saved for ${adapter.label}.`);
+      }}
+    />
+  );
+}
+
+function SaveConfigStep({
+  adapter,
+  fields,
+  draft,
+  onBack,
+  onCancel,
+  onSave,
+}: {
+  adapter: AdapterMeta;
+  fields: ConfigField[];
+  draft: SettingsJson;
+  onBack: () => void;
+  onCancel: () => void;
+  onSave: () => void;
+}): React.ReactNode {
+  return (
+    <Dialog title={`${adapter.label} setup`} subtitle="Save configuration" onCancel={onCancel}>
+      <Box flexDirection="column" gap={1}>
+        <Text>Review the values below, then save or go back to edit.</Text>
+        <Box flexDirection="column">
+          {fields.map(field => {
+            const value = field.getValue(draft);
+            const display = !value
+              ? '(empty)'
+              : field.maskInput
+                ? '•'.repeat(Math.min(value.length, 16))
+                : value;
+            return (
+              <Text key={field.key} dimColor>
+                {field.label}: {display}
+              </Text>
+            );
+          })}
+        </Box>
+        <Select
+          options={[
+            { label: 'Save configuration', value: 'save' },
+            { label: 'Back', value: 'back' },
+          ]}
+          defaultValue="save"
+          defaultFocusValue="save"
+          visibleOptionCount={2}
+          onChange={(value: string) => {
+            if (value === 'save') {
+              onSave();
+            } else {
+              onBack();
+            }
+          }}
+          onCancel={onCancel}
+        />
+      </Box>
+    </Dialog>
+  );
 }
 
 function NoConfigView({
@@ -506,7 +612,7 @@ function NoConfigView({
       </Box>
       <Box flexDirection="column" marginTop={1}>
         <Box>
-          <Text>{cursor === 0 ? '\u203A' : ' '} </Text>
+          <Text>{cursor === 0 ? '›' : ' '} </Text>
           <Text
             backgroundColor={cursor === 0 ? 'suggestion' : undefined}
             color={cursor === 0 ? 'inverseText' : undefined}
@@ -516,7 +622,7 @@ function NoConfigView({
           </Text>
         </Box>
         <Box>
-          <Text>{cursor === 1 ? '\u203A' : ' '} </Text>
+          <Text>{cursor === 1 ? '›' : ' '} </Text>
           <Text
             backgroundColor={cursor === 1 ? 'suggestion' : undefined}
             color={cursor === 1 ? 'inverseText' : undefined}
@@ -526,181 +632,7 @@ function NoConfigView({
         </Box>
       </Box>
       <Box marginTop={1}>
-        <Text dimColor>{'\u2191\u2193'} navigate · Enter confirm · Esc back</Text>
-      </Box>
-    </Box>
-  );
-}
-
-function ConfigFieldsEditor({
-  fields,
-  adapter,
-  onBack,
-  onSave,
-  settings,
-}: {
-  fields: ConfigField[];
-  adapter: AdapterMeta;
-  onBack: () => void;
-  onSave: (msg: string) => void;
-  settings: SettingsJson;
-}): React.ReactNode {
-  const [cursor, setCursor] = useState(0);
-  const [editing, setEditing] = useState(false);
-  const [editValue, setEditValue] = useState('');
-  const [editCursor, setEditCursor] = useState(0);
-
-  // Reset edit state when field cursor changes
-  const resetEdit = useCallback(() => {
-    setEditing(false);
-    setEditValue('');
-    setEditCursor(0);
-  }, []);
-
-  // Row count: fields + "Save" button + "Back" button
-  const fieldRowStart = 0;
-  const fieldRowEnd = fields.length - 1;
-  const saveRow = fields.length;
-  const backRow = fields.length + 1;
-
-  const handleSave = useCallback(() => {
-    let updated: SettingsJson = { ...settings } as SettingsJson;
-    for (const f of fields) {
-      const currentVal = f.getValue(settings);
-      updated = f.setValue(updated, currentVal);
-    }
-    updateSettingsForSource('userSettings', updated as Record<string, unknown> & SettingsJson);
-    // webToolsConfig caches settings for a second; drop it so the next search
-    // in this session sees the values that were just saved.
-    resetWebToolsSettingsCache();
-    onSave(`Configuration saved for ${adapter.label}.`);
-  }, [fields, settings, adapter.label, onSave]);
-
-  const handleFieldEdit = useCallback(() => {
-    const field = fields[cursor];
-    if (!field) return;
-    const currentVal = field.getValue(settings);
-    setEditValue(currentVal);
-    setEditCursor(currentVal.length);
-    setEditing(true);
-  }, [cursor, fields, settings]);
-
-  const handleEditSubmit = useCallback(() => {
-    const field = fields[cursor];
-    if (!field) return;
-    const updated = field.setValue({ ...settings } as SettingsJson, editValue);
-    // Store locally for preview, actual save on "Save"
-    Object.assign(settings, updated);
-    setEditing(false);
-  }, [cursor, fields, settings, editValue]);
-
-  useInput((input, key) => {
-    if (editing) {
-      // In edit mode, all typing goes to the field value
-      if (key.escape) {
-        resetEdit();
-      } else if (key.return) {
-        handleEditSubmit();
-      } else if (key.backspace || key.delete) {
-        setEditValue((v: string) => {
-          const pos = editCursor;
-          if (pos > 0) {
-            setEditCursor(pos - 1);
-            return v.slice(0, pos - 1) + v.slice(pos);
-          }
-          return v;
-        });
-      } else if (key.leftArrow) {
-        setEditCursor(c => Math.max(0, c - 1));
-      } else if (key.rightArrow) {
-        setEditCursor(c => Math.min(editValue.length, c + 1));
-      } else if (input && input.length === 1 && !key.ctrl && !key.meta) {
-        setEditValue((v: string) => {
-          const pos = editCursor;
-          setEditCursor(pos + 1);
-          return v.slice(0, pos) + input + v.slice(pos);
-        });
-      }
-    } else {
-      // Not editing — navigate fields
-      if (key.upArrow) {
-        setCursor(c => Math.max(0, c - 1));
-      } else if (key.downArrow) {
-        setCursor(c => Math.min(backRow, c + 1));
-      } else if (key.escape) {
-        onBack();
-      } else if (key.return) {
-        if (cursor === saveRow) {
-          handleSave();
-        } else if (cursor === backRow) {
-          onBack();
-        } else {
-          handleFieldEdit();
-        }
-      }
-    }
-  });
-
-  return (
-    <Box flexDirection="column" padding={1}>
-      <Text bold>{adapter.label} Configuration</Text>
-      <Box flexDirection="column" marginTop={1}>
-        {fields.map((field, idx) => {
-          const isCursor = idx === cursor && !editing;
-          const val = field.getValue(settings);
-          const displayVal =
-            editing && idx === cursor
-              ? field.maskInput
-                ? '\u2022'.repeat(editValue.length)
-                : editValue
-              : field.maskInput && val
-                ? '\u2022'.repeat(Math.min(val.length, 16))
-                : val;
-
-          return (
-            <Box key={field.key} flexDirection="row">
-              <Text>{isCursor ? '›' : ' '} </Text>
-              <Text dimColor>{field.label}: </Text>
-              <Text
-                backgroundColor={isCursor ? 'suggestion' : undefined}
-                color={editing && idx === cursor ? 'success' : isCursor ? 'inverseText' : undefined}
-              >
-                {displayVal || <Text dimColor>(empty)</Text>}
-              </Text>
-              {editing && idx === cursor && (
-                <Text dimColor>
-                  {' |'} pos {editCursor}/{editValue.length}
-                </Text>
-              )}
-            </Box>
-          );
-        })}
-        <Box marginTop={1}>
-          <Text>{cursor === saveRow ? '›' : ' '} </Text>
-          <Text
-            backgroundColor={cursor === saveRow ? 'suggestion' : undefined}
-            color={cursor === saveRow ? 'inverseText' : undefined}
-            bold
-          >
-            [ Save ]
-          </Text>
-        </Box>
-        <Box>
-          <Text>{cursor === backRow ? '›' : ' '} </Text>
-          <Text
-            backgroundColor={cursor === backRow ? 'suggestion' : undefined}
-            color={cursor === backRow ? 'inverseText' : undefined}
-          >
-            [ Back ]
-          </Text>
-        </Box>
-      </Box>
-      <Box marginTop={1}>
-        <Text dimColor>
-          {editing
-            ? '\u2190\u2192 move cursor · Type to edit · Enter confirm · Esc cancel edit'
-            : '\u2191\u2193 navigate · Enter edit field · Esc go back'}
-        </Text>
+        <Text dimColor>{'↑↓'} navigate · Enter confirm · Esc back</Text>
       </Box>
     </Box>
   );
@@ -772,18 +704,18 @@ function WebToolsPanel({
 
   const handleSelectFromConfig = useCallback(
     (msg: string) => {
-      // Also save the adapter selection when coming from config detail
-      const adapter = (view as Extract<ViewState, { kind: 'config' }>).adapter;
+      const adapter = view.kind === 'config' ? view.adapter : undefined;
+      if (!adapter) return;
       const isSearchAdapter =
         SEARCH_FIXED_ADAPTERS.some(a => a.key === adapter.key) ||
         order.includes(adapter.key) ||
         adapter.key === CUSTOM_ADAPTER.key;
-      const tab = view.kind === 'config' ? (isSearchAdapter ? 'search' : 'fetch') : currentTab;
-      const field = tab === 'search' ? ('webSearchAdapter' as const) : ('webFetchAdapter' as const);
+      const field = isSearchAdapter ? ('webSearchAdapter' as const) : ('webFetchAdapter' as const);
       updateSettingsForSource('userSettings', { [field]: adapter.key } as SettingsJson);
+      resetWebToolsSettingsCache();
       onClose(msg);
     },
-    [onClose, view, currentTab, order],
+    [onClose, view, order],
   );
 
   if (view.kind === 'config') {
