@@ -1350,7 +1350,9 @@ Parameters:
 export const BROWSER_SEARCH_GOOGLE_DESCRIPTION = `Search Google for a query.
 
 Navigates to https://www.google.com/search?q=... and returns the search
-results page. Use this as a quick way to look something up.
+results page. Prefer WebSearch for ordinary lookups when it is available.
+Use this when you need the rendered Google page inside the browser session,
+for example to click through results or inspect interactive elements.
 
 Parameters:
 - query: Search query (required)

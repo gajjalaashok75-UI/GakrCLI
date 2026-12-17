@@ -57,6 +57,8 @@ import {
   resolveSystemPromptSections,
 } from './systemPromptSections.js'
 import { SLEEP_TOOL_NAME } from '../tools/SleepTool/prompt.js'
+import { WEB_SEARCH_TOOL_NAME } from '../tools/WebSearchTool/prompt.js'
+import { WEB_FETCH_TOOL_NAME } from '../tools/WebFetchTool/prompt.js'
 import { TICK_TAG } from './xml.js'
 import { logForDebugging } from '../utils/debug.js'
 import { loadMemoryPrompt } from '../memdir/memdir.js'
@@ -272,10 +274,35 @@ Examples of the kind of risky actions that warrant user confirmation:
 When you encounter an obstacle, do not use destructive actions as a shortcut to simply make it go away. For instance, try to identify root causes and fix underlying issues rather than bypassing safety checks (e.g. --no-verify). If you discover unexpected state like unfamiliar files, branches, or configuration, investigate before deleting or overwriting, as it may represent the user's in-progress work. For example, typically resolve merge conflicts rather than discarding changes; similarly, if a lock file exists, investigate what process holds it rather than deleting it. In short: only take risky actions carefully, and when in doubt, ask before acting. Follow both the spirit and letter of these instructions - measure twice, cut once.`
 }
 
+function getWebToolsGuidance(enabledTools: Set<string>): string | null {
+  const hasSearch = enabledTools.has(WEB_SEARCH_TOOL_NAME)
+  const hasFetch = enabledTools.has(WEB_FETCH_TOOL_NAME)
+  const hasBrowser = enabledTools.has('WebBrowser')
+  if (!hasSearch && !hasFetch && !hasBrowser) return null
+
+  const parts: string[] = []
+  if (hasSearch || hasFetch) {
+    const searchPart = hasSearch
+      ? `use ${WEB_SEARCH_TOOL_NAME} to find sources — one call returns multiple ranked results`
+      : null
+    const fetchPart = hasFetch ? `use ${WEB_FETCH_TOOL_NAME} to read a specific URL` : null
+    parts.push(
+      `For web information, news, current events, docs, and page lookups, ${[searchPart, fetchPart].filter(Boolean).join(' and ')}.`,
+    )
+  }
+  if (hasBrowser) {
+    parts.push(
+      'Use WebBrowser only for interactive browser work — logging in, filling forms, clicking through pages, JavaScript-heavy flows, screenshots, downloads, or automation. Do not use WebBrowser for simple search or page-reading tasks; it is slower and takes many round trips.',
+    )
+  }
+  return parts.join(' ')
+}
+
 function getUsingYourToolsSection(enabledTools: Set<string>): string {
   const taskToolName = [TASK_CREATE_TOOL_NAME, TODO_WRITE_TOOL_NAME].find(n =>
     enabledTools.has(n),
   )
+  const webToolsGuidance = getWebToolsGuidance(enabledTools)
 
   // In REPL mode, Read/Write/Edit/Glob/Grep/Bash/Agent are hidden from direct
   // use (REPL_ONLY_TOOLS). The "prefer dedicated tools over Bash" guidance is
@@ -286,6 +313,7 @@ function getUsingYourToolsSection(enabledTools: Set<string>): string {
         ? `Break down and manage your work with the ${taskToolName} tool. These tools are helpful for planning your work and helping the user track your progress. Mark each task as completed as soon as you are done with the task. Do not batch up multiple tasks before marking them as completed.`
         : null,
       `If you intend to use a tool to accomplish a task or analyze a file, use the tool IMMEDIATELY. Do not output a message explaining what you are going to do and then stop to wait for the user to prompt you again. Always call the tool in the same response.`,
+      webToolsGuidance,
     ].filter(item => item !== null)
     if (items.length === 0) return ''
     return [`# Using your tools`, ...prependBullets(items)].join(`\n`)
@@ -316,6 +344,7 @@ function getUsingYourToolsSection(enabledTools: Set<string>): string {
       : null,
     `You can call multiple tools in a single response. If you intend to call multiple tools and there are no dependencies between them, make all independent tool calls in parallel. Maximize use of parallel tool calls where possible to increase efficiency. However, if some tool calls depend on previous calls to inform dependent values, do NOT call these tools in parallel and instead call them sequentially. For instance, if one operation must complete before another starts, run these operations sequentially instead.`,
     `If you intend to use a tool to accomplish a task or analyze a file, use the tool IMMEDIATELY. Do not output a message explaining what you are going to do and then stop to wait for the user to prompt you again. Always call the tool in the same response.`,
+    webToolsGuidance,
   ].filter(item => item !== null)
 
   return [`# Using your tools`, ...prependBullets(items)].join(`\n`)
