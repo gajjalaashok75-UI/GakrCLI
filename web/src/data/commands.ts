@@ -119,7 +119,6 @@ export const commands: SlashCommand[] = [
   { name: 'fast', description: 'Toggle fast mode for the session', category: 'models', args: '[on|off]' },
   { name: 'rate-limit-options', description: 'Show the options available when a rate limit is reached', category: 'models' },
   { name: 'smartroute', description: 'Configure smart auto-routing (experimental): send simple turns to a cheaper model', category: 'models', args: '[on|off|simple <key>|strong <key>]' },
-  { name: 'upgrade', description: 'Upgrade the plan for higher rate limits', category: 'models' },
 
   // ── code review & git ────────────────────────────────────────────────
   { name: 'diff', description: 'View uncommitted changes and per-turn diffs', category: 'workflow' },

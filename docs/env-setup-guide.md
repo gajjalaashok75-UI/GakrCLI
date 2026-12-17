@@ -214,7 +214,6 @@ Total distinct variable names found: 653.
 | `DISABLE_PROMPT_CACHING_OPUS` | runtime | Disable this GakrCLI feature, command, or API behavior. Source: src/services/api/gakrcli.ts. | `1` | `src/services/api/gakrcli.ts` |
 | `DISABLE_PROMPT_CACHING_SONNET` | runtime | Disable this GakrCLI feature, command, or API behavior. Source: src/services/api/gakrcli.ts. | `1` | `src/services/api/gakrcli.ts` |
 | `DISABLE_TELEMETRY` | runtime | Disable this GakrCLI feature, command, or API behavior. Source: src/utils/privacyLevel.ts. | `1` | `src/utils/privacyLevel.ts` |
-| `DISABLE_UPGRADE_COMMAND` | runtime | Disable this GakrCLI feature, command, or API behavior. Source: src/commands/upgrade/index.ts. | `1` | `src/commands/upgrade/index.ts` |
 | `EMBEDDED_SEARCH_TOOLS` | runtime | Environment value read by GakrCLI or related tracked code. Source: src/utils/embeddedTools.ts. | `128000` | `src/utils/embeddedTools.ts` |
 | `ENABLE_BETA_TRACING_DETAILED` | runtime | Enable this experimental or optional GakrCLI feature. Source: src/utils/telemetry/betaSessionTracing.ts. | `1` | `src/utils/telemetry/betaSessionTracing.ts` |
 | `ENABLE_ENHANCED_TELEMETRY_BETA` | runtime | Enable this experimental or optional GakrCLI feature. Source: src/utils/telemetry/sessionTracing.ts. | `1` | `src/utils/telemetry/sessionTracing.ts` |

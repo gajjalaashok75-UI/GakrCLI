@@ -111,7 +111,6 @@ Command types: `local-jsx`×80, `text`×6, `prompt`×6, `local`×34
 | 78 | /rewind | local | always | — | ✅ | Restore the code and/or conversation to a previous point |
 | 79 | /security-review | text | always | — | ✅ | Complete a security review of the pending changes on the current branch |
 | 80 | /terminal-setup | local-jsx | always | — | ✅ | Enable Option+Enter key binding for newlines and visual bell |
-| 81 | /upgrade | local-jsx | always | — | ✅ | Upgrade to Max for higher rate limits and more Opus |
 | 82 | /update | local-jsx | always | — | ✅ | Update GakrCLI to the latest version |
 | 83 | /extra-usage | local-jsx | always | — | ✅ | Configure extra usage to keep working when limits are hit |
 | 84 | /rate-limit-options | local-jsx | always | — | ✅ | Show options when rate limit is reached |

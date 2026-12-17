@@ -38,7 +38,7 @@ export function getUpsellMessage({
   }
 
   if (!isTeamOrEnterprise && !isExtraUsageCommandEnabled) {
-    return '/upgrade to increase your usage limit.';
+    return null;
   }
 
   if (isTeamOrEnterprise) {
@@ -51,7 +51,7 @@ export function getUpsellMessage({
     return '/extra-usage to request more usage from your admin.';
   }
 
-  return '/upgrade or /extra-usage to finish what you\u2019re working on.';
+  return '/extra-usage to finish what you\u2019re working on.';
 }
 
 type RateLimitMessageProps = {
