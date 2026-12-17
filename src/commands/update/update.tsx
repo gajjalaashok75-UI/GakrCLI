@@ -1,69 +1,30 @@
 import React, { useEffect, useRef, useState } from 'react'
-import type { CommandResultDisplay } from '../../commands.js'
 import { StatusIcon } from '../../components/design-system/StatusIcon.js'
-import { Box, render, Text } from '../../ink.js'
-import {
-  getLatestVersion,
-  installGlobalPackage,
-} from '../../utils/autoUpdater.js'
-import {
-  getGlobalConfig,
-  type InstallMethod,
-  type ReleaseChannel,
-} from '../../utils/config.js'
+import type { Notification } from '../../context/notifications.js'
+import { Box, Text, useInput } from '../../ink.js'
+import type {
+  LocalJSXCommandContext,
+  LocalJSXCommandOnDone,
+} from '../../types/command.js'
 import { logForDebugging } from '../../utils/debug.js'
 import { errorMessage } from '../../utils/errors.js'
-import { detectGlobalPackageManager } from '../../utils/globalPackageManager.js'
-import { installOrUpdateGakrCLIPackage } from '../../utils/localInstaller.js'
-import {
-  installLatest as installLatestNative,
-  removeInstalledSymlink,
-} from '../../utils/nativeInstaller/index.js'
-import { hasNativeDistribution } from '../../utils/nativeDistribution.js'
-import { shouldRemoveInstalledSymlinkForNpmUpdate } from '../../utils/autoUpdaterRouting.js'
 import type { PackageManager } from '../../utils/nativeInstaller/packageManagers.js'
 import { getPackageManagerUpdateGuidance } from '../../utils/packageManagerUpdateGuidance.js'
-import { resolveUpdateStrategy } from '../../utils/updateStrategy.js'
+import {
+  type AvailableUpdate,
+  checkForUpdate,
+  createUpdateFlowDeps,
+  installAvailableUpdate,
+  parseUpdateArgs,
+  startBackgroundUpdate,
+  type UpdateCheckResult,
+  type UpdateFlowDeps,
+  UPDATE_LATER_MESSAGE,
+} from '../../utils/updateFlow.js'
 
-export async function removeStaleNativeLauncherForNpmUpdate(deps: {
-  getConfig?: () => { installMethod?: InstallMethod }
-  hasNativeDistribution?: () => boolean
-  removeInstalledSymlink?: () => Promise<void>
-} = {}): Promise<boolean> {
-  const config = (deps.getConfig ?? getGlobalConfig)()
-  if (
-    shouldRemoveInstalledSymlinkForNpmUpdate(
-      config.installMethod,
-      (deps.hasNativeDistribution ?? hasNativeDistribution)(),
-    )
-  ) {
-    await (deps.removeInstalledSymlink ?? removeInstalledSymlink)()
-    return true
-  }
-  return false
-}
+export { removeStaleNativeLauncherForNpmUpdate } from '../../utils/updateFlow.js'
 
 const PACKAGE_URL = MACRO.PACKAGE_URL
-const CURRENT_VERSION = MACRO.DISPLAY_VERSION
-
-interface UpdateProps {
-  onDone: (
-    result: string,
-    options?: { display?: CommandResultDisplay },
-  ) => void
-  force: boolean
-  target: string
-}
-
-type UpdateState =
-  | { type: 'checking' }
-  | { type: 'blocked'; reason: 'third-party-build' | 'development' }
-  | { type: 'package-manager'; manager: PackageManager }
-  | { type: 'no-package-manager' }
-  | { type: 'up-to-date'; version: string }
-  | { type: 'updating'; version: string; via: string }
-  | { type: 'success'; version: string; via: string }
-  | { type: 'error'; message: string }
 
 export function PackageManagerUpdateGuidance({
   manager,
@@ -86,183 +47,167 @@ export function PackageManagerUpdateGuidance({
   )
 }
 
-function Update({ onDone, force, target }: UpdateProps): React.ReactNode {
-  const [state, setState] = useState<UpdateState>({ type: 'checking' })
-  // Terminal states are entered once, but guard against a double-schedule —
-  // matching the onDone-guard pattern used elsewhere (e.g. REPL's doneWasCalled).
-  const doneScheduled = useRef(false)
+export const UPDATE_MENU_OPTIONS = [
+  { value: 'now', label: 'Update now' },
+  { value: 'background', label: 'Update in background' },
+  { value: 'later', label: 'Update later' },
+] as const
 
-  useEffect(() => {
-    async function run() {
-      try {
-        // Route by how the running install is actually managed, so we never
-        // shadow a native/package-manager/local install with a stray global
-        // npm package (and so third-party upstream builds aren't replaced).
-        const strategy = await resolveUpdateStrategy()
-        logForDebugging(
-          `Update: strategy=${JSON.stringify(strategy)} (force=${force}, target=${target})`,
-        )
+export type UpdateMenuAction = (typeof UPDATE_MENU_OPTIONS)[number]['value']
 
-        if (strategy.action === 'blocked') {
-          setState({ type: 'blocked', reason: strategy.reason })
-          return
-        }
-        if (strategy.action === 'package-manager') {
-          setState({ type: 'package-manager', manager: strategy.manager })
-          return
-        }
+export type UpdateState =
+  | { type: 'checking'; currentVersion: string }
+  | UpdateCheckResult
+  | {
+      type: 'installing'
+      currentVersion: string
+      latestVersion: string
+      via: string
+      update: AvailableUpdate
+    }
+  | {
+      type: 'success'
+      currentVersion: string
+      latestVersion: string
+      via: string
+    }
 
-        const isChannel = target === 'latest' || target === 'stable'
-        const channel: ReleaseChannel = target === 'stable' ? 'stable' : 'latest'
+export type UpdateInputAction =
+  | { type: 'none' }
+  | { type: 'move'; selected: number }
+  | { type: 'choose'; option: UpdateMenuAction }
+  | { type: 'later' }
+  | { type: 'close' }
 
-        if (strategy.action === 'native') {
-          setState({
-            type: 'updating',
-            version: isChannel ? channel : target,
-            via: 'native build',
-          })
-          const result = await installLatestNative(
-            isChannel ? channel : target,
-            force,
-          )
-          if (result.lockFailed) {
-            setState({
-              type: 'error',
-              message:
-                'Another install is in progress. Try again in a moment.',
-            })
-            return
-          }
-          if (!result.latestVersion) {
-            setState({ type: 'error', message: 'Failed to check for updates.' })
-            return
-          }
-          if (result.latestVersion === CURRENT_VERSION) {
-            setState({ type: 'up-to-date', version: CURRENT_VERSION })
-            return
-          }
-          setState({
-            type: 'success',
-            version: result.latestVersion,
-            via: 'native build',
-          })
-          return
-        }
+export type UpdateInputKey = {
+  upArrow?: boolean
+  downArrow?: boolean
+  return?: boolean
+  escape?: boolean
+}
 
-        // strategy.action === 'npm' — update the local or global npm install.
-        const via =
-          strategy.method === 'global'
-            ? await detectGlobalPackageManager()
-            : 'local install'
-        if (strategy.method === 'global' && !via) {
-          setState({ type: 'no-package-manager' })
-          return
-        }
+export function resolveUpdateInput(
+  stateType: UpdateState['type'],
+  selected: number,
+  input: string,
+  key: UpdateInputKey,
+): UpdateInputAction {
+  if (stateType === 'checking' || stateType === 'installing') {
+    return { type: 'none' }
+  }
 
-        const resolved = isChannel ? await getLatestVersion(channel) : target
-        if (
-          !force &&
-          isChannel &&
-          resolved &&
-          resolved.trim() === CURRENT_VERSION.trim()
-        ) {
-          setState({ type: 'up-to-date', version: resolved })
-          return
-        }
-
-        const display = resolved || target
-        setState({ type: 'updating', version: display, via: via as string })
-
-        // Reuse the shared installers: each holds the update lock, checks
-        // permissions, cleans up old aliases, and records installMethod.
-        const status =
-          strategy.method === 'local'
-            ? await installOrUpdateGakrCLIPackage(
-                channel,
-                isChannel ? null : target,
-              )
-            : await installGlobalPackage(target === 'latest' ? null : target)
-
-        switch (status) {
-          case 'success':
-            setState({ type: 'success', version: display, via: via as string })
-            break
-          case 'no_permissions':
-            setState({
-              type: 'error',
-              message:
-                'Insufficient permissions for the install. Re-run with the right permissions (e.g. sudo) or fix your install directory ownership.',
-            })
-            break
-          case 'in_progress':
-            setState({
-              type: 'error',
-              message:
-                'Another update is already in progress. Try again in a moment.',
-            })
-            break
-          default:
-            setState({
-              type: 'error',
-              message: 'Install failed. Run with --debug for details.',
-            })
-        }
-      } catch (error) {
-        logForDebugging(`Update command failed: ${error}`, { level: 'error' })
-        setState({ type: 'error', message: errorMessage(error) })
+  if (stateType === 'update-available') {
+    if (key.escape) {
+      return { type: 'later' }
+    }
+    if (key.upArrow) {
+      return { type: 'move', selected: Math.max(0, selected - 1) }
+    }
+    if (key.downArrow) {
+      return {
+        type: 'move',
+        selected: Math.min(UPDATE_MENU_OPTIONS.length - 1, selected + 1),
       }
     }
-    void run()
-  }, [force, target])
-
-  useEffect(() => {
-    if (doneScheduled.current || state.type === 'checking' || state.type === 'updating') {
-      return
+    if (key.return) {
+      return {
+        type: 'choose',
+        option: UPDATE_MENU_OPTIONS[selected]?.value ?? 'later',
+      }
     }
-    doneScheduled.current = true
-    const { message, delay } = terminalDoneMessage(state)
-    setTimeout(onDone, delay, message, { display: 'system' as const })
-  }, [state, onDone])
+    return { type: 'none' }
+  }
 
+  if (key.escape || key.return || input === 'q') {
+    return { type: 'close' }
+  }
+  return { type: 'none' }
+}
+
+function terminalCloseMessage(state: UpdateState): string {
+  switch (state.type) {
+    case 'success':
+      return `GakrCLI updated to ${state.latestVersion}`
+    case 'up-to-date':
+      return 'GakrCLI is already up to date'
+    case 'blocked':
+      return state.reason === 'development'
+        ? 'Development build: update from source'
+        : 'GakrCLI update is unavailable for this build'
+    case 'package-manager':
+      return 'GakrCLI is managed by a package manager'
+    case 'no-package-manager':
+      return 'No supported package manager found'
+    case 'error':
+      return state.message
+    default:
+      return 'Update closed'
+  }
+}
+
+export function UpdateView({
+  state,
+  selected,
+}: {
+  state: UpdateState
+  selected: number
+}): React.ReactNode {
   return (
     <Box flexDirection="column" marginTop={1}>
+      <Text bold>Update GakrCLI</Text>
+      <Text dimColor>Current version: {state.currentVersion}</Text>
+      <Text dimColor>
+        Latest published version:{' '}
+        {state.type === 'checking'
+          ? 'checking...'
+          : (state.latestVersion ?? 'unavailable')}
+      </Text>
+
       {state.type === 'checking' && (
-        <Text color="claude">
-          Detecting installation type and checking for updates...
-        </Text>
+        <Box marginTop={1}>
+          <Text color="claude">
+            Detecting installation type and checking for updates...
+          </Text>
+        </Box>
       )}
 
       {state.type === 'blocked' && (
-        <Box flexDirection="column" gap={1}>
+        <Box flexDirection="column" gap={1} marginTop={1}>
           <Box>
             <StatusIcon status="warning" withSpace />
             <Text color="warning">
               {state.reason === 'development'
-                ? 'Auto-update is unavailable for a development build.'
-                : 'Auto-update is unavailable for third-party provider builds.'}
+                ? 'This is a development build. /update does not replace source checkouts.'
+                : 'Update is unavailable for third-party provider builds.'}
             </Text>
           </Box>
-          {state.reason === 'development' && (
+          {state.reason === 'development' ? (
+            <Box marginLeft={2} flexDirection="column">
+              <Text dimColor>Update from source:</Text>
+              <Text dimColor>
+                {'  '}git pull && bun install && bun run build
+              </Text>
+            </Box>
+          ) : (
             <Box marginLeft={2}>
               <Text dimColor>
-                Update from source: git pull && bun install && bun run build
+                Reinstall with: npm install -g {PACKAGE_URL}@latest
               </Text>
             </Box>
           )}
-          <Box marginLeft={2}>
-            <Text dimColor>
-              Or reinstall: npm install -g {PACKAGE_URL}@latest
-            </Text>
-          </Box>
+          <Text dimColor>Press Enter or Esc to close.</Text>
         </Box>
       )}
 
       {state.type === 'package-manager' && (
-        <PackageManagerUpdateGuidance manager={state.manager} />
+        <Box flexDirection="column" gap={1} marginTop={1}>
+          <PackageManagerUpdateGuidance manager={state.manager} />
+          <Text dimColor>Press Enter or Esc to close.</Text>
+        </Box>
       )}
 
       {state.type === 'no-package-manager' && (
-        <Box flexDirection="column" gap={1}>
+        <Box flexDirection="column" gap={1} marginTop={1}>
           <Box>
             <StatusIcon status="error" withSpace />
             <Text color="error">No supported package manager found</Text>
@@ -270,104 +215,263 @@ function Update({ onDone, force, target }: UpdateProps): React.ReactNode {
           <Text dimColor>
             Install npm, pnpm, yarn, or bun, then run /update again.
           </Text>
+          <Text dimColor>Press Enter or Esc to close.</Text>
         </Box>
       )}
 
       {state.type === 'up-to-date' && (
-        <Box>
-          <StatusIcon status="success" withSpace />
-          <Text color="success">
-            Already on the latest version ({state.version}).
+        <Box flexDirection="column" gap={1} marginTop={1}>
+          <Box>
+            <StatusIcon status="success" withSpace />
+            <Text color="success">
+              Already on the latest version ({state.latestVersion}).
+            </Text>
+          </Box>
+          <Text dimColor>Press Enter or Esc to close.</Text>
+        </Box>
+      )}
+
+      {state.type === 'update-available' && (
+        <Box flexDirection="column" gap={1} marginTop={1}>
+          <Box>
+            <StatusIcon status="success" withSpace />
+            <Text color="success">
+              Update available: {state.currentVersion} → {state.latestVersion}
+            </Text>
+          </Box>
+          <Box flexDirection="column">
+            {UPDATE_MENU_OPTIONS.map((option, index) => {
+              const isSelected = index === selected
+              return (
+                <Text
+                  key={option.value}
+                  color={isSelected ? 'suggestion' : undefined}
+                  bold={isSelected}
+                >
+                  {isSelected ? '›' : ' '} {index + 1}. {option.label}
+                </Text>
+              )
+            })}
+          </Box>
+          <Text dimColor>
+            ↑/↓ select · Enter confirm · Esc update later
           </Text>
         </Box>
       )}
 
-      {state.type === 'updating' && (
-        <Text color="claude">
-          Updating GakrCLI to {state.version} via {state.via} (this may take a
-          moment)...
-        </Text>
+      {state.type === 'installing' && (
+        <Box marginTop={1}>
+          <Text color="claude">
+            Installing GakrCLI {state.latestVersion} via {state.via} (this may
+            take a moment)...
+          </Text>
+        </Box>
       )}
 
       {state.type === 'success' && (
-        <Box flexDirection="column" gap={1}>
+        <Box flexDirection="column" gap={1} marginTop={1}>
           <Box>
             <StatusIcon status="success" withSpace />
             <Text color="success" bold>
-              GakrCLI updated to {state.version} via {state.via}!
+              GakrCLI updated to {state.latestVersion} via {state.via}!
             </Text>
           </Box>
           <Box marginLeft={2}>
             <Text dimColor>
-              Restart GakrCLI for the new version to take effect.
+              Restart GakrCLI to use the new version.
             </Text>
           </Box>
+          <Text dimColor>Press Enter or Esc to close.</Text>
         </Box>
       )}
 
       {state.type === 'error' && (
-        <Box flexDirection="column" gap={1}>
+        <Box flexDirection="column" gap={1} marginTop={1}>
           <Box>
             <StatusIcon status="error" withSpace />
             <Text color="error">Update failed</Text>
           </Box>
           <Text color="error">{state.message}</Text>
-          <Box marginTop={1}>
-            <Text dimColor>
-              You can update manually, e.g. npm install -g {PACKAGE_URL}@latest
-            </Text>
-          </Box>
+          {!state.requiresLockRecovery && (
+            <Box marginTop={1}>
+              <Text dimColor>
+                You can update manually, e.g. npm install -g {PACKAGE_URL}@latest
+              </Text>
+            </Box>
+          )}
+          <Text dimColor>Press Enter or Esc to close.</Text>
         </Box>
       )}
     </Box>
   )
 }
 
-// The user-visible system message + dwell time for each terminal state.
-function terminalDoneMessage(state: UpdateState): {
-  message: string
-  delay: number
-} {
-  switch (state.type) {
-    case 'success':
-      return { message: 'GakrCLI updated successfully', delay: 3000 }
-    case 'up-to-date':
-      return { message: 'GakrCLI is already up to date', delay: 1500 }
-    case 'blocked':
-      return { message: 'Auto-update is unavailable for this build', delay: 3000 }
-    case 'package-manager':
-      return {
-        message: 'GakrCLI is managed by a package manager',
-        delay: 3000,
-      }
-    case 'no-package-manager':
-      return { message: 'No supported package manager found', delay: 3000 }
-    case 'error':
-      return { message: 'GakrCLI update failed', delay: 4000 }
-    default:
-      return { message: '', delay: 0 }
+export interface UpdateProps {
+  onDone: LocalJSXCommandOnDone
+  force: boolean
+  target?: string
+  deps?: Partial<UpdateFlowDeps>
+  addNotification?: (notification: Notification) => void
+}
+
+export function Update({
+  onDone,
+  force,
+  target,
+  deps,
+  addNotification,
+}: UpdateProps): React.ReactNode {
+  const [flowDeps] = useState(() => createUpdateFlowDeps(deps))
+  const [state, setState] = useState<UpdateState>(() => ({
+    type: 'checking',
+    currentVersion: flowDeps.getCurrentVersion(),
+  }))
+  const [selected, setSelected] = useState(0)
+  const closingRef = useRef(false)
+  const mountedRef = useRef(true)
+
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+    }
+  }, [])
+
+  useEffect(() => {
+    let cancelled = false
+    void checkForUpdate({ force, target }, flowDeps)
+      .then(result => {
+        if (!cancelled) {
+          setState(result)
+        }
+      })
+      .catch(error => {
+        if (cancelled) return
+        logForDebugging(`Update command failed: ${errorMessage(error)}`, {
+          level: 'error',
+        })
+        setState({
+          type: 'error',
+          currentVersion: flowDeps.getCurrentVersion(),
+          latestVersion: null,
+          message: errorMessage(error),
+        })
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [force, target, flowDeps])
+
+  function close(message: string): void {
+    if (closingRef.current) return
+    closingRef.current = true
+    onDone(message, { display: 'system' })
   }
+
+  function runUpdateNow(update: AvailableUpdate): void {
+    setState({
+      type: 'installing',
+      currentVersion: update.currentVersion,
+      latestVersion: update.latestVersion,
+      via: update.via,
+      update,
+    })
+    void installAvailableUpdate(update, flowDeps, { force })
+      .then(result => {
+        if (!mountedRef.current) return
+        if (result.type === 'success') {
+          setState({
+            type: 'success',
+            currentVersion: update.currentVersion,
+            latestVersion: result.version,
+            via: result.via,
+          })
+        } else if (result.type === 'up-to-date') {
+          setState({
+            type: 'up-to-date',
+            currentVersion: update.currentVersion,
+            latestVersion: result.version,
+          })
+        } else {
+          setState({
+            type: 'error',
+            currentVersion: update.currentVersion,
+            latestVersion: update.latestVersion,
+            message: result.message,
+            requiresLockRecovery: result.requiresLockRecovery,
+          })
+        }
+      })
+      .catch(error => {
+        if (!mountedRef.current) return
+        logForDebugging(`Update command failed: ${errorMessage(error)}`, {
+          level: 'error',
+        })
+        setState({
+          type: 'error',
+          currentVersion: update.currentVersion,
+          latestVersion: update.latestVersion,
+          message: errorMessage(error),
+        })
+      })
+  }
+
+  function runUpdateInBackground(update: AvailableUpdate): void {
+    const notify =
+      addNotification ??
+      ((notification: Notification) => {
+        logForDebugging(
+          `Update: background notification unavailable: ${notification.key}`,
+          { level: 'error' },
+        )
+      })
+    void startBackgroundUpdate(update, flowDeps, notify)
+    close(
+      `Updating GakrCLI to ${update.latestVersion} in the background. You can keep using GakrCLI.`,
+    )
+  }
+
+  function chooseOption(option: UpdateMenuAction): void {
+    if (state.type !== 'update-available') return
+    if (option === 'later') {
+      close(UPDATE_LATER_MESSAGE)
+      return
+    }
+    if (option === 'background') {
+      runUpdateInBackground(state)
+      return
+    }
+    runUpdateNow(state)
+  }
+
+  useInput((input, key) => {
+    const action = resolveUpdateInput(state.type, selected, input, key)
+    if (action.type === 'move') {
+      setSelected(action.selected)
+    } else if (action.type === 'choose') {
+      chooseOption(action.option)
+    } else if (action.type === 'later') {
+      close(UPDATE_LATER_MESSAGE)
+    } else if (action.type === 'close') {
+      close(terminalCloseMessage(state))
+    }
+  })
+
+  return <UpdateView state={state} selected={selected} />
 }
 
 export async function call(
-  onDone: (result: string, options?: { display?: CommandResultDisplay }) => void,
-  _context: unknown,
+  onDone: LocalJSXCommandOnDone,
+  context: LocalJSXCommandContext | undefined,
   args: string,
 ): Promise<React.ReactNode> {
-  const tokens = (args ?? '').trim().split(/\s+/).filter(Boolean)
-  const force = tokens.includes('--force')
-  const nonFlag = tokens.filter(token => !token.startsWith('--'))
-  const target = nonFlag[0] || 'latest'
-
-  const { unmount } = await render(
+  const { force, target } = parseUpdateArgs(args)
+  return (
     <Update
-      onDone={(result, options) => {
-        unmount()
-        onDone(result, options)
-      }}
+      onDone={onDone}
       force={force}
       target={target}
-    />,
+      addNotification={context?.addNotification}
+    />
   )
-  return null
 }
