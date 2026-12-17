@@ -1,35 +1,16 @@
 /**
  * Provider registry and selection logic.
  *
- * The backend is chosen from `/web-tools` (settings.webSearchAdapter) or the
- * WEB_SEARCH_PROVIDER env var (env wins):
- *
- *   "auto"      (default) — every configured provider in priority order,
- *                           falling through to the next one on failure
- *   "firecrawl" | "tavily" | "exa" | "you" | "jina" | "brave" | "bing"
- *               | "mojeek" | "linkup"
- *               — that provider, falling back to the keyless backends
- *   "custom"    — the user's own endpoint (never part of auto mode)
- *   "ddg"       — DuckDuckGo only
- *
- * Auto mode follows `webSearchOrder` from `/web-tools` (Shift+↑/↓ reorders),
- * which defaults to the order of `API_PROVIDERS` below. Custom endpoints are
- * excluded from auto mode on purpose: an arbitrary URL should be chosen
- * explicitly, not picked up because a key happens to be set.
+ * When no explicit `WEB_SEARCH_PROVIDER` env override is set, auto mode checks
+ * every provider configured in `/web-tools`, picks one at random, and tries the
+ * rest on failure. When nothing is configured, DuckDuckGo and Bing's public
+ * result page run in parallel as the keyless fallback.
  *
  * Every model provider (Anthropic, Codex/OpenAI shims, NVIDIA NIM, …) uses the
  * same chain. Search backends are never chosen based on the model provider.
- *
- * Two keyless backends end every chain: DuckDuckGo, then Bing's public result
- * page. Both scrape server-rendered HTML, so they cost nothing and need no key.
- * DuckDuckGo goes first because it has the better index; Bing answers when
- * DuckDuckGo serves its rate-limit page.
  */
 
-import {
-  getWebSearchAdapterSetting,
-  getWebSearchOrder,
-} from '../../webToolsConfig.js'
+import { shuffleProviders } from '../../webToolsProviders.js'
 import { runKeylessWebSearch } from '../communityPort.js'
 import { withWebSearchTimeout } from './timeout.js'
 import type {
@@ -57,15 +38,8 @@ export { applyDomainFilters, hostMatchesDomain, safeHostname } from './types.js'
 export { duckduckgoProvider } from './duckduckgo.js'
 
 // ---------------------------------------------------------------------------
-// All registered providers — order matters for auto mode
+// All registered providers
 // ---------------------------------------------------------------------------
-// Priority: firecrawl → tavily → exa → you → jina → brave → bing → mojeek →
-// linkup → ddg → bing-html.
-// Brave sits ahead of Bing because it runs an independent index and has a
-// usable free tier; Bing's hosted API was sunsetted for new users in 2025.
-// Mojeek and Linkup come last among the keyed providers: both are keyed-only
-// and have smaller allowances, so they add coverage without spending the
-// faster vendors' quota first. The two keyless HTML backends come last.
 
 const API_PROVIDERS: SearchProvider[] = [
   firecrawlProvider,
@@ -77,13 +51,10 @@ const API_PROVIDERS: SearchProvider[] = [
   bingProvider,
   mojeekProvider,
   linkupProvider,
+  customProvider,
 ]
 
 const KEYLESS_PROVIDERS: SearchProvider[] = [duckduckgoProvider, bingHtmlProvider]
-
-// `custom` is registered in PROVIDER_BY_NAME but deliberately absent from
-// API_PROVIDERS and KEYLESS_PROVIDERS: an arbitrary endpoint is chosen
-// explicitly, never picked up by auto mode.
 
 const PROVIDER_BY_NAME: Record<string, SearchProvider> = {
   firecrawl: firecrawlProvider,
@@ -106,37 +77,16 @@ export function getAvailableProviders(): SearchProvider[] {
   return [...getConfiguredApiProviders(), ...KEYLESS_PROVIDERS]
 }
 
-/**
- * Providers that need a key and have one configured, in auto-mode priority
- * order. A provider missing from `webSearchOrder` (added after the order was
- * saved, or dropped by a stale settings file) still runs, at the end.
- */
+/** Every provider configured in `/web-tools` (or its env var). */
 export function getConfiguredApiProviders(): SearchProvider[] {
-  const ordered: SearchProvider[] = []
-  const included = new Set<string>()
-
-  for (const name of getWebSearchOrder()) {
-    const provider = PROVIDER_BY_NAME[name]
-    if (!provider || included.has(provider.name)) continue
-    included.add(provider.name)
-    if (provider.isConfigured()) ordered.push(provider)
-  }
-
-  for (const provider of API_PROVIDERS) {
-    if (included.has(provider.name)) continue
-    included.add(provider.name)
-    if (provider.isConfigured()) ordered.push(provider)
-  }
-
-  return ordered
+  return API_PROVIDERS.filter(provider => provider.isConfigured())
 }
 
 export type MediaKind = 'image' | 'video'
 
 /**
- * Configured keyed providers that implement the media endpoint for `kind`,
- * in auto-mode priority order. Firecrawl/Tavily have no video API, so video
- * search falls back to Brave and Bing plus the keyless backends.
+ * Configured providers that implement the media endpoint for `kind`.
+ * Firecrawl/Tavily have no video API, so video search only sees Brave and Bing.
  */
 export function getKeyedMediaProviders(kind: MediaKind): SearchProvider[] {
   return getConfiguredApiProviders().filter(
@@ -155,54 +105,49 @@ export interface MediaSearchOutput {
 }
 
 /**
- * Query every configured keyed media backend in parallel and concatenate the
- * hits. Unlike `runSearch`, one slow or broken vendor does not decide the
- * result: the callers merge these hits with the keyless backends.
+ * Pick one configured media provider at random, then try the rest on failure.
+ * Returns the first successful provider's hits; when none are configured or
+ * every provider fails, the caller falls back to the parallel keyless pass.
  */
 export async function runKeyedMediaSearch(
   kind: MediaKind,
   input: SearchInput,
   signal?: AbortSignal,
+  random: () => number = Math.random,
 ): Promise<MediaSearchOutput> {
-  const providers = getKeyedMediaProviders(kind)
-  if (providers.length === 0) return { hits: [], providers: [], errors: [] }
+  const configured = getKeyedMediaProviders(kind)
+  if (configured.length === 0) return { hits: [], providers: [], errors: [] }
 
-  const settled = await Promise.allSettled(
-    providers.map(provider => {
-      const run = kind === 'image' ? provider.searchImages! : provider.searchVideos!
-      return withWebSearchTimeout(
+  const providers = shuffleProviders(configured, random)
+  const errors: string[] = []
+
+  for (const provider of providers) {
+    const run = kind === 'image' ? provider.searchImages! : provider.searchVideos!
+    try {
+      const output = await withWebSearchTimeout(
         combinedSignal => run.call(provider, input, combinedSignal),
         signal,
         { providerName: provider.name },
       )
-    }),
-  )
-
-  const hits: SearchHit[] = []
-  const answered: string[] = []
-  const errors: string[] = []
-
-  settled.forEach((result, index) => {
-    const name = providers[index]!.name
-    if (result.status === 'fulfilled') {
-      if (result.value.hits.length > 0) {
-        answered.push(name)
-        hits.push(...result.value.hits.map(hit => ({ ...hit, provider: name })))
+      return {
+        hits: output.hits.map(hit => ({ ...hit, provider: provider.name })),
+        providers: [provider.name],
+        errors,
       }
-      return
+    } catch (err) {
+      const error = err instanceof Error ? err : new Error(String(err))
+      if (error.name === 'AbortError' || signal?.aborted) throw error
+      errors.push(`${provider.name}: ${error.message}`)
+      console.error(`[web-search] ${provider.name} media failed: ${error.message}`)
     }
-    const message =
-      result.reason instanceof Error ? result.reason.message : String(result.reason)
-    errors.push(`${name}: ${message}`)
-  })
+  }
 
-  return { hits, providers: answered, errors }
+  return { hits: [], providers: [], errors }
 }
 
 export function getProviderMode(): ProviderMode {
-  const raw =
-    process.env.WEB_SEARCH_PROVIDER?.trim() || getWebSearchAdapterSetting() || 'auto'
-  // `/web-tools` uses the display name for DuckDuckGo; the registry key is "ddg".
+  const raw = process.env.WEB_SEARCH_PROVIDER?.trim() || 'auto'
+  // Accept the display name for DuckDuckGo as well as the registry key "ddg".
   const normalized = raw === 'duckduckgo' ? 'ddg' : raw
   if (normalized === 'auto' || normalized in PROVIDER_BY_NAME) {
     return normalized as ProviderMode
@@ -211,14 +156,20 @@ export function getProviderMode(): ProviderMode {
 }
 
 /**
- * Returns the list of providers to try, in order.
- * - Auto → every configured provider, then the keyless backends
+ * Returns the providers to try, in order.
+ * - Auto → configured providers in random order, then the keyless backends
  * - Explicit keyless mode → that backend only
  * - Explicit keyed mode → that provider (when configured), then the keyless backends
  */
-export function getProviderChain(mode: ProviderMode): SearchProvider[] {
+export function getProviderChain(
+  mode: ProviderMode,
+  random: () => number = Math.random,
+): SearchProvider[] {
   if (mode === 'auto') {
-    return getAvailableProviders()
+    return [
+      ...shuffleProviders(getConfiguredApiProviders(), random),
+      ...KEYLESS_PROVIDERS,
+    ]
   }
 
   const selected = PROVIDER_BY_NAME[mode]

@@ -73,7 +73,7 @@ const outputSchema = lazySchema(() =>
       .describe('Image result links and/or text commentary'),
     providers: z
       .array(z.string())
-      .describe('Providers that were queried, in parallel'),
+      .describe('Providers queried for this search'),
     errors: z
       .array(z.string())
       .optional()
@@ -204,8 +204,11 @@ function formatOutputFromHits(
   providers: string[],
   errors: string[],
   startTime: number,
+  notice?: string,
 ): Output {
   const results: Output['results'] = []
+
+  if (notice) results.push(notice)
 
   if (hits.length > 0) {
     results.push({
@@ -262,70 +265,48 @@ function toImageHit(hit: SearchHit): NormalizedHit {
   }
 }
 
-async function runKeyedImageSearch(
-  input: Input,
-  maxResults: number,
-): Promise<{ hits: NormalizedHit[]; errors?: string[] }> {
-  const result = await runKeyedMediaSearch('image', {
-    query: input.query,
-    num_results: maxResults,
-    allowed_domains: input.allowed_domains,
-    blocked_domains: input.blocked_domains,
-  })
-
-  return {
-    hits: filterByDomains(result.hits.map(toImageHit), input),
-    ...(result.errors.length ? { errors: result.errors } : {}),
-  }
-}
-
 async function runImageSearch(input: Input): Promise<Output> {
   const startTime = performance.now()
   const maxResults = input.max_results ?? 8
   const toolUseId = 'image-search'
-
   const keyed = getKeyedMediaProviders('image')
-  const tasks: Array<{
-    name: string
-    run: () => Promise<{ hits: NormalizedHit[]; errors?: string[] }>
-  }> = [
-    {
-      name: 'keyless',
-      run: () => runKeylessImageSearch(input, maxResults),
-    },
-  ]
 
-  if (keyed.length > 0) {
-    tasks.push({
-      name: 'keyed',
-      run: () => runKeyedImageSearch(input, maxResults),
-    })
+  let hits: NormalizedHit[] = []
+  let providers: string[] = []
+  let errors: string[] = []
+  let notice: string | undefined
+
+  const runKeylessFallback = async () => {
+    const fallback = await runKeylessImageSearch(input, maxResults)
+    hits = fallback.hits
+    providers = getFreeProviders('image').map(provider => provider.name)
+    errors = fallback.errors ?? []
   }
 
-  const providers = [
-    ...getFreeProviders('image').map(provider => provider.name),
-    ...keyed.map(provider => provider.name),
-  ]
-  const settled = await Promise.allSettled(tasks.map(task => task.run()))
+  if (keyed.length > 0) {
+    const result = await runKeyedMediaSearch('image', {
+      query: input.query,
+      num_results: maxResults,
+      allowed_domains: input.allowed_domains,
+      blocked_domains: input.blocked_domains,
+    })
 
-  const groups: NormalizedHit[][] = []
-  const errors: string[] = []
-
-  settled.forEach((result, index) => {
-    if (result.status === 'fulfilled') {
-      groups.push(result.value.hits)
-      errors.push(...(result.value.errors ?? []))
+    if (result.providers.length > 0) {
+      hits = filterByDomains(result.hits.map(toImageHit), input)
+      providers = result.providers
+      errors = result.errors
     } else {
-      const message =
-        result.reason instanceof Error
-          ? result.reason.message
-          : String(result.reason)
-      errors.push(`${tasks[index]!.name}: ${message}`)
+      const attempted = keyed.map(provider => provider.name).join(', ')
+      await runKeylessFallback()
+      errors = [...result.errors, ...errors]
+      notice = `Configured image providers failed (${attempted}); used keyless backends.`
     }
-  })
+  } else {
+    await runKeylessFallback()
+  }
 
   // Renumber so `position` is the rank in the merged list, not per provider.
-  const hits = mergeHits(groups, maxResults).map((hit, index) => ({
+  const finalHits = mergeHits([hits], maxResults).map((hit, index) => ({
     ...hit,
     position: index + 1,
   }))
@@ -333,10 +314,11 @@ async function runImageSearch(input: Input): Promise<Output> {
   return formatOutputFromHits(
     input.query,
     toolUseId,
-    hits,
+    finalHits,
     providers,
     errors,
     startTime,
+    notice,
   )
 }
 
@@ -423,7 +405,7 @@ export const ImageSearchTool = buildTool({
 
     let formattedOutput = `Image search results for query: "${query}"\n`
     if (providers?.length) {
-      formattedOutput += `Providers queried in parallel: ${providers.join(', ')}\n`
+      formattedOutput += `Providers queried: ${providers.join(', ')}\n`
     }
     if (errors?.length) {
       formattedOutput += `Provider errors: ${errors.join('; ')}\n`

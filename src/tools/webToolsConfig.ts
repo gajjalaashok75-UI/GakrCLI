@@ -18,21 +18,25 @@ import { readFileSync } from '../utils/fileRead.js'
 import { safeParseJSON } from '../utils/json.js'
 
 export interface WebToolsSettings {
-  webSearchAdapter?: string
-  webFetchAdapter?: string
-  /** Auto-mode priority for keyed providers. Unknown names are dropped on read. */
-  webSearchOrder?: string[]
   tavilyApiKey?: string
   tavilyEndpointUrl?: string
   firecrawlApiKey?: string
   firecrawlApiUrl?: string
   exaApiKey?: string
+  exaApiBaseUrl?: string
   braveApiKey?: string
+  braveApiBaseUrl?: string
   bingApiKey?: string
+  bingApiBaseUrl?: string
   youApiKey?: string
+  youApiBaseUrl?: string
   jinaApiKey?: string
+  jinaApiBaseUrl?: string
+  jinaReaderBaseUrl?: string
   mojeekApiKey?: string
+  mojeekApiBaseUrl?: string
   linkupApiKey?: string
+  linkupApiBaseUrl?: string
   webFetchHttpTimeoutMs?: number
   customSearchPreset?: string
   customSearchUrl?: string
@@ -149,58 +153,103 @@ export function getLinkupApiKey(): string | undefined {
 }
 
 const DEFAULT_TAVILY_BASE_URL = 'https://api.tavily.com'
+const DEFAULT_EXA_BASE_URL = 'https://api.exa.ai'
 const DEFAULT_BRAVE_BASE_URL = 'https://api.search.brave.com'
 const DEFAULT_BING_BASE_URL = 'https://api.bing.microsoft.com'
-
-/** Tavily base URL from `/web-tools`, normalized without a trailing slash. */
-export function getTavilyBaseUrl(): string {
-  const configured = getWebToolsSettings().tavilyEndpointUrl?.trim()
-  return (configured || DEFAULT_TAVILY_BASE_URL).replace(/\/+$/, '')
-}
-
-/**
- * Brave base URL. Env-only: a proxy or gateway in front of the API, or a local
- * server in tests. The hosted API is the default.
- */
-export function getBraveBaseUrl(): string {
-  const configured = process.env.BRAVE_API_BASE_URL?.trim()
-  return (configured || DEFAULT_BRAVE_BASE_URL).replace(/\/+$/, '')
-}
-
-/** Bing base URL. Env-only, same reasoning as `getBraveBaseUrl`. */
-export function getBingBaseUrl(): string {
-  const configured = process.env.BING_API_BASE_URL?.trim()
-  return (configured || DEFAULT_BING_BASE_URL).replace(/\/+$/, '')
-}
-
 const DEFAULT_YOU_BASE_URL = 'https://ydc-index.io'
 const DEFAULT_JINA_BASE_URL = 'https://s.jina.ai'
+const DEFAULT_JINA_READER_BASE_URL = 'https://r.jina.ai'
 const DEFAULT_MOJEEK_BASE_URL = 'https://api.mojeek.com'
 const DEFAULT_LINKUP_BASE_URL = 'https://api.linkup.so'
 
-function envBaseUrl(envName: string, fallback: string): string {
-  const configured = process.env[envName]?.trim()
+function baseUrl(
+  settingsValue: string | undefined,
+  envName: string,
+  fallback: string,
+): string {
+  const configured = fromSettingsOrEnv(settingsValue, envName)
   return (configured || fallback).replace(/\/+$/, '')
 }
 
-/** You.com base URL. Env-only, same reasoning as `getBraveBaseUrl`. */
+/** Tavily base URL from `/web-tools`, normalized without a trailing slash. */
+export function getTavilyBaseUrl(): string {
+  return baseUrl(
+    getWebToolsSettings().tavilyEndpointUrl,
+    'TAVILY_API_URL',
+    DEFAULT_TAVILY_BASE_URL,
+  )
+}
+
+/** Exa base URL from `/web-tools` or EXA_API_BASE_URL. */
+export function getExaBaseUrl(): string {
+  return baseUrl(
+    getWebToolsSettings().exaApiBaseUrl,
+    'EXA_API_BASE_URL',
+    DEFAULT_EXA_BASE_URL,
+  )
+}
+
+/** Brave base URL from `/web-tools` or BRAVE_API_BASE_URL. */
+export function getBraveBaseUrl(): string {
+  return baseUrl(
+    getWebToolsSettings().braveApiBaseUrl,
+    'BRAVE_API_BASE_URL',
+    DEFAULT_BRAVE_BASE_URL,
+  )
+}
+
+/** Bing base URL from `/web-tools` or BING_API_BASE_URL. */
+export function getBingBaseUrl(): string {
+  return baseUrl(
+    getWebToolsSettings().bingApiBaseUrl,
+    'BING_API_BASE_URL',
+    DEFAULT_BING_BASE_URL,
+  )
+}
+
+/** You.com base URL from `/web-tools` or YOU_API_BASE_URL. */
 export function getYouBaseUrl(): string {
-  return envBaseUrl('YOU_API_BASE_URL', DEFAULT_YOU_BASE_URL)
+  return baseUrl(
+    getWebToolsSettings().youApiBaseUrl,
+    'YOU_API_BASE_URL',
+    DEFAULT_YOU_BASE_URL,
+  )
 }
 
-/** Jina base URL. Env-only, same reasoning as `getBraveBaseUrl`. */
+/** Jina Search base URL from `/web-tools` or JINA_API_BASE_URL. */
 export function getJinaBaseUrl(): string {
-  return envBaseUrl('JINA_API_BASE_URL', DEFAULT_JINA_BASE_URL)
+  return baseUrl(
+    getWebToolsSettings().jinaApiBaseUrl,
+    'JINA_API_BASE_URL',
+    DEFAULT_JINA_BASE_URL,
+  )
 }
 
-/** Mojeek base URL. Env-only, same reasoning as `getBraveBaseUrl`. */
+/** Jina Reader base URL from `/web-tools` or JINA_READER_BASE_URL. */
+export function getJinaReaderBaseUrl(): string {
+  return baseUrl(
+    getWebToolsSettings().jinaReaderBaseUrl,
+    'JINA_READER_BASE_URL',
+    DEFAULT_JINA_READER_BASE_URL,
+  )
+}
+
+/** Mojeek base URL from `/web-tools` or MOJEEK_API_BASE_URL. */
 export function getMojeekBaseUrl(): string {
-  return envBaseUrl('MOJEEK_API_BASE_URL', DEFAULT_MOJEEK_BASE_URL)
+  return baseUrl(
+    getWebToolsSettings().mojeekApiBaseUrl,
+    'MOJEEK_API_BASE_URL',
+    DEFAULT_MOJEEK_BASE_URL,
+  )
 }
 
-/** Linkup base URL. Env-only, same reasoning as `getBraveBaseUrl`. */
+/** Linkup base URL from `/web-tools` or LINKUP_API_BASE_URL. */
 export function getLinkupBaseUrl(): string {
-  return envBaseUrl('LINKUP_API_BASE_URL', DEFAULT_LINKUP_BASE_URL)
+  return baseUrl(
+    getWebToolsSettings().linkupApiBaseUrl,
+    'LINKUP_API_BASE_URL',
+    DEFAULT_LINKUP_BASE_URL,
+  )
 }
 
 const JINA_RESPOND_WITH_VALUES = new Set([
@@ -226,14 +275,6 @@ export function getJinaRespondWith(): string | undefined {
   return JINA_RESPOND_WITH_VALUES.has(configured) ? configured : 'no-content'
 }
 
-export function getWebSearchAdapterSetting(): string | undefined {
-  return getWebToolsSettings().webSearchAdapter?.trim() || undefined
-}
-
-export function getWebFetchAdapter(): 'tavily' | 'http' {
-  return getWebToolsSettings().webFetchAdapter === 'http' ? 'http' : 'tavily'
-}
-
 const DEFAULT_WEB_FETCH_HTTP_TIMEOUT_MS = 60_000
 
 export function getWebFetchHttpTimeoutMs(): number {
@@ -241,74 +282,6 @@ export function getWebFetchHttpTimeoutMs(): number {
   return typeof configured === 'number' && configured > 0
     ? configured
     : DEFAULT_WEB_FETCH_HTTP_TIMEOUT_MS
-}
-
-// ---------------------------------------------------------------------------
-// Auto-mode provider priority
-// ---------------------------------------------------------------------------
-
-/**
- * Default priority for keyed providers in auto mode. Keyless backends always
- * run after these, so they are not part of the order.
- *
- * A saved `webSearchOrder` is a preference, not a source of truth: names that
- * are not in this list are dropped, and names this list adds later (a new
- * provider) are appended, so an old settings file never hides a new backend.
- */
-export const DEFAULT_WEB_SEARCH_ORDER: readonly string[] = [
-  'firecrawl',
-  'tavily',
-  'exa',
-  'you',
-  'jina',
-  'brave',
-  'bing',
-  'mojeek',
-  'linkup',
-]
-
-/** Drop unknown, duplicate and malformed entries from a saved order. */
-export function sanitizeWebSearchOrder(raw: unknown): string[] {
-  if (!Array.isArray(raw)) return []
-  const known = new Set(DEFAULT_WEB_SEARCH_ORDER)
-  const seen = new Set<string>()
-  const out: string[] = []
-  for (const entry of raw) {
-    if (typeof entry !== 'string') continue
-    const name = entry.trim().toLowerCase()
-    if (!known.has(name) || seen.has(name)) continue
-    seen.add(name)
-    out.push(name)
-  }
-  return out
-}
-
-/** Saved order, with every known provider that is missing appended. */
-export function getWebSearchOrder(): string[] {
-  const saved = sanitizeWebSearchOrder(getWebToolsSettings().webSearchOrder)
-  return [
-    ...saved,
-    ...DEFAULT_WEB_SEARCH_ORDER.filter(name => !saved.includes(name)),
-  ]
-}
-
-/**
- * Move `name` one slot up (-1) or down (+1). Returns the input unchanged when
- * the name is absent or already at the end it is moving toward.
- */
-export function moveWebSearchOrder(
-  order: readonly string[],
-  name: string,
-  direction: -1 | 1,
-): string[] {
-  const index = order.indexOf(name)
-  if (index === -1) return [...order]
-  const target = index + direction
-  if (target < 0 || target >= order.length) return [...order]
-  const next = [...order]
-  next.splice(index, 1)
-  next.splice(target, 0, name)
-  return next
 }
 
 // ---------------------------------------------------------------------------

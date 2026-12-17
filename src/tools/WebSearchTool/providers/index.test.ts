@@ -1,23 +1,16 @@
-import { describe, expect, test, beforeEach, afterEach, mock } from 'bun:test'
+import { describe, expect, test, beforeEach, afterEach } from 'bun:test'
+import { mkdtempSync, rmSync, writeFileSync } from 'fs'
+import { tmpdir } from 'os'
+import { join } from 'path'
 import {
   acquireSharedMutationLock,
   releaseSharedMutationLock,
 } from '../../../test/sharedMutationLock.js'
-
-// `getProviderMode()` reads `/web-tools` settings from disk, which are not
-// part of this test. Pin that lookup to "unset" so the env-var assertions
-// below are deterministic. Spread the real module so nothing else is stubbed.
-const nonce = `${Date.now()}-${Math.random()}`
-const realWebToolsConfig = {
-  ...(await import('../../webToolsConfig.js?real=' + nonce)),
-}
-/** Set by ordering tests to pin the saved priority list. */
-let mockOrder: string[] | undefined
-mock.module('../../webToolsConfig.js', () => ({
-  ...realWebToolsConfig,
-  getWebSearchAdapterSetting: () => undefined,
-  getWebSearchOrder: () => mockOrder ?? realWebToolsConfig.getWebSearchOrder(),
-}))
+import {
+  getGakrCLIConfigHomeDirOverrideForTesting,
+  setGakrCLIConfigHomeDirForTesting,
+} from '../../../utils/envUtils.js'
+import { resetWebToolsSettingsCache } from '../../webToolsConfig.js'
 
 const {
   getProviderMode,
@@ -28,6 +21,9 @@ const {
   buildFallbackNotice,
   runSearch,
 } = await import('./index.js')
+
+let tempDir: string
+let previousOverride: string | undefined
 
 const originalFetch = globalThis.fetch
 
@@ -77,14 +73,21 @@ function clearApiKeys() {
 
 beforeEach(async () => {
   await acquireSharedMutationLock('WebSearchTool/providers/index.test.ts')
+  previousOverride = getGakrCLIConfigHomeDirOverrideForTesting()
+  tempDir = mkdtempSync(join(tmpdir(), 'gakrcli-provider-index-'))
+  setGakrCLIConfigHomeDirForTesting(tempDir)
+  writeFileSync(join(tempDir, 'settings.json'), JSON.stringify({}))
+  resetWebToolsSettingsCache()
   clearApiKeys()
-  mockOrder = undefined
 })
 
 afterEach(() => {
   try {
     restoreEnv()
     globalThis.fetch = originalFetch
+    setGakrCLIConfigHomeDirForTesting(previousOverride)
+    resetWebToolsSettingsCache()
+    rmSync(tempDir, { recursive: true, force: true })
   } finally {
     releaseSharedMutationLock()
   }
@@ -147,17 +150,15 @@ describe('getProviderChain', () => {
     ])
   })
 
-  test('auto mode keeps registry priority order', () => {
+  test('auto mode picks randomly from every configured provider, then keyless', () => {
     process.env.TAVILY_API_KEY = 'test-key'
     process.env.BRAVE_API_KEY = 'test-key'
     process.env.BING_API_KEY = 'test-key'
-    expect(getProviderChain('auto').map(p => p.name)).toEqual([
-      'tavily',
-      'brave',
-      'bing',
-      'duckduckgo',
-      'bing-html',
-    ])
+    const names = getProviderChain('auto').map(p => p.name)
+    expect(new Set(names.slice(0, 3))).toEqual(
+      new Set(['tavily', 'brave', 'bing']),
+    )
+    expect(names.slice(3)).toEqual(['duckduckgo', 'bing-html'])
   })
 
   test('explicit configured provider falls back to the keyless backends', () => {
@@ -180,8 +181,13 @@ describe('getProviderChain', () => {
     expect(getProviderChain('ddg').map(p => p.name)).toEqual(['duckduckgo'])
   })
 
-  test('does not include a custom provider anymore', () => {
-    expect(getProviderChain('auto').some(p => p.name === 'custom')).toBe(false)
+  test('includes a configured custom provider in auto mode', () => {
+    process.env.WEB_SEARCH_API = 'https://search.example.com/search'
+    expect(getProviderChain('auto').map(p => p.name)).toEqual([
+      'custom',
+      'duckduckgo',
+      'bing-html',
+    ])
   })
 })
 
@@ -208,51 +214,17 @@ describe('provider availability', () => {
     ])
   })
 
-  test('auto mode follows the saved priority order', () => {
-    process.env.BRAVE_API_KEY = 'brave-key'
-    process.env.TAVILY_API_KEY = 'tavily-key'
-    mockOrder = ['tavily', 'brave']
-
-    expect(getConfiguredApiProviders().map(p => p.name)).toEqual(['tavily', 'brave'])
-    expect(getProviderChain('auto').map(p => p.name)).toEqual([
-      'tavily',
-      'brave',
-      'duckduckgo',
-      'bing-html',
-    ])
-  })
-
-  test('auto mode skips providers without a key but keeps the order', () => {
+  test('auto mode includes only providers with a key', () => {
     process.env.BRAVE_API_KEY = 'brave-key'
     process.env.EXA_API_KEY = 'exa-key'
-    mockOrder = ['exa', 'tavily', 'brave']
-
-    expect(getProviderChain('auto').map(p => p.name)).toEqual([
-      'exa',
-      'brave',
-      'duckduckgo',
-      'bing-html',
-    ])
+    const names = getProviderChain('auto').map(p => p.name)
+    expect(new Set(names.slice(0, 2))).toEqual(new Set(['brave', 'exa']))
+    expect(names.slice(2)).toEqual(['duckduckgo', 'bing-html'])
   })
 
-  test('a provider missing from the saved order still runs, last', () => {
-    process.env.BRAVE_API_KEY = 'brave-key'
-    process.env.LINKUP_API_KEY = 'linkup-key'
-    // Saved before Linkup existed.
-    mockOrder = ['brave']
-
-    expect(getProviderChain('auto').map(p => p.name)).toEqual([
-      'brave',
-      'linkup',
-      'duckduckgo',
-      'bing-html',
-    ])
-  })
-
-  test('explicit selection ignores the saved order', () => {
+  test('explicit selection still starts with the chosen provider', () => {
     process.env.BRAVE_API_KEY = 'brave-key'
     process.env.TAVILY_API_KEY = 'tavily-key'
-    mockOrder = ['tavily', 'brave']
 
     expect(getProviderChain('brave').map(p => p.name)).toEqual([
       'brave',
@@ -266,12 +238,13 @@ describe('provider availability', () => {
     ])
   })
 
-  test('a configured custom endpoint never joins auto mode', () => {
+  test('a configured custom endpoint joins auto mode', () => {
     process.env.WEB_SEARCH_API = 'https://search.example.com/search'
     process.env.BRAVE_API_KEY = 'brave-key'
 
-    expect(getAvailableProviders().map(p => p.name)).not.toContain('custom')
-    expect(getProviderChain('auto').map(p => p.name)).not.toContain('custom')
+    const available = getAvailableProviders().map(p => p.name)
+    expect(available).toContain('custom')
+    expect(getProviderChain('auto').map(p => p.name)).toContain('custom')
     expect(getProviderChain('custom').map(p => p.name)).toEqual([
       'custom',
       'duckduckgo',

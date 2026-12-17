@@ -7,20 +7,28 @@ import {
   setGakrCLIConfigHomeDirForTesting,
 } from '../utils/envUtils.js'
 import {
-  DEFAULT_WEB_SEARCH_ORDER,
   getBraveApiKey,
+  getBraveBaseUrl,
+  getExaBaseUrl,
+  getJinaBaseUrl,
+  getJinaReaderBaseUrl,
+  getLinkupBaseUrl,
   getTavilyApiKey,
   getTavilyBaseUrl,
-  getWebSearchOrder,
-  moveWebSearchOrder,
-  sanitizeWebSearchOrder,
-  getWebFetchAdapter,
   getWebFetchHttpTimeoutMs,
-  getWebSearchAdapterSetting,
   resetWebToolsSettingsCache,
 } from './webToolsConfig.js'
 
-const ENV_KEYS = ['TAVILY_API_KEY', 'BRAVE_API_KEY'] as const
+const ENV_KEYS = [
+  'TAVILY_API_KEY',
+  'TAVILY_API_URL',
+  'BRAVE_API_KEY',
+  'BRAVE_API_BASE_URL',
+  'EXA_API_BASE_URL',
+  'JINA_API_BASE_URL',
+  'JINA_READER_BASE_URL',
+  'LINKUP_API_BASE_URL',
+] as const
 
 let tempDir: string
 let previousOverride: string | undefined
@@ -78,34 +86,45 @@ describe('web tool API keys', () => {
   })
 })
 
-describe('tavily endpoint', () => {
-  test('defaults to the hosted API', () => {
+describe('provider base URLs', () => {
+  test('default to the hosted APIs', () => {
     expect(getTavilyBaseUrl()).toBe('https://api.tavily.com')
+    expect(getExaBaseUrl()).toBe('https://api.exa.ai')
+    expect(getBraveBaseUrl()).toBe('https://api.search.brave.com')
+    expect(getJinaBaseUrl()).toBe('https://s.jina.ai')
+    expect(getJinaReaderBaseUrl()).toBe('https://r.jina.ai')
+    expect(getLinkupBaseUrl()).toBe('https://api.linkup.so')
   })
 
-  test('normalizes a configured endpoint', () => {
-    writeSettings({ tavilyEndpointUrl: 'https://tavily.internal/proxy/' })
+  test('prefer values configured in /web-tools', () => {
+    writeSettings({
+      tavilyEndpointUrl: 'https://tavily.internal/proxy/',
+      exaApiBaseUrl: 'https://exa.internal/',
+      braveApiBaseUrl: 'https://brave.internal/',
+      jinaApiBaseUrl: 'https://jina.internal/',
+      jinaReaderBaseUrl: 'https://reader.internal/',
+      linkupApiBaseUrl: 'https://linkup.internal/',
+    })
     expect(getTavilyBaseUrl()).toBe('https://tavily.internal/proxy')
+    expect(getExaBaseUrl()).toBe('https://exa.internal')
+    expect(getBraveBaseUrl()).toBe('https://brave.internal')
+    expect(getJinaBaseUrl()).toBe('https://jina.internal')
+    expect(getJinaReaderBaseUrl()).toBe('https://reader.internal')
+    expect(getLinkupBaseUrl()).toBe('https://linkup.internal')
+  })
+
+  test('read environment fallbacks', () => {
+    process.env.BRAVE_API_BASE_URL = 'https://brave-env.example/'
+    process.env.EXA_API_BASE_URL = 'https://exa-env.example/'
+    process.env.JINA_READER_BASE_URL = 'https://reader-env.example/'
+    expect(getBraveBaseUrl()).toBe('https://brave-env.example')
+    expect(getExaBaseUrl()).toBe('https://exa-env.example')
+    expect(getJinaReaderBaseUrl()).toBe('https://reader-env.example')
   })
 })
 
-describe('adapter selection', () => {
-  test('search adapter defaults to unset (auto chain)', () => {
-    expect(getWebSearchAdapterSetting()).toBeUndefined()
-  })
-
-  test('search adapter is read from the panel', () => {
-    writeSettings({ webSearchAdapter: 'duckduckgo' })
-    expect(getWebSearchAdapterSetting()).toBe('duckduckgo')
-  })
-
-  test('fetch adapter defaults to tavily and honors http', () => {
-    expect(getWebFetchAdapter()).toBe('tavily')
-    writeSettings({ webFetchAdapter: 'http' })
-    expect(getWebFetchAdapter()).toBe('http')
-  })
-
-  test('fetch HTTP timeout defaults to 60s and honors the panel value', () => {
+describe('web fetch HTTP fallback', () => {
+  test('timeout defaults to 60s and honors the saved value', () => {
     expect(getWebFetchHttpTimeoutMs()).toBe(60_000)
     writeSettings({ webFetchHttpTimeoutMs: 12_345 })
     expect(getWebFetchHttpTimeoutMs()).toBe(12_345)
@@ -114,66 +133,5 @@ describe('adapter selection', () => {
   test('invalid timeout values fall back to the default', () => {
     writeSettings({ webFetchHttpTimeoutMs: -5 })
     expect(getWebFetchHttpTimeoutMs()).toBe(60_000)
-  })
-})
-
-describe('provider priority order', () => {
-  test('defaults to the built-in order when nothing is saved', () => {
-    expect(getWebSearchOrder()).toEqual([...DEFAULT_WEB_SEARCH_ORDER])
-  })
-
-  test('reads a saved order from the panel', () => {
-    writeSettings({ webSearchOrder: ['tavily', 'brave', 'exa'] })
-    expect(getWebSearchOrder()).toEqual([
-      'tavily',
-      'brave',
-      'exa',
-      'firecrawl',
-      'you',
-      'jina',
-      'bing',
-      'mojeek',
-      'linkup',
-    ])
-  })
-
-  test('drops unknown, duplicate and malformed entries', () => {
-    expect(
-      sanitizeWebSearchOrder(['tavily', 'nope', 'TAVILY', ' tavily ', 7, null, 'brave']),
-    ).toEqual(['tavily', 'brave'])
-    expect(sanitizeWebSearchOrder('tavily')).toEqual([])
-    expect(sanitizeWebSearchOrder(undefined)).toEqual([])
-  })
-
-  test('appends providers added after the order was saved', () => {
-    writeSettings({ webSearchOrder: ['brave', 'tavily'] })
-    const order = getWebSearchOrder()
-    expect(order.slice(0, 2)).toEqual(['brave', 'tavily'])
-    expect(order).toContain('linkup')
-    expect(order).toHaveLength(DEFAULT_WEB_SEARCH_ORDER.length)
-  })
-
-  test('a saved order naming only unknown providers falls back to the default', () => {
-    writeSettings({ webSearchOrder: ['gone', 'removed'] })
-    expect(getWebSearchOrder()).toEqual([...DEFAULT_WEB_SEARCH_ORDER])
-  })
-
-  test('moveWebSearchOrder moves a provider up and down', () => {
-    const order = ['a', 'b', 'c']
-    expect(moveWebSearchOrder(order, 'b', -1)).toEqual(['b', 'a', 'c'])
-    expect(moveWebSearchOrder(order, 'b', 1)).toEqual(['a', 'c', 'b'])
-  })
-
-  test('moveWebSearchOrder leaves the order alone at the edges and for unknown names', () => {
-    const order = ['a', 'b', 'c']
-    expect(moveWebSearchOrder(order, 'a', -1)).toEqual(['a', 'b', 'c'])
-    expect(moveWebSearchOrder(order, 'c', 1)).toEqual(['a', 'b', 'c'])
-    expect(moveWebSearchOrder(order, 'zzz', 1)).toEqual(['a', 'b', 'c'])
-  })
-
-  test('moveWebSearchOrder does not mutate its input', () => {
-    const order = ['a', 'b']
-    moveWebSearchOrder(order, 'a', 1)
-    expect(order).toEqual(['a', 'b'])
   })
 })

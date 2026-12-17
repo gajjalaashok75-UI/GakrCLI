@@ -99,10 +99,7 @@ test('web-tools wizard asks for API key then URL, accepts pasted text, and saves
   const onDone: LocalJSXCommandOnDone = (result, options) => {
     done.push(typeof result === 'string' ? result : JSON.stringify(result))
   }
-  writeFileSync(
-    join(tempDir, 'settings.json'),
-    JSON.stringify({ webSearchAdapter: 'tavily', webSearchOrder: ['tavily'] }),
-  )
+  writeFileSync(join(tempDir, 'settings.json'), JSON.stringify({}))
   const { stdout, stdin, getOutput } = createTestStreams()
   const root = await createRoot({
     stdout: stdout as unknown as NodeJS.WriteStream,
@@ -118,9 +115,18 @@ test('web-tools wizard asks for API key then URL, accepts pasted text, and saves
   )
 
   try {
-    await waitForOutput(getOutput, output => output.includes('Choose a web search backend'))
+    const panelOutput = await waitForOutput(getOutput, output =>
+      output.includes('Configure web search providers:'),
+    )
+    expect(panelOutput).toContain('Not configured')
+    expect(panelOutput).toContain('Search')
+    expect(panelOutput).toContain('Fetch')
+    expect(panelOutput).toContain('Images')
+    expect(panelOutput).toContain('Videos')
 
-    // Cursor starts on the selected adapter (Tavily); open its setup.
+    // Cursor starts on Firecrawl; move to Tavily and open its setup.
+    stdin.write('\x1b[B')
+    await Bun.sleep(30)
     stdin.write('\r')
 
     await waitForOutput(
@@ -154,6 +160,55 @@ test('web-tools wizard asks for API key then URL, accepts pasted text, and saves
       unknown
     >
     expect(saved.tavilyApiKey).toBe('tvly-pasted-key-1234')
+  } finally {
+    root.unmount()
+    stdin.end()
+    stdout.end()
+  }
+})
+
+test('web-tools switches between search, fetch, image, and video provider tabs', async () => {
+  const done: string[] = []
+  const onDone: LocalJSXCommandOnDone = result => {
+    done.push(typeof result === 'string' ? result : JSON.stringify(result))
+  }
+  const { stdout, stdin, getOutput } = createTestStreams()
+  const root = await createRoot({
+    stdout: stdout as unknown as NodeJS.WriteStream,
+    stdin: stdin as unknown as NodeJS.ReadStream,
+    patchConsole: false,
+  })
+
+  const panel = await call(onDone, {} as never, '')
+  root.render(
+    <AppStateProvider>
+      <KeybindingSetup>{panel}</KeybindingSetup>
+    </AppStateProvider>,
+  )
+
+  try {
+    await waitForOutput(getOutput, output =>
+      output.includes('Configure web search providers:'),
+    )
+
+    stdin.write('\t')
+    await waitForOutput(getOutput, output =>
+      output.includes('Configure web fetch providers:'),
+    )
+
+    stdin.write('\t')
+    await waitForOutput(getOutput, output =>
+      output.includes('Configure image search providers:'),
+    )
+
+    stdin.write('\t')
+    await waitForOutput(getOutput, output =>
+      output.includes('Configure video search providers:'),
+    )
+
+    stdin.write('\x1b')
+    await waitForOutput(getOutput, () => done.length > 0)
+    expect(done[0]).toContain('dismissed')
   } finally {
     root.unmount()
     stdin.end()

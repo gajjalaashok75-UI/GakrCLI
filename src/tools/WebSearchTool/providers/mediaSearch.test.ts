@@ -299,46 +299,43 @@ describe('keyed web search', () => {
     expect(request?.headers['ocp-apim-subscription-key']).toBe('bing-key')
   })
 
-  test('auto mode asks the first configured keyed provider', async () => {
+  test('auto mode picks one of the configured keyed providers', async () => {
     configureKeys({ firecrawl: true, brave: true })
     const output = await runSearch({ query: 'panda' })
-    expect(output.providerName).toBe('firecrawl')
-    expect(output.hits[0]?.title).toBe('Firecrawl web hit')
+    expect(['firecrawl', 'brave']).toContain(output.providerName)
+    expect(output.hits).toHaveLength(1)
   })
 })
 
 describe('keyed image search', () => {
-  test('queries every configured provider in parallel and merges the hits', async () => {
+  test('queries one randomly chosen configured provider', async () => {
     configureKeys({ brave: true, bing: true, firecrawl: true, tavily: true })
 
-    const output = await runKeyedMediaSearch('image', { query: 'panda', num_results: 5 })
-
-    expect(output.errors).toEqual([])
-    expect(output.providers).toEqual(['firecrawl', 'tavily', 'brave', 'bing'])
-    expect(output.hits).toHaveLength(4)
-
-    const byUrl = new Map(output.hits.map(hit => [hit.url, hit]))
-    expect(byUrl.get('https://page.example/brave')).toMatchObject({
-      title: 'Brave image',
-      image_url: 'https://img.example/brave.jpg',
-      thumbnail_url: 'https://thumb.example/brave.jpg',
-      width: 800,
-      height: 600,
-    })
-    expect(byUrl.get('https://page.example/bing')).toMatchObject({
-      title: 'Bing image',
-      image_url: 'https://img.example/bing.png',
-      thumbnail_url: 'https://thumb.example/bing.png',
-      width: 1024,
-      height: 768,
-    })
-    expect(byUrl.get('https://page.example/firecrawl')).toMatchObject({
+    const first = await runKeyedMediaSearch(
+      'image',
+      { query: 'panda', num_results: 5 },
+      undefined,
+      () => 0.999,
+    )
+    expect(first.errors).toEqual([])
+    expect(first.providers).toEqual(['firecrawl'])
+    expect(first.hits).toHaveLength(1)
+    expect(first.hits[0]).toMatchObject({
       title: 'Firecrawl image',
       image_url: 'https://img.example/firecrawl.jpg',
       width: 640,
       height: 480,
     })
-    expect(byUrl.get('https://img.example/tavily.jpg')).toMatchObject({
+
+    seen = []
+    const second = await runKeyedMediaSearch(
+      'image',
+      { query: 'panda', num_results: 5 },
+      undefined,
+      () => 0,
+    )
+    expect(second.providers).toEqual(['tavily'])
+    expect(second.hits[0]).toMatchObject({
       title: 'Tavily image',
       image_url: 'https://img.example/tavily.jpg',
     })
@@ -347,12 +344,25 @@ describe('keyed image search', () => {
   test('sends the images source to Firecrawl and include_images to Tavily', async () => {
     configureKeys({ firecrawl: true, tavily: true })
 
-    await runKeyedMediaSearch('image', { query: 'panda', num_results: 3 })
+    await runKeyedMediaSearch(
+      'image',
+      { query: 'panda', num_results: 3 },
+      undefined,
+      () => 0.999,
+    )
 
     const firecrawl = seen.find(r => r.path === '/v2/search')
     expect(firecrawl?.body?.sources).toEqual(['images'])
     expect(firecrawl?.body?.limit).toBe(3)
     expect(firecrawl?.headers.authorization).toBe('Bearer fc-key')
+
+    seen = []
+    await runKeyedMediaSearch(
+      'image',
+      { query: 'panda', num_results: 3 },
+      undefined,
+      () => 0,
+    )
 
     const tavily = seen.find(r => r.path === '/search')
     expect(tavily?.body).toMatchObject({
@@ -362,11 +372,16 @@ describe('keyed image search', () => {
     expect(tavily?.headers.authorization).toBe('Bearer tvly-key')
   })
 
-  test('a failing provider is reported without dropping the others', async () => {
+  test('a failing provider falls back to the next configured provider', async () => {
     configureKeys({ brave: true, bing: true })
     overrides['/res/v1/images/search'] = 429
 
-    const output = await runKeyedMediaSearch('image', { query: 'panda' })
+    const output = await runKeyedMediaSearch(
+      'image',
+      { query: 'panda' },
+      undefined,
+      () => 0.999,
+    )
 
     expect(output.providers).toEqual(['bing'])
     expect(output.hits).toHaveLength(1)
@@ -378,13 +393,15 @@ describe('keyed image search', () => {
   test('applies blocked domains to keyed hits', async () => {
     configureKeys({ brave: true, bing: true })
 
-    const output = await runKeyedMediaSearch('image', {
-      query: 'panda',
-      blocked_domains: ['page.example'],
-    })
+    const output = await runKeyedMediaSearch(
+      'image',
+      { query: 'panda', blocked_domains: ['page.example'] },
+      undefined,
+      () => 0.999,
+    )
 
     expect(output.hits).toEqual([])
-    expect(output.providers).toEqual([])
+    expect(output.providers).toEqual(['brave'])
   })
 
   test('skips providers whose key is not configured', async () => {
@@ -406,12 +423,14 @@ describe('keyed video search', () => {
   test('maps duration, publisher, views and publish date', async () => {
     configureKeys({ brave: true, bing: true })
 
-    const output = await runKeyedMediaSearch('video', { query: 'panda' })
-
-    expect(output.errors).toEqual([])
-    const byUrl = new Map(output.hits.map(hit => [hit.url, hit]))
-
-    expect(byUrl.get('https://video.example/brave')).toMatchObject({
+    const braveOutput = await runKeyedMediaSearch(
+      'video',
+      { query: 'panda' },
+      undefined,
+      () => 0.999,
+    )
+    expect(braveOutput.errors).toEqual([])
+    expect(braveOutput.hits[0]).toMatchObject({
       title: 'Brave video',
       description: 'video description',
       duration: '04:13',
@@ -421,7 +440,15 @@ describe('keyed video search', () => {
       thumbnail_url: 'https://thumb.example/brave-video.jpg',
     })
 
-    expect(byUrl.get('https://video.example/bing')).toMatchObject({
+    seen = []
+    const bingOutput = await runKeyedMediaSearch(
+      'video',
+      { query: 'panda' },
+      undefined,
+      () => 0,
+    )
+    expect(bingOutput.errors).toEqual([])
+    expect(bingOutput.hits[0]).toMatchObject({
       title: 'Bing video',
       duration: '4:13',
       publisher: 'Bing Channel',
@@ -433,7 +460,13 @@ describe('keyed video search', () => {
 
   test('never calls the image endpoints for a video search', async () => {
     configureKeys({ brave: true, bing: true })
-    await runKeyedMediaSearch('video', { query: 'panda' })
+    await runKeyedMediaSearch(
+      'video',
+      { query: 'panda' },
+      undefined,
+      () => 0.999,
+    )
+    await runKeyedMediaSearch('video', { query: 'panda' }, undefined, () => 0)
     expect(seen.map(r => r.path).sort()).toEqual([
       '/res/v1/videos/search',
       '/v7.0/videos/search',

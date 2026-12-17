@@ -19,7 +19,7 @@
  *   results[].text            string     (only when contents.text requested)
  */
 
-import { getExaApiKey } from '../../webToolsConfig.js'
+import { getExaApiKey, getExaBaseUrl } from '../../webToolsConfig.js'
 import type { SearchInput, SearchProvider } from './types.js'
 import {
   applyDomainFilters,
@@ -62,7 +62,7 @@ export const exaProvider: SearchProvider = {
     if (input.allowed_domains?.length) body.includeDomains = input.allowed_domains
     if (input.blocked_domains?.length) body.excludeDomains = input.blocked_domains
 
-    const res = await fetch('https://api.exa.ai/search', {
+    const res = await fetch(`${getExaBaseUrl()}/search`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',

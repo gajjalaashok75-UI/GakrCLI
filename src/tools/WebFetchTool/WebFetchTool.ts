@@ -22,74 +22,11 @@ import {
   MAX_MARKDOWN_LENGTH,
   truncateMarkdownContent,
 } from './utils.js'
-import {
-  getFirecrawlApiKey,
-  getFirecrawlApiUrl,
-  getTavilyApiKey,
-  getTavilyBaseUrl,
-  getWebFetchAdapter,
-} from '../webToolsConfig.js'
-import { firecrawlScrape } from '../firecrawl/client.js'
 import { applyCommunityWebCleaners } from './communityPort.js'
-
-function isFirecrawlEnabled(): boolean {
-  return Boolean(getFirecrawlApiKey()) || Boolean(getFirecrawlApiUrl())
-}
-
-async function scrapeWithFirecrawl(
-  url: string,
-  signal?: AbortSignal,
-): Promise<{ markdown: string; bytes: number }> {
-  const result = await firecrawlScrape(url, {
-    apiKey: getFirecrawlApiKey(),
-    apiUrl: getFirecrawlApiUrl(),
-    formats: ['markdown'],
-    signal,
-  })
-  const markdown = result.markdown ?? ''
-  return { markdown, bytes: Buffer.byteLength(markdown) }
-}
-
-/**
- * Extract page content with Tavily's /extract endpoint (selected via
- * `/web-tools` → Fetch → Tavily Extract).
- */
-async function extractWithTavily(
-  url: string,
-  signal?: AbortSignal,
-): Promise<{ markdown: string; bytes: number }> {
-  const apiKey = getTavilyApiKey()
-  if (!apiKey) {
-    throw new Error('Tavily is not configured. Set an API key in /web-tools.')
-  }
-
-  const res = await fetch(`${getTavilyBaseUrl()}/extract`, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      Authorization: `Bearer ${apiKey}`,
-    },
-    body: JSON.stringify({ urls: [url] }),
-    signal,
-  })
-
-  if (!res.ok) {
-    throw new Error(
-      `Tavily extract error ${res.status}: ${await res.text().catch(() => '')}`,
-    )
-  }
-
-  const data = await res.json()
-  const markdown: string = data.results?.[0]?.raw_content ?? ''
-  if (!markdown) {
-    throw new Error('Tavily extract returned no content.')
-  }
-  return { markdown, bytes: Buffer.byteLength(markdown) }
-}
-
-function errorMessage(err: unknown): string {
-  return err instanceof Error ? err.message : String(err)
-}
+import {
+  describeFetchFailures,
+  fetchWithConfiguredProvider,
+} from './providers.js'
 
 function withNotice(result: string, notice: string | undefined): string {
   return notice ? `${notice}\n\n${result}` : result
@@ -315,70 +252,36 @@ ${DESCRIPTION}`
     { abortController, options: { isNonInteractiveSession } },
   ) {
     const start = Date.now()
-    const adapter = getWebFetchAdapter()
+    const configuredFetch = await fetchWithConfiguredProvider(
+      url,
+      abortController.signal,
+    )
     let notice: string | undefined
 
-    if (adapter === 'tavily' && getTavilyApiKey()) {
-      try {
-        const { markdown, bytes } = await extractWithTavily(
+    if (configuredFetch.result) {
+      const { markdown, bytes, providerName } = configuredFetch.result
+      const cleanedMarkdown = applyCommunityWebCleaners(markdown)
+      const result = await shapeResult(
+        prompt,
+        cleanedMarkdown,
+        abortController.signal,
+        isNonInteractiveSession,
+        false,
+      )
+      notice = describeFetchFailures(configuredFetch.failures, providerName)
+      return {
+        data: {
+          bytes,
+          code: 200,
+          codeText: 'OK',
+          result: withNotice(result, notice),
+          durationMs: Date.now() - start,
           url,
-          abortController.signal,
-        )
-        const cleanedMarkdown = applyCommunityWebCleaners(markdown)
-        const result = await shapeResult(
-          prompt,
-          cleanedMarkdown,
-          abortController.signal,
-          isNonInteractiveSession,
-          false,
-        )
-        return {
-          data: {
-            bytes,
-            code: 200,
-            codeText: 'OK',
-            result,
-            durationMs: Date.now() - start,
-            url,
-          } satisfies Output,
-        }
-      } catch (err) {
-        if (abortController.signal.aborted) throw err
-        notice = `Tavily extract failed (${errorMessage(err)}); used ${
-          isFirecrawlEnabled() ? 'Firecrawl' : 'direct HTTP'
-        } instead.`
+        } satisfies Output,
       }
     }
 
-    if (adapter !== 'http' && isFirecrawlEnabled()) {
-      try {
-        const { markdown, bytes } = await scrapeWithFirecrawl(
-          url,
-          abortController.signal,
-        )
-        const cleanedMarkdown = applyCommunityWebCleaners(markdown)
-        const result = await shapeResult(
-          prompt,
-          cleanedMarkdown,
-          abortController.signal,
-          isNonInteractiveSession,
-          false,
-        )
-        return {
-          data: {
-            bytes,
-            code: 200,
-            codeText: 'OK',
-            result: withNotice(result, notice),
-            durationMs: Date.now() - start,
-            url,
-          } satisfies Output,
-        }
-      } catch (err) {
-        if (abortController.signal.aborted) throw err
-        notice = `Firecrawl scrape failed (${errorMessage(err)}); used direct HTTP instead.`
-      }
-    }
+    notice = describeFetchFailures(configuredFetch.failures, 'direct HTTP')
 
     const response = await getURLMarkdownContent(url, abortController)
 

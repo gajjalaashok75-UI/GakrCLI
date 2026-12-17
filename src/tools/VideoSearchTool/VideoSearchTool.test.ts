@@ -180,7 +180,7 @@ describe('VideoSearchTool - Schema and Configuration', () => {
     )
 
     const text = block.content as string
-    expect(text).toContain('Providers queried in parallel: duckduckgo, firecrawl')
+    expect(text).toContain('Providers queried: duckduckgo, firecrawl')
     expect(text).toContain('Provider errors: firecrawl: 401')
   })
 
