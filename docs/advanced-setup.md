@@ -330,7 +330,7 @@ bun run hardening:strict   # Typecheck + hardening
 
 | Variable | Description | Example |
 |----------|-------------|---------|
-| `WEB_SEARCH_PROVIDER` | Web search provider (keyed providers fall back to DuckDuckGo, then Bing) | `auto`, `firecrawl`, `tavily`, `exa`, `you`, `jina`, `brave`, `bing`, `mojeek`, `linkup`, `custom`, `ddg`, `bing-html` |
+| `WEB_SEARCH_PROVIDER` | Optional override for random configured-provider selection (keyed providers fall back to DuckDuckGo, then Bing) | `auto`, `firecrawl`, `tavily`, `exa`, `you`, `jina`, `brave`, `bing`, `mojeek`, `linkup`, `custom`, `ddg`, `bing-html` |
 | `WEB_SEARCH_API` | Custom search endpoint URL (same as `/web-tools` → Custom) | `https://searx.example.com/search` |
 | `WEB_PROVIDER` | Custom search preset | `searxng`, `serpapi` |
 | `WEB_KEY` | Credential for the custom search endpoint | `sk-...` |

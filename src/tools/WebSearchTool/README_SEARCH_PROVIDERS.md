@@ -1,29 +1,39 @@
-# Web Search Providers
+# Web Providers
 
-GakrCLI's web search tool works with **no configuration**: DuckDuckGo and Bing's
-public result page need no API key and are always available. Configure one of the
-other providers to get better results, either in the `/web-tools` panel or with an
-environment variable.
+GakrCLI's web tools work with **no configuration**: DuckDuckGo and Bing's
+public result page need no API key and run in parallel as the keyless fallback.
+Configure one or more providers in `/web-tools` to use keyed APIs instead.
+
+`/web-tools` has Search, Fetch, Images, and Videos tabs. It only configures
+providers; it does not select a default provider or set a priority order. A
+provider configured once is reused by every tool it supports (for example,
+Firecrawl serves search, fetch, and image search).
+
+When a tool runs, it checks all configured providers for that tool, picks one at
+random, and uses it. If that provider fails, it tries the other configured
+providers, then falls back to the keyless backends. When no provider is
+configured, the keyless backends run in parallel.
 
 Search backends are independent of the model provider. Anthropic, Codex/OpenAI
-shims, NVIDIA NIM and every other model backend run the same provider chain.
+shims, NVIDIA NIM and every other model backend use the same selection logic.
 
 ## Supported Providers
 
-| Provider | Configuration | Auth | Images | Videos |
-|---|---|---|---|---|
-| Firecrawl | `/web-tools` → Firecrawl, or `FIRECRAWL_API_KEY` / `FIRECRAWL_API_URL` | `Authorization: Bearer` | yes | — |
-| Tavily | `/web-tools` → Tavily, or `TAVILY_API_KEY` | `Authorization: Bearer` | yes | — |
-| Exa | `/web-tools` → Exa, or `EXA_API_KEY` | `x-api-key` | — | — |
-| You.com | `/web-tools` → You.com, or `YOU_API_KEY` | `X-API-Key` | — | — |
-| Jina | `/web-tools` → Jina, or `JINA_API_KEY` | `Authorization: Bearer` | — | — |
-| Brave | `/web-tools` → Brave, or `BRAVE_API_KEY` | `X-Subscription-Token` | yes | yes |
-| Bing | `/web-tools` → Bing, or `BING_API_KEY` | `Ocp-Apim-Subscription-Key` | yes | yes |
-| Mojeek | `/web-tools` → Mojeek, or `MOJEEK_API_KEY` | `api_key` query parameter | — | — |
-| Linkup | `/web-tools` → Linkup, or `LINKUP_API_KEY` | `Authorization: Bearer` | — | — |
-| Custom | `/web-tools` → Custom, or `WEB_SEARCH_API` / `WEB_PROVIDER` | configurable | — | — |
-| DuckDuckGo | none — keyless | — | yes | yes |
-| Bing (keyless) | none — keyless | — | yes | yes |
+| Provider | Configuration | Auth | Fetch | Images | Videos |
+|---|---|---|---|---|---|
+| Firecrawl | `/web-tools` → Firecrawl, or `FIRECRAWL_API_KEY` / `FIRECRAWL_API_URL` | `Authorization: Bearer` | yes | yes | — |
+| Tavily | `/web-tools` → Tavily, or `TAVILY_API_KEY` | `Authorization: Bearer` | yes | yes | — |
+| Exa | `/web-tools` → Exa, or `EXA_API_KEY` | `x-api-key` | yes | — | — |
+| You.com | `/web-tools` → You.com, or `YOU_API_KEY` | `X-API-Key` | — | — | — |
+| Jina | `/web-tools` → Jina, or `JINA_API_KEY` | `Authorization: Bearer` | yes | — | — |
+| Brave | `/web-tools` → Brave, or `BRAVE_API_KEY` | `X-Subscription-Token` | — | yes | yes |
+| Bing | `/web-tools` → Bing, or `BING_API_KEY` | `Ocp-Apim-Subscription-Key` | — | yes | yes |
+| Mojeek | `/web-tools` → Mojeek, or `MOJEEK_API_KEY` | `api_key` query parameter | — | — | — |
+| Linkup | `/web-tools` → Linkup, or `LINKUP_API_KEY` | `Authorization: Bearer` | yes | — | — |
+| Custom | `/web-tools` → Custom, or `WEB_SEARCH_API` / `WEB_PROVIDER` | configurable | — | — | — |
+
+Keyless backends (DuckDuckGo, Bing HTML, Openverse, YouTube, and direct HTTP
+fetch) are not shown in `/web-tools` because they need no configuration.
 
 Values configured in `/web-tools` are stored in the user settings file and take
 precedence over the matching environment variable.
@@ -31,9 +41,11 @@ precedence over the matching environment variable.
 Every keyed provider is optional. A provider with no key is skipped, never an
 error, so the panel and the env vars can hold any subset of keys.
 
-`YOU_API_BASE_URL`, `JINA_API_BASE_URL`, `MOJEEK_API_BASE_URL`,
-`LINKUP_API_BASE_URL`, `BRAVE_API_BASE_URL` and `BING_API_BASE_URL` point the
-matching provider at a gateway or proxy; the hosted APIs are the defaults.
+Base URLs can be set in `/web-tools` or with `EXA_API_BASE_URL`,
+`YOU_API_BASE_URL`, `JINA_API_BASE_URL`, `JINA_READER_BASE_URL`,
+`MOJEEK_API_BASE_URL`, `LINKUP_API_BASE_URL`, `BRAVE_API_BASE_URL`,
+`BING_API_BASE_URL`, `TAVILY_API_URL`, and `FIRECRAWL_API_URL`. The hosted APIs
+are the defaults.
 
 ### Jina response mode
 
@@ -59,46 +71,33 @@ provider instead of looking like an empty result set.
 
 ## Selection and fallback
 
-`/web-tools` → Search selects the backend. `WEB_SEARCH_PROVIDER` overrides it.
+`/web-tools` only stores provider configuration. It has no default-provider
+selector and no priority order.
+
+When a tool runs, it checks the configured providers for that tool and picks one
+at random. If that provider fails — rate limit, quota or billing problem,
+invalid API key, timeout — the remaining configured providers are tried, then
+the keyless backends. If no provider is configured, the keyless backends run in
+parallel.
+
+`WEB_SEARCH_PROVIDER` is an optional environment override for debugging or
+scripting. It is not set by `/web-tools`.
 
 | Mode | Behavior |
 |---|---|
-| `auto` (default) | Every configured provider in priority order, then the keyless backends |
+| `auto` (default) | One configured provider at random, then the rest, then keyless |
 | `firecrawl` / `tavily` / `exa` / `you` / `jina` / `brave` / `bing` / `mojeek` / `linkup` | That provider, then DuckDuckGo, then Bing (keyless) |
 | `custom` | Your own endpoint, then DuckDuckGo, then Bing (keyless) |
 | `ddg` | DuckDuckGo only |
 | `bing-html` | Bing's result page only |
 
-Auto-mode priority:
-
-```
-firecrawl → tavily → exa → you → jina → brave → bing → mojeek → linkup
-  → duckduckgo → bing-html
-```
-
-Reorder the keyed providers with `Shift + ↑/↓` in `/web-tools` → Search. The new
-order is saved immediately as `webSearchOrder` in the user settings file and
-applies to `auto` mode only — an explicitly selected provider always runs first.
-Providers without a key are skipped in place, so the order only decides which
-configured provider is tried first. Unknown names in a saved order are dropped,
-and providers added in a later release are appended, so an old settings file
-never hides a new backend.
-
-A custom endpoint is never part of `auto` mode: an arbitrary URL is chosen
-explicitly, not picked up because a key happens to be set.
-
-Fallback is automatic. When a configured provider fails — rate limit, quota or
-billing problem, invalid API key, timeout — the next provider in the chain is
-tried. If the final result came from a fallback, the tool result starts with a
-notice naming the provider that failed and the one that answered, e.g.
+If the final result came from a fallback, the tool result starts with a notice
+naming the provider that failed and the one that answered, e.g.
 
 ```
 tavily hit its limit or has a billing problem: Tavily search error 429: ...
 Fell back to duckduckgo.
 ```
-
-A selected provider with no API key configured is skipped with a notice telling
-the user to set its key in `/web-tools`; the keyless backends answer the search.
 
 ## Keyless backends
 
@@ -192,34 +191,38 @@ opt-in is explicit, so it is treated as an operator decision rather than a bug.
 
 ## Image and video search
 
-`ImageSearch` and `VideoSearch` fan out to every backend for that kind at once
-and merge the answers round-robin, so a blocked backend cannot empty the result
-set. The keyed image/video APIs join the same fan-out as soon as their key is
-configured — no separate setting, and no preference over the keyless backends.
+`ImageSearch` and `VideoSearch` use the same rule as web search: pick one
+configured provider at random, try the rest on failure, and use the keyless
+backends in parallel only when no provider is configured (or all configured
+providers fail).
 
-| Tool | Backends queried in parallel |
-|---|---|
-| `ImageSearch` | DuckDuckGo, Bing, Openverse, plus Firecrawl, Tavily, Brave and Bing image APIs when configured |
-| `VideoSearch` | DuckDuckGo, Bing, YouTube, plus the Brave and Bing video APIs when configured |
+| Tool | Configured providers | Keyless fallback (parallel) |
+|---|---|---|
+| `ImageSearch` | Firecrawl, Tavily, Brave, Bing | DuckDuckGo, Bing, Openverse |
+| `VideoSearch` | Brave, Bing | DuckDuckGo, Bing, YouTube |
 
-Exa has no image or video endpoint, so it only serves web search. Tavily's image
-results are bare image URLs with no page URL, so those hits are keyed by the
-image itself and carry no size.
+Exa has no image or video endpoint, so it only serves web search and fetch.
+Tavily's image results are bare image URLs with no page URL, so those hits are
+keyed by the image itself and carry no size.
 
 Hits are de-duplicated by URL/image URL, ranked, and the duration filter is
 applied to every backend's hits. Each hit names the backend that returned it.
-Backend failures are reported in the result (`Provider errors: …`) without
-discarding the hits the other backends returned. Results are cached for five
-minutes.
+Backend failures are reported in the result (`Provider errors: …`). Results are
+cached for five minutes.
 
 ## Web Fetch
 
-`/web-tools` → Fetch configures `WebFetchTool`:
+`/web-tools` → Fetch configures `WebFetchTool`. It picks one configured fetch
+provider at random, tries the rest on failure, then falls back to direct HTTP.
 
-| Backend | Behavior |
+| Provider | Endpoint |
 |---|---|
-| Tavily Extract (default) | Uses Tavily `/extract` when a Tavily key is configured, then Firecrawl if configured, then direct HTTP |
-| HTTP Direct | Fetches the URL directly (timeout from `/web-tools`, default 60s) |
+| Firecrawl | `POST /v2/scrape` |
+| Tavily | `POST /extract` |
+| Exa | `POST /contents` |
+| Jina | `GET r.jina.ai/<url>` |
+| Linkup | `POST /v1/fetch` |
+| Direct HTTP (keyless) | Fetches the URL directly (timeout default 60s) |
 
 Direct HTTP converts the page to markdown and drops `<script>`, `<style>`,
 `<noscript>`, `<template>`, `<svg>`, `<iframe>` and `<head>` payloads first, so
@@ -264,19 +267,16 @@ export WEB_CUSTOM_ALLOW_ARBITRARY_HEADERS=false
 export WEB_CUSTOM_MAX_BODY_KB=300
 ```
 
-Provider endpoints (Tavily base URL, Firecrawl API URL) and the custom endpoint
-are configured in `/web-tools`.
+Provider base URLs and the custom endpoint are configured in `/web-tools`.
 
 ## Adding a provider
 
 1. Add `src/tools/WebSearchTool/providers/<name>.ts` implementing
    `SearchProvider` (`types.ts`).
-2. Register it in `API_PROVIDERS` (or `EXPLICIT_ONLY_PROVIDERS` for a provider
-   that must not join auto mode), `PROVIDER_BY_NAME` and the `ProviderMode`
-   union in `providers/index.ts`, then add its name to
-   `DEFAULT_WEB_SEARCH_ORDER` in `src/tools/webToolsConfig.ts`.
-3. Add its key getter to `src/tools/webToolsConfig.ts`.
-4. Add it to the `/web-tools` search list in
-   `src/commands/web-tools/web-tools.tsx`.
+2. Register it in `API_PROVIDERS` and `PROVIDER_BY_NAME` in
+   `providers/index.ts`.
+3. Add its key and base URL getters to `src/tools/webToolsConfig.ts`.
+4. Add its entry and fields to `src/tools/webToolsProviders.ts`.
+5. If it supports fetch, add it to `src/tools/WebFetchTool/providers.ts`.
 
 Providers must apply `applyDomainFilters` and honor `getMaxResults(input)`.
