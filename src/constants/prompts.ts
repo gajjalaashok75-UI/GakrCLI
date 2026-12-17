@@ -280,22 +280,15 @@ function getWebToolsGuidance(enabledTools: Set<string>): string | null {
   const hasBrowser = enabledTools.has('WebBrowser')
   if (!hasSearch && !hasFetch && !hasBrowser) return null
 
-  const parts: string[] = []
-  if (hasSearch || hasFetch) {
-    const searchPart = hasSearch
-      ? `use ${WEB_SEARCH_TOOL_NAME} to find sources — one call returns multiple ranked results`
+  const lookup = hasSearch
+    ? `${WEB_SEARCH_TOOL_NAME} for discovery (one call returns many results)${hasFetch ? ` and ${WEB_FETCH_TOOL_NAME} for a specific URL` : ''}`
+    : hasFetch
+      ? `${WEB_FETCH_TOOL_NAME} for a specific URL`
       : null
-    const fetchPart = hasFetch ? `use ${WEB_FETCH_TOOL_NAME} to read a specific URL` : null
-    parts.push(
-      `For web information, news, current events, docs, and page lookups, ${[searchPart, fetchPart].filter(Boolean).join(' and ')}.`,
-    )
-  }
-  if (hasBrowser) {
-    parts.push(
-      'Use WebBrowser only for interactive browser work — logging in, filling forms, clicking through pages, JavaScript-heavy flows, screenshots, downloads, or automation. Do not use WebBrowser for simple search or page-reading tasks; it is slower and takes many round trips.',
-    )
-  }
-  return parts.join(' ')
+  const browser = hasBrowser
+    ? ' Use WebBrowser only for interactive browser work such as logins, forms, clicks, screenshots, or automation, not for simple lookups.'
+    : ''
+  return lookup ? `For web lookups, use ${lookup}.${browser}` : browser.trim()
 }
 
 function getUsingYourToolsSection(enabledTools: Set<string>): string {

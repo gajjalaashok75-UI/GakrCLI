@@ -7,8 +7,6 @@ export const DESCRIPTION = `
 - With a prompt: processes the content with the prompt using a small, fast model and returns the model's response
 - Without a prompt: returns the fetched page content directly (no model call), including its text, tables, links, and code blocks
 - Use this tool when you need to retrieve and analyze web content, or to read a whole page
-- To find sources for news, current events, or facts, use WebSearch first; one call returns multiple results. Then use WebFetch to read a URL from those results
-- Use WebBrowser only for interactive browser tasks (logging in, filling forms, clicking through pages, screenshots, downloads, automation) or when a page needs JavaScript interaction that WebFetch cannot handle — not for simple search or page reading
 
 Usage notes:
   - IMPORTANT: If an MCP-provided web fetch tool is available, prefer using that tool instead of this one, as it may have fewer restrictions.

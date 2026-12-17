@@ -10,16 +10,13 @@ export function getWebSearchPrompt(): string {
 - Returns search result information formatted as search result blocks, including links as markdown hyperlinks
 - Use this tool for accessing information beyond GakrCLI's knowledge cutoff
 - Searches are performed automatically within a single API call
-- One call returns multiple ranked results (title, URL, snippet). Use that single call first; do not repeat the same search or start a browser session for a simple lookup
+- One call returns multiple ranked results (title, URL, snippet); use it before repeating a search
 
 When to use:
   - Current events, news, facts, prices, and documentation lookups
-  - Any question that needs sources or information newer than the knowledge cutoff
-  - Follow up with WebFetch on a specific result URL when you need the full page content
-
-When NOT to use:
-  - Do NOT use WebBrowser for simple web searches or page reads. WebBrowser is for interactive tasks (logging in, filling forms, clicking through pages, screenshots, downloads, automation) and takes many round trips. Use WebSearch/WebFetch for information first
-  - For image results use ImageSearch when available; for video results use VideoSearch when available
+  - Questions needing sources or information newer than the knowledge cutoff
+  - Follow up on a result URL with WebFetch when full page content is needed
+  - For image or video requests, use ImageSearch or VideoSearch when available
 
 CRITICAL REQUIREMENT - You MUST follow this:
   - After answering the user's question, you MUST include a "Sources:" section at the end of your response
