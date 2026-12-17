@@ -39,6 +39,7 @@ describe('planUpdate', () => {
     thirdPartyBlocked: false,
     packageManager: 'unknown' as PackageManager,
     localInstallExists: false,
+    nativeDistributionAvailable: true,
   }
 
   test('third-party build is blocked regardless of installation type', () => {
@@ -73,6 +74,16 @@ describe('planUpdate', () => {
     expect(planUpdate({ ...base, installationType: 'native' })).toEqual({
       action: 'native',
     })
+  })
+
+  test('native install routes to npm for npm-only builds', () => {
+    expect(
+      planUpdate({
+        ...base,
+        installationType: 'native',
+        nativeDistributionAvailable: false,
+      }),
+    ).toEqual({ action: 'npm', method: 'global' })
   })
 
   test('npm-local and npm-global route to their npm method', () => {
@@ -136,6 +147,8 @@ describe('resolveUpdateStrategy', () => {
           calls.localInstall++
           return true
         }),
+      hasNativeDistribution:
+        overrides.hasNativeDistribution ?? (() => true),
     }
     return { deps, calls }
   }
@@ -177,5 +190,16 @@ describe('resolveUpdateStrategy', () => {
     })
     expect(calls.packageManager).toBe(0)
     expect(calls.localInstall).toBe(0)
+  })
+
+  test('routes a native install to npm when native distribution is unavailable', async () => {
+    const { deps } = makeDeps({
+      installationType: 'native',
+      hasNativeDistribution: () => false,
+    })
+    expect(await resolveUpdateStrategy(deps)).toEqual({
+      action: 'npm',
+      method: 'global',
+    })
   })
 })

@@ -46,6 +46,14 @@ gakrcli
 
 Requires Node.js 22 or newer.
 
+**Update-lock recovery:** Global updates use `.update.lock` in the GakrCLI
+configuration directory (`GAKR_CONFIG_DIR`, or `~/.gakrcli`). Existing locks are
+never removed automatically, even when old, to avoid overlapping package-manager
+installations. If an update was interrupted, first confirm that all GakrCLI
+update processes and their package-manager children have stopped; then remove
+only `.update.lock` from that directory and retry `gakrcli update`. Do not remove
+the lock while an update is running.
+
 ### Install from the repo
 
 ```bash

@@ -104,7 +104,7 @@ or session-adjacent behavior.
 | Concurrent session registry | `<configHome>/sessions/<pid>.json` | PID-named files with `{ pid, sessionId, cwd, startedAt, kind, entrypoint?, messagingSocketPath?, name?, logPath?, agent?, bridgeSessionId?, status?, waitingFor?, updatedAt? }` | Removed on cleanup; stale PID files swept where process liveness can be checked. |
 | Simple session persistence | `<configHome>/sessions/<sessionId>.json` | Secondary session JSON from `sessionPersistence.ts` | Same directory as PID registry; distinguish by filename shape. |
 | Computer-use lock | `<configHome>/computer-use.lock` | `{ sessionId: string; pid: number; acquiredAt: number }` | Atomic `wx` lock; stale PID recovery; released by cleanup. |
-| Auto-updater lock | `<configHome>/.update.lock` | Plain PID string | 5 minute stale timeout; prevents concurrent updates. |
+| Auto-updater lock | `<configHome>/.update.lock` | Plain PID string | Created exclusively; existing locks are never reclaimed automatically. Remove it manually only after confirming no update is running. |
 
 Source files: `src/bridge/bridgePointer.ts`,
 `src/bridge/inboundAttachments.ts`, `src/utils/sessionEnvironment.ts`,
