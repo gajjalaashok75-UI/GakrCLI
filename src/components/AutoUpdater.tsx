@@ -4,11 +4,13 @@ import { type AnalyticsMetadata_I_VERIFIED_THIS_IS_NOT_CODE_OR_FILEPATHS, logEve
 import { useInterval } from 'usehooks-ts';
 import { useUpdateNotification } from '../hooks/useUpdateNotification.js';
 import { Box, Text } from '../ink.js';
-import { type AutoUpdaterResult, getLatestVersion, getMaxVersion, type InstallStatus, installGlobalPackage, shouldSkipVersion } from '../utils/autoUpdater.js';
+import { type AutoUpdaterResult, getLatestVersion, getMaxVersion, type InstallStatus, installGlobalPackage, shouldSkipVersion, UPDATE_RECOVERY_MESSAGE } from '../utils/autoUpdater.js';
+import { getAutoUpdaterNpmMethod, shouldRemoveInstalledSymlinkForNpmUpdate } from '../utils/autoUpdaterRouting.js';
 import { getGlobalConfig, isAutoUpdaterDisabled } from '../utils/config.js';
 import { logForDebugging } from '../utils/debug.js';
 import { getCurrentInstallationType } from '../utils/doctorDiagnostic.js';
 import { installOrUpdateGakrCLIPackage, localInstallationExists } from '../utils/localInstaller.js';
+import { hasNativeDistribution } from '../utils/nativeDistribution.js';
 import { removeInstalledSymlink } from '../utils/nativeInstaller/index.js';
 import { gt, gte } from '../utils/semver.js';
 import { getInitialSettings } from '../utils/settings/settings.js';
@@ -61,8 +63,11 @@ export function AutoUpdater({
 
     const currentVersion = MACRO.VERSION;
     const channel = getInitialSettings()?.autoUpdatesChannel ?? 'latest';
+    if (isAutoUpdaterDisabled()) {
+      logForDebugging('AutoUpdater: Auto-updater disabled, skipping check');
+      return;
+    }
     let latestVersion = await getLatestVersion(channel);
-    const isDisabled = isAutoUpdaterDisabled();
 
     // Check if max version is set (server-side kill switch for auto-updates)
     const maxVersion = await getMaxVersion();
@@ -84,7 +89,6 @@ export function AutoUpdater({
 
     // Check if update needed and perform update
     if (
-      !isDisabled &&
       currentVersion &&
       latestVersion &&
       !gte(currentVersion, latestVersion) &&
@@ -96,7 +100,13 @@ export function AutoUpdater({
         // Remove native installer symlink since we're using JS-based updates
         // But only if user hasn't migrated to native installation
         const config = getGlobalConfig();
-        if (config.installMethod !== 'native') {
+        const nativeDistributionAvailable = hasNativeDistribution();
+        if (
+          shouldRemoveInstalledSymlinkForNpmUpdate(
+            config.installMethod,
+            nativeDistributionAvailable,
+          )
+        ) {
           await removeInstalledSymlink();
         }
 
@@ -111,19 +121,19 @@ export function AutoUpdater({
           return;
         }
 
-        // Choose the appropriate update method based on what's actually running
         let installStatus: InstallStatus;
-        let updateMethod: 'local' | 'global';
-
-        if (installationType === 'npm-local') {
+        const updateMethod = getAutoUpdaterNpmMethod(
+          installationType,
+          config.installMethod,
+          nativeDistributionAvailable,
+        );
+        if (updateMethod === 'local') {
           // Use local update for local installations
           logForDebugging('AutoUpdater: Using local update method');
-          updateMethod = 'local';
           installStatus = await installOrUpdateGakrCLIPackage(channel);
-        } else if (installationType === 'npm-global') {
+        } else if (updateMethod === 'global') {
           // Use global update for global installations
           logForDebugging('AutoUpdater: Using global update method');
-          updateMethod = 'global';
           installStatus = await installGlobalPackage(latestVersion);
         } else if (installationType === 'native') {
           // This shouldn't happen - native should use NativeAutoUpdater
@@ -131,16 +141,9 @@ export function AutoUpdater({
           onChangeIsUpdating(false);
           return;
         } else {
-          // Fallback to config-based detection for unknown types
-          logForDebugging(`AutoUpdater: Unknown installation type, falling back to config`);
-          const isMigrated = config.installMethod === 'local';
-          updateMethod = isMigrated ? 'local' : 'global';
-
-          if (isMigrated) {
-            installStatus = await installOrUpdateGakrCLIPackage(channel);
-          } else {
-            installStatus = await installGlobalPackage(latestVersion);
-          }
+          logForDebugging(`AutoUpdater: Cannot auto-update ${installationType} build`);
+          onChangeIsUpdating(false);
+          return;
         }
 
         onChangeIsUpdating(false);
@@ -223,13 +226,16 @@ export function AutoUpdater({
           </Text>
         )
       )}
+      {autoUpdaterResult?.status === 'termination_uncertain' && (
+        <Text color="error" wrap="truncate">{UPDATE_RECOVERY_MESSAGE}</Text>
+      )}
       {(autoUpdaterResult?.status === 'install_failed' || autoUpdaterResult?.status === 'no_permissions') && (
         <Text color="error" wrap="truncate">
           ✗ Auto-update failed &middot; Try <Text bold>gakrcli doctor</Text> or{' '}
           <Text bold>
             {hasLocalInstall
               ? `cd ~/.gakrcli/local && npm update ${MACRO.PACKAGE_URL}`
-              : `npm i -g ${MACRO.PACKAGE_URL}`}
+              : `npm i -g ${MACRO.PACKAGE_URL}@latest`}
           </Text>
         </Text>
       )}

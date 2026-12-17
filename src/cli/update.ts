@@ -1,15 +1,18 @@
 import chalk from 'chalk'
-import { getAPIProvider } from 'src/utils/model/providers.js'
 import { logEvent } from 'src/services/analytics/index.js'
 import {
   getLatestVersion,
   type InstallStatus,
   installGlobalPackage,
+  UPDATE_RECOVERY_GUIDANCE,
+  UPDATE_RECOVERY_MESSAGE,
 } from 'src/utils/autoUpdater.js'
+import { shouldRemoveInstalledSymlinkForNpmUpdate } from 'src/utils/autoUpdaterRouting.js'
 import { regenerateCompletionCache } from 'src/utils/completionCache.js'
 import {
   getGlobalConfig,
   type InstallMethod,
+  type ReleaseChannel,
   saveGlobalConfig,
 } from 'src/utils/config.js'
 import { logForDebugging } from 'src/utils/debug.js'
@@ -23,11 +26,22 @@ import {
   installLatest as installLatestNative,
   removeInstalledSymlink,
 } from 'src/utils/nativeInstaller/index.js'
-import { getPackageManager } from 'src/utils/nativeInstaller/packageManagers.js'
+import {
+  getPackageManager,
+  type PackageManager,
+} from 'src/utils/nativeInstaller/packageManagers.js'
+import {
+  getPackageManagerUpdateGuidance,
+  type PackageManagerUpdateGuidance,
+} from 'src/utils/packageManagerUpdateGuidance.js'
 import { writeToStdout } from 'src/utils/process.js'
 import { gte } from 'src/utils/semver.js'
 import { getInitialSettings } from 'src/utils/settings/settings.js'
 import { hasNativeDistribution } from 'src/utils/nativeDistribution.js'
+import {
+  isThirdPartyBuildBlocked,
+  planUpdate,
+} from 'src/utils/updateStrategy.js'
 
 export function getGlobalUpdateFailureHint(
   nativeDistributionAvailable: boolean = hasNativeDistribution(),
@@ -37,16 +51,49 @@ export function getGlobalUpdateFailureHint(
     : `Or update manually with:\n  npm install -g ${MACRO.PACKAGE_URL}@latest\n`
 }
 
+export async function writePackageManagerUpdateGuidance(
+  manager: PackageManager,
+  channel: ReleaseChannel,
+  deps: {
+    displayVersion?: string
+    getGuidance?: (manager: PackageManager) => PackageManagerUpdateGuidance
+    getLatestVersion?: (channel: ReleaseChannel) => Promise<string | null>
+    write?: (value: string) => void
+    bold?: (value: string) => string
+  } = {},
+): Promise<void> {
+  const guidance = (deps.getGuidance ?? getPackageManagerUpdateGuidance)(manager)
+  const displayVersion = deps.displayVersion ?? MACRO.DISPLAY_VERSION
+  const write = deps.write ?? writeToStdout
+  const bold = deps.bold ?? chalk.bold
+
+  write('\n')
+  write(`${guidance.message}\n`)
+
+  if (!guidance.managerName) {
+    return
+  }
+
+  const latest = await (deps.getLatestVersion ?? getLatestVersion)(channel)
+  if (latest && !gte(displayVersion, latest)) {
+    write(`Update available: ${displayVersion} → ${latest}\n`)
+    if (guidance.command) {
+      write('\n')
+      write('To update, run:\n')
+      write(bold(`  ${guidance.command}`) + '\n')
+    }
+  } else {
+    write('GakrCLI is up to date!\n')
+  }
+}
+
 export async function update() {
   // Block updates for third-party providers using upstream Anthropic builds.
   // The update mechanism downloads from the first-party distribution bucket,
   // which would silently replace the GakrCLI build with the upstream
   // GakrCLI Code binary. However, builds with a custom PACKAGE_URL (like
   // GakrCLI's @gakr-gakr/gakrcli) are safe to self-update.
-  if (
-    getAPIProvider() !== 'firstParty' &&
-    MACRO.PACKAGE_URL === '@anthropic-ai/gakrcli-code'
-  ) {
+  if (isThirdPartyBuildBlocked()) {
     writeToStdout(
       chalk.yellow(
         `Auto-update is not available for third-party provider builds.\n`,
@@ -154,51 +201,7 @@ export async function update() {
   // Check if running from a package manager
   if (diagnostic.installationType === 'package-manager') {
     const packageManager = await getPackageManager()
-    writeToStdout('\n')
-
-    if (packageManager === 'homebrew') {
-      writeToStdout('GakrCLI is managed by Homebrew.\n')
-      const latest = await getLatestVersion(channel)
-      if (latest && !gte(MACRO.DISPLAY_VERSION, latest)) {
-        writeToStdout(`Update available: ${MACRO.DISPLAY_VERSION} → ${latest}\n`)
-        writeToStdout('\n')
-        writeToStdout('To update, run:\n')
-        writeToStdout(chalk.bold('  brew upgrade gakrcli-code') + '\n')
-      } else {
-        writeToStdout('GakrCLI is up to date!\n')
-      }
-    } else if (packageManager === 'winget') {
-      writeToStdout('GakrCLI is managed by winget.\n')
-      const latest = await getLatestVersion(channel)
-      if (latest && !gte(MACRO.DISPLAY_VERSION, latest)) {
-        writeToStdout(`Update available: ${MACRO.DISPLAY_VERSION} → ${latest}\n`)
-        writeToStdout('\n')
-        writeToStdout('To update, run:\n')
-        writeToStdout(
-          chalk.bold('  winget upgrade Anthropic.GakrCLICode') + '\n',
-        )
-      } else {
-        writeToStdout('GakrCLI is up to date!\n')
-      }
-    } else if (packageManager === 'apk') {
-      writeToStdout('GakrCLI is managed by apk.\n')
-      const latest = await getLatestVersion(channel)
-      if (latest && !gte(MACRO.DISPLAY_VERSION, latest)) {
-        writeToStdout(`Update available: ${MACRO.DISPLAY_VERSION} → ${latest}\n`)
-        writeToStdout('\n')
-        writeToStdout('To update, run:\n')
-        writeToStdout(chalk.bold('  apk upgrade gakrcli-code') + '\n')
-      } else {
-        writeToStdout('GakrCLI is up to date!\n')
-      }
-    } else {
-      // pacman, deb, and rpm don't get specific commands because they each have
-      // multiple frontends (pacman: yay/paru/makepkg, deb: apt/apt-get/aptitude/nala,
-      // rpm: dnf/yum/zypper)
-      writeToStdout('GakrCLI is managed by a package manager.\n')
-      writeToStdout('Please use your package manager to update.\n')
-    }
-
+    await writePackageManagerUpdateGuidance(packageManager, channel)
     await gracefulShutdown(0)
   }
 
@@ -247,8 +250,15 @@ export async function update() {
     }
   }
 
-  // Handle native installation updates first
-  if (diagnostic.installationType === 'native') {
+  const nativeDistributionAvailable = hasNativeDistribution()
+
+  // Handle native installation updates first. npm-only builds fall through to
+  // the npm update path even when the running binary looks native — they have
+  // no native distribution to update from.
+  if (
+    diagnostic.installationType === 'native' &&
+    nativeDistributionAvailable
+  ) {
     logForDebugging(
       'update: Detected native installation, using native updater',
     )
@@ -297,7 +307,12 @@ export async function update() {
   // Fallback to existing JS/npm-based update logic
   // Remove native installer symlink since we're not using native installation
   // But only if user hasn't migrated to native installation
-  if (config.installMethod !== 'native') {
+  if (
+    shouldRemoveInstalledSymlinkForNpmUpdate(
+      config.installMethod,
+      nativeDistributionAvailable,
+    )
+  ) {
     await removeInstalledSymlink()
   }
 
@@ -359,33 +374,33 @@ export async function update() {
   let useLocalUpdate = false
   let updateMethodName = ''
 
-  switch (diagnostic.installationType) {
-    case 'npm-local':
-      useLocalUpdate = true
-      updateMethodName = 'local'
-      break
-    case 'npm-global':
-      useLocalUpdate = false
-      updateMethodName = 'global'
-      break
-    case 'unknown': {
-      // Fallback to detection if we can't determine installation type
-      const isLocal = await localInstallationExists()
-      useLocalUpdate = isLocal
-      updateMethodName = isLocal ? 'local' : 'global'
+  const strategy = planUpdate({
+    thirdPartyBlocked: false,
+    installationType: diagnostic.installationType,
+    nativeDistributionAvailable,
+    packageManager: 'unknown',
+    localInstallExists:
+      diagnostic.installationType === 'unknown'
+        ? await localInstallationExists()
+        : false,
+  })
+
+  if (strategy.action === 'npm') {
+    useLocalUpdate = strategy.method === 'local'
+    updateMethodName = strategy.method
+    if (diagnostic.installationType === 'unknown') {
       writeToStdout(
         chalk.yellow('Warning: Could not determine installation type') + '\n',
       )
       writeToStdout(
         `Attempting ${updateMethodName} update based on file detection...\n`,
       )
-      break
     }
-    default:
-      process.stderr.write(
-        `Error: Cannot update ${diagnostic.installationType} installation\n`,
-      )
-      await gracefulShutdown(1)
+  } else {
+    process.stderr.write(
+      `Error: Cannot update ${diagnostic.installationType} installation\n`,
+    )
+    await gracefulShutdown(1)
   }
 
   writeToStdout(`Using ${updateMethodName} installation update method...\n`)
@@ -402,7 +417,7 @@ export async function update() {
     status = await installOrUpdateGakrCLIPackage(channel)
   } else {
     logForDebugging('update: Calling installGlobalPackage() for global update')
-    status = await installGlobalPackage()
+    status = await installGlobalPackage(latestVersion)
   }
 
   logForDebugging(`update: Installation status: ${status}`)
@@ -428,9 +443,13 @@ export async function update() {
       } else {
         process.stderr.write('Try running with sudo or fix npm permissions\n')
         process.stderr.write(
-          'Or consider using native installation with: gakrcli install\n',
+          getGlobalUpdateFailureHint(nativeDistributionAvailable),
         )
       }
+      await gracefulShutdown(1)
+      break
+    case 'termination_uncertain':
+      process.stderr.write(`Error: ${UPDATE_RECOVERY_MESSAGE}\n`)
       await gracefulShutdown(1)
       break
     case 'install_failed':
@@ -442,16 +461,14 @@ export async function update() {
         )
       } else {
         process.stderr.write(
-          'Or consider using native installation with: gakrcli install\n',
+          getGlobalUpdateFailureHint(nativeDistributionAvailable),
         )
       }
       await gracefulShutdown(1)
       break
     case 'in_progress':
-      process.stderr.write(
-        'Error: Another instance is currently performing an update\n',
-      )
-      process.stderr.write('Please wait and try again later\n')
+      process.stderr.write('Error: Could not acquire the update lock\n')
+      process.stderr.write(`${UPDATE_RECOVERY_GUIDANCE}\n`)
       await gracefulShutdown(1)
       break
   }
