@@ -13,7 +13,6 @@ import { renderModelSetting } from '../../utils/model/model.js';
 import { OffscreenFreeze } from '../OffscreenFreeze.js';
 import { AnimatedClawd } from './AnimatedClawd.js';
 import { Clawd } from './Clawd.js';
-import { GuestPassesUpsell, incrementGuestPassesSeenCount, useShowGuestPassesUpsell } from './GuestPassesUpsell.js';
 import {
   incrementOverageCreditUpsellSeenCount,
   OverageCreditUpsell,
@@ -30,20 +29,13 @@ export function CondensedLogo(): ReactNode {
 
   // Prefer AppState.agent (set from --agent CLI flag) over settings
   const agentName = agent ?? agentNameFromSettings;
-  const showGuestPassesUpsell = useShowGuestPassesUpsell();
   const showOverageCreditUpsell = useShowOverageCreditUpsell();
 
   useEffect(() => {
-    if (showGuestPassesUpsell) {
-      incrementGuestPassesSeenCount();
-    }
-  }, [showGuestPassesUpsell]);
-
-  useEffect(() => {
-    if (showOverageCreditUpsell && !showGuestPassesUpsell) {
+    if (showOverageCreditUpsell) {
       incrementOverageCreditUpsellSeenCount();
     }
-  }, [showOverageCreditUpsell, showGuestPassesUpsell]);
+  }, [showOverageCreditUpsell]);
 
   // Calculate available width for text content
   // Account for: condensed clawd width (11 chars) + gap (2) + padding (2) = 15 chars
@@ -93,8 +85,7 @@ export function CondensedLogo(): ReactNode {
             </Text>
           )}
           <Text dimColor>{agentName ? `@${agentName} · ${truncatedCwd}` : truncatedCwd}</Text>
-          {showGuestPassesUpsell && <GuestPassesUpsell />}
-          {!showGuestPassesUpsell && showOverageCreditUpsell && <OverageCreditUpsell maxWidth={textWidth} twoLine />}
+          {showOverageCreditUpsell && <OverageCreditUpsell maxWidth={textWidth} twoLine />}
         </Box>
       </Box>
     </OffscreenFreeze>

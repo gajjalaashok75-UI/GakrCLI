@@ -144,7 +144,6 @@ Command types: `local-jsx`×80, `text`×6, `prompt`×6, `local`×34
 | 112 | /sandbox | local-jsx | always | — | ✅ | Toggle bash command sandboxing (live status shown in description) |
 | 113 | /logout | local-jsx | runtime:!isUsing3PServices | runtime `!isUsing3PServices` | ✅ | Sign out from your Anthropic account |
 | 114 | /login | local-jsx | runtime:!isUsing3PServices | runtime `!isUsing3PServices` | ✅ | Switch Anthropic accounts |
-| 115 | /passes | local-jsx | always | — | ✅ | Share a free week of GakrCLI with friends and earn extra usage |
 | 116 | /peers | local | OFF (flag) | `UDS_INBOX`→false | ✅ | List connected GakrCLI peers |
 | 117 | /attach | local | OFF (flag) | `UDS_INBOX`→false | ✅ | Attach to a sub GakrCLI CLI instance via named pipe |
 | 118 | /detach | local | OFF (flag) | `UDS_INBOX`→false | ✅ | Detach from a sub CLI (or all connected subs) |

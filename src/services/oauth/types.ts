@@ -1,8 +1,7 @@
 // Stub — recreated type surface for the OAuth service (not included in
 // source snapshot). Pure types: no runtime exports, no import-time effects.
 // Shapes are derived from the consumers in client.ts, index.ts,
-// getOauthProfile.ts, utils/auth.ts, utils/config.ts, cli/handlers/auth.ts,
-// services/api/referral.ts, and components/Passes/Passes.tsx.
+// getOauthProfile.ts, utils/auth.ts, utils/config.ts, and cli/handlers/auth.ts.
 
 /**
  * GakrCLI subscription tier. Open string union: the canonical values are
@@ -93,39 +92,3 @@ export type UserRolesResponse = {
   organization_name: string
 }
 
-/** Referral campaign identifier (e.g. 'gakrcli_code_guest_pass'). */
-export type ReferralCampaign = 'gakrcli_code_guest_pass' | (string & {})
-
-/** Credit reward granted to the referrer when a referee subscribes. */
-export type ReferrerRewardInfo = {
-  /** ISO 4217 currency code (e.g. 'USD') */
-  currency: string
-  /** Amount in minor units (cents) */
-  amount_minor_units: number
-}
-
-export type ReferralCodeDetails = {
-  referral_link?: string
-  campaign?: ReferralCampaign
-  code?: string
-}
-
-/** Response from the referral eligibility endpoint (cached in config). */
-export type ReferralEligibilityResponse = {
-  eligible: boolean
-  campaign?: ReferralCampaign
-  referral_code_details?: ReferralCodeDetails | null
-  referrer_reward?: ReferrerRewardInfo | null
-  remaining_passes?: number | null
-}
-
-export type ReferralRedemption = {
-  redeemed_at?: string
-  redeemer_email?: string
-}
-
-/** Response from the referral redemptions endpoint. */
-export type ReferralRedemptionsResponse = {
-  redemptions?: ReferralRedemption[]
-  limit?: number
-}
