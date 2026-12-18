@@ -49,7 +49,7 @@ The PTY design inverts that: the extension allocates a real terminal and forward
 | `src/terminal/protocol.ts` | The message contract plus validators. Every message carries a `sessionId` so a stale webview cannot drive a newer session. |
 | `src/terminal/htmlGenerator.ts` | Generates the CSP nonce. |
 | `src/settings/cliExecutable.ts` | Parses the `gakrcliProcessWrapper` setting, which may be a full command (`node /path/cli.mjs`, `npx gakrcli`) rather than a bare path. |
-| `src/mcp/mcpIdeServer.ts` | Serves IDE tools (diagnostics, code execution) over localhost and writes the `~/.gakrcli/ide/*.json` lockfile the CLI discovers. |
+| `src/mcp/mcpIdeServer.ts` | Serves IDE tools (diagnostics, code execution) over localhost MCP SSE and writes the `~/.gakrcli/ide/<port>.lock` lockfile the CLI discovers. |
 | `webview/src/terminal/*` | The xterm.js surface: `TerminalApp`, keymap translation, theme sync. |
 
 ## Session lifetime

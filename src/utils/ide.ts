@@ -851,7 +851,7 @@ export function hasAccessToIDEExtensionDiffFeature(
 const EXTENSION_ID =
   process.env.USER_TYPE === 'ant'
     ? 'anthropic.gakrcli-code-internal'
-    : 'anthropic.gakrcli-code'
+    : 'gakr-gakr.gakrcli-vscode'
 
 export async function isIDEExtensionInstalled(
   ideType: IdeType,
@@ -895,7 +895,7 @@ async function installIDEExtension(ideType: IdeType): Promise<string | null> {
         await sleep(500)
         const result = await execFileNoThrowWithCwd(
           command,
-          ['--force', '--install-extension', 'anthropic.gakrcli-code'],
+          ['--force', '--install-extension', EXTENSION_ID],
           {
             env: getInstallationEnv(),
           },
@@ -945,7 +945,7 @@ async function getInstalledVSCodeExtensionVersion(
   const lines = stdout?.split('\n') || []
   for (const line of lines) {
     const [extensionId, version] = line.split('@')
-    if (extensionId === 'anthropic.gakrcli-code' && version) {
+    if (extensionId === EXTENSION_ID && version) {
       return version
     }
   }

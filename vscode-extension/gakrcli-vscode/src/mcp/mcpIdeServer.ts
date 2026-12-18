@@ -18,10 +18,26 @@ export function generateLockfile(
   return {
     pid,
     port,
-    token: crypto.randomBytes(32).toString('hex'),
-    workspaceFolder,
+    workspaceFolders: [workspaceFolder],
+    ideName: 'VS Code',
+    transport: 'sse',
+    runningInWindows: process.platform === 'win32',
+    authToken: crypto.randomBytes(32).toString('hex'),
     createdAt: new Date().toISOString(),
   };
+}
+
+function isLocalAddress(req: http.IncomingMessage): boolean {
+  const addr = req.socket.remoteAddress;
+  return addr === '127.0.0.1' || addr === '::1' || addr === '::ffff:127.0.0.1';
+}
+
+async function readRequestBody(req: http.IncomingMessage): Promise<string> {
+  const chunks: Buffer[] = [];
+  for await (const chunk of req) {
+    chunks.push(chunk as Buffer);
+  }
+  return Buffer.concat(chunks).toString('utf-8');
 }
 
 export function validateAuth(
@@ -55,6 +71,9 @@ export async function routeRequest(
           serverInfo: { name: 'gakrcli-ide', version: '0.2.5' },
         },
       };
+
+    case 'ping':
+      return { ...base, result: {} };
 
     case 'tools/list':
       return {
@@ -107,6 +126,7 @@ export class McpIdeServer implements vscode.Disposable {
   private token: string = '';
   private port: number = 0;
   private disposables: vscode.Disposable[] = [];
+  private sseSessions = new Map<string, http.ServerResponse>();
   private workspaceFolder: string;
 
   constructor(workspaceFolder: string) {
@@ -116,7 +136,7 @@ export class McpIdeServer implements vscode.Disposable {
   /** Start the server on a random localhost port */
   async start(): Promise<{ port: number; token: string }> {
     const lockfile = generateLockfile(process.pid, 0, this.workspaceFolder);
-    this.token = lockfile.token;
+    this.token = lockfile.authToken;
 
     const handlers: ToolHandlers = {
       getDiagnostics: this.handleGetDiagnostics.bind(this),
@@ -125,34 +145,77 @@ export class McpIdeServer implements vscode.Disposable {
 
     this.server = http.createServer(async (req, res) => {
       // Only accept localhost connections
-      if (req.socket.remoteAddress !== '127.0.0.1' && req.socket.remoteAddress !== '::1') {
+      if (!isLocalAddress(req)) {
         res.writeHead(403);
         res.end('Forbidden');
         return;
       }
 
-      // Validate auth token
+      const url = new URL(req.url ?? '/', 'http://localhost');
+
+      // MCP SSE transport used by the CLI (no auth header on this path).
+      if (req.method === 'GET' && url.pathname === '/sse') {
+        const sessionId = crypto.randomUUID();
+        res.writeHead(200, {
+          'Content-Type': 'text/event-stream',
+          'Cache-Control': 'no-cache, no-transform',
+          Connection: 'keep-alive',
+        });
+        res.write(`event: endpoint\ndata: /messages?sessionId=${sessionId}\n\n`);
+        this.sseSessions.set(sessionId, res);
+        res.on('close', () => this.sseSessions.delete(sessionId));
+        return;
+      }
+
+      if (req.method === 'POST' && url.pathname === '/messages') {
+        const sessionId = url.searchParams.get('sessionId');
+        const stream = sessionId ? this.sseSessions.get(sessionId) : undefined;
+        if (!stream) {
+          res.writeHead(400);
+          res.end('SSE session not found');
+          return;
+        }
+        let payload: JsonRpcRequest | JsonRpcRequest[];
+        try {
+          payload = JSON.parse(await readRequestBody(req)) as JsonRpcRequest | JsonRpcRequest[];
+        } catch {
+          res.writeHead(400);
+          res.end('Parse error');
+          return;
+        }
+        const messages = Array.isArray(payload) ? payload : [payload];
+        res.writeHead(202);
+        res.end('Accepted');
+        for (const message of messages) {
+          if (message.id === undefined) continue;
+          const response = await routeRequest(message, handlers);
+          if (!stream.writableEnded) {
+            stream.write(`event: message\ndata: ${JSON.stringify(response)}\n\n`);
+          }
+        }
+        return;
+      }
+
+      // Direct JSON-RPC endpoint (Bearer token).
       if (!validateAuth(req.headers.authorization, this.token)) {
         res.writeHead(401);
         res.end(JSON.stringify({ jsonrpc: '2.0', error: { code: -32000, message: 'Unauthorized' } }));
         return;
       }
 
-      // Only accept POST
       if (req.method !== 'POST') {
         res.writeHead(405);
         res.end('Method Not Allowed');
         return;
       }
 
-      // Read body
-      const chunks: Buffer[] = [];
-      for await (const chunk of req) {
-        chunks.push(chunk as Buffer);
-      }
-
       try {
-        const body = JSON.parse(Buffer.concat(chunks).toString('utf-8')) as JsonRpcRequest;
+        const body = JSON.parse(await readRequestBody(req)) as JsonRpcRequest;
+        if (body.id === undefined) {
+          res.writeHead(202);
+          res.end('Accepted');
+          return;
+        }
         const response = await routeRequest(body, handlers);
         res.writeHead(200, { 'Content-Type': 'application/json' });
         res.end(JSON.stringify(response));
@@ -179,14 +242,13 @@ export class McpIdeServer implements vscode.Disposable {
     return { port: this.port, token: this.token };
   }
 
-  /** Write lockfile to ~/.gakrcli/ide/<workspace-hash>.json */
+  /** Write lockfile to <config home>/ide/<port>.lock (CLI discovery format) */
   private async writeLockfile(lockfile: IdeLockfile): Promise<void> {
-    const ideDir = path.join(os.homedir(), '.gakrcli', 'ide');
+    const configDir = process.env.GAKR_CONFIG_DIR || path.join(os.homedir(), '.gakrcli');
+    const ideDir = path.join(configDir, 'ide');
     await fs.promises.mkdir(ideDir, { recursive: true });
 
-    // Use workspace folder hash as filename to avoid collisions
-    const hash = crypto.createHash('sha256').update(this.workspaceFolder).digest('hex').slice(0, 12);
-    this.lockfilePath = path.join(ideDir, `${hash}.json`);
+    this.lockfilePath = path.join(ideDir, `${lockfile.port}.lock`);
 
     await fs.promises.writeFile(this.lockfilePath, JSON.stringify(lockfile, null, 2), 'utf-8');
   }
@@ -343,6 +405,14 @@ export class McpIdeServer implements vscode.Disposable {
 
   /** Dispose: stop server and clean up lockfile */
   dispose(): void {
+    for (const stream of this.sseSessions.values()) {
+      try {
+        stream.end();
+      } catch {
+        // Ignore — stream may already be closed
+      }
+    }
+    this.sseSessions.clear();
     if (this.server) {
       this.server.close();
       this.server = null;

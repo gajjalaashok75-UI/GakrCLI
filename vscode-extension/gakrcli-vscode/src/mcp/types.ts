@@ -38,12 +38,15 @@ export interface JsonRpcResponse {
   error?: { code: number; message: string; data?: unknown };
 }
 
-/** Lockfile written to ~/.gakrcli/ide/ for CLI discovery */
+/** Lockfile written to ~/.gakrcli/ide/<port>.lock for CLI discovery */
 export interface IdeLockfile {
   pid: number;
   port: number;
-  token: string;
-  workspaceFolder: string;
+  workspaceFolders: string[];
+  ideName: string;
+  transport: 'sse';
+  runningInWindows: boolean;
+  authToken: string;
   createdAt: string;
 }
 

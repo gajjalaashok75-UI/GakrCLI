@@ -412,7 +412,6 @@ export class TerminalViewProvider implements vscode.WebviewViewProvider {
     }
     this.manager.disposeSession(sessionId);
     this.sessionId = null;
-    this.state = 'disconnected';
     this.broadcast({
       type: 'status',
       sessionId,
