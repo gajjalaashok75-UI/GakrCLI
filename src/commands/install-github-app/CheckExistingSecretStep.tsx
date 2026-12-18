@@ -10,6 +10,7 @@ interface CheckExistingSecretStepProps {
   onToggleUseExistingSecret: (useExisting: boolean) => void;
   onSecretNameChange: (value: string) => void;
   onSubmit: () => void;
+  onCancel: () => void;
 }
 export function CheckExistingSecretStep(t0) {
   const $ = _c(42);
@@ -18,7 +19,8 @@ export function CheckExistingSecretStep(t0) {
     secretName,
     onToggleUseExistingSecret,
     onSecretNameChange,
-    onSubmit
+    onSubmit,
+    onCancel
   } = t0;
   const [cursorOffset, setCursorOffset] = useState(0);
   const terminalSize = useTerminalSize();
@@ -92,6 +94,12 @@ export function CheckExistingSecretStep(t0) {
     t7 = $[14];
   }
   useKeybindings(t5, t7);
+  useKeybindings({
+    "confirm:no": onCancel
+  }, {
+    context: "Confirmation",
+    isActive: useExistingSecret
+  });
   let t8;
   if ($[15] === Symbol.for("react.memo_cache_sentinel")) {
     t8 = <Box flexDirection="column" marginBottom={1}><Text bold={true}>Install GitHub App</Text><Text dimColor={true}>Setup API key secret</Text></Box>;
@@ -99,13 +107,7 @@ export function CheckExistingSecretStep(t0) {
   } else {
     t8 = $[15];
   }
-  let t9;
-  if ($[16] === Symbol.for("react.memo_cache_sentinel")) {
-    t9 = <Box marginBottom={1}><Text color="warning">ANTHROPIC_API_KEY already exists in repository secrets!</Text></Box>;
-    $[16] = t9;
-  } else {
-    t9 = $[16];
-  }
+  const t9 = <Box marginBottom={1}><Text color="warning">{secretName} already exists in repository secrets!</Text></Box>;
   let t10;
   if ($[17] === Symbol.for("react.memo_cache_sentinel")) {
     t10 = <Box marginBottom={1}><Text>Would you like to:</Text></Box>;
@@ -149,7 +151,7 @@ export function CheckExistingSecretStep(t0) {
   }
   let t15;
   if ($[28] !== cursorOffset || $[29] !== onSecretNameChange || $[30] !== onSubmit || $[31] !== secretName || $[32] !== terminalSize || $[33] !== useExistingSecret) {
-    t15 = !useExistingSecret && <><Box marginBottom={1}><Text>Enter new secret name (alphanumeric with underscores):</Text></Box><TextInput value={secretName} onChange={onSecretNameChange} onSubmit={onSubmit} focus={true} placeholder="e.g., GAKR_API_KEY" columns={terminalSize.columns} cursorOffset={cursorOffset} onChangeCursorOffset={setCursorOffset} showCursor={true} /></>;
+    t15 = !useExistingSecret && <><Box marginBottom={1}><Text>Enter new secret name (alphanumeric with underscores):</Text></Box><TextInput value={secretName} onChange={onSecretNameChange} onSubmit={onSubmit} onExit={onCancel} focus={true} placeholder="e.g., OPENAI_API_KEY" columns={terminalSize.columns} cursorOffset={cursorOffset} onChangeCursorOffset={setCursorOffset} showCursor={true} /></>;
     $[28] = cursorOffset;
     $[29] = onSecretNameChange;
     $[30] = onSubmit;
@@ -160,16 +162,7 @@ export function CheckExistingSecretStep(t0) {
   } else {
     t15 = $[34];
   }
-  let t16;
-  if ($[35] !== t12 || $[36] !== t14 || $[37] !== t15) {
-    t16 = <Box flexDirection="column" borderStyle="round" paddingX={1}>{t8}{t9}{t10}{t12}{t14}{t15}</Box>;
-    $[35] = t12;
-    $[36] = t14;
-    $[37] = t15;
-    $[38] = t16;
-  } else {
-    t16 = $[38];
-  }
+  const t16 = <Box flexDirection="column" borderStyle="round" paddingX={1}>{t8}{t9}{t10}{t12}{t14}{t15}</Box>;
   let t17;
   if ($[39] === Symbol.for("react.memo_cache_sentinel")) {
     t17 = <Box marginLeft={3}><Text dimColor={true}>↑/↓ to select · Enter to continue</Text></Box>;

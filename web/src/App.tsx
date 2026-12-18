@@ -16,6 +16,7 @@ import Skills from './pages/docs/Skills'
 import GakrCLIInChrome from './pages/docs/GakrCLIInChrome'
 import CodeMode from './pages/docs/CodeMode'
 import VSCodeExtension from './pages/docs/VSCodeExtension'
+import GitHubActions from './pages/docs/GitHubActions'
 
 export default function App() {
   return (
@@ -36,6 +37,7 @@ export default function App() {
         <Route path="/docs/gakrcli-in-chrome/" element={<GakrCLIInChrome />} />
         <Route path="/docs/code-mode/" element={<CodeMode />} />
         <Route path="/docs/vscode-extension/" element={<VSCodeExtension />} />
+        <Route path="/docs/github-actions/" element={<GitHubActions />} />
         <Route path="*" element={<NotFound />} />
       </Route>
     </Routes>

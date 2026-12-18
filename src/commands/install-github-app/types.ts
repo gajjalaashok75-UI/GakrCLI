@@ -6,7 +6,7 @@ export type Warning = {
   instructions: string[]
 }
 
-export type ApiKeyOption = 'existing' | 'new' | 'oauth'
+export type ApiKeyOption = 'existing' | 'new'
 
 export type AuthType = 'api_key' | 'oauth_token'
 
@@ -16,7 +16,6 @@ export type InstallGitHubAppStep =
   | 'check-gh'
   | 'warnings'
   | 'choose-repo'
-  | 'install-app'
   | 'check-existing-workflow'
   | 'select-workflows'
   | 'check-existing-secret'
@@ -24,7 +23,6 @@ export type InstallGitHubAppStep =
   | 'creating'
   | 'success'
   | 'error'
-  | 'oauth-flow'
 
 export type State = {
   step: InstallGitHubAppStep

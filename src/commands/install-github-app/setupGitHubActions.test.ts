@@ -153,7 +153,9 @@ function handleGhCommand(args: string[]) {
     args.length === 7 &&
     args[0] === 'secret' &&
     args[1] === 'set' &&
-    (args[2] === 'ANTHROPIC_API_KEY' || args[2] === 'GAKR_CODE_OAUTH_TOKEN') &&
+    (args[2] === 'OPENAI_API_KEY' ||
+      args[2] === 'GAKR_CODE_OAUTH_TOKEN' ||
+      args[2] === 'MY_CUSTOM_KEY') &&
     args[3] === '--body' &&
     typeof args[4] === 'string' &&
     args[4].length > 0 &&
@@ -229,7 +231,7 @@ test('setupGitHubActions creates only the selected review workflow', async () =>
   await setupGitHubActions(
     'owner/repo',
     'api-token',
-    'ANTHROPIC_API_KEY',
+    'OPENAI_API_KEY',
     () => {},
     false,
     ['gakrcli-review'],
@@ -241,13 +243,88 @@ test('setupGitHubActions creates only the selected review workflow', async () =>
   )
 
   expect(workflowWritePaths()).toEqual([REVIEW_WORKFLOW_PATH])
-  expect(secretSet?.args).toContain('ANTHROPIC_API_KEY')
+
+  const workflowWrite = execCalls.find(
+    call =>
+      call.args[0] === 'api' &&
+      call.args[1] === '--method' &&
+      call.args[2] === 'PUT' &&
+      call.args[3] === REVIEW_WORKFLOW_PATH,
+  )
+  const contentArg = workflowWrite?.args.find(arg => arg.startsWith('content='))
+  const workflowText = Buffer.from(
+    contentArg!.slice('content='.length),
+    'base64',
+  ).toString()
+  expect(workflowText).toContain('npm i -g @gakr-gakr/gakrcli')
+  expect(workflowText).not.toContain('gakrcli-action')
+  expect(workflowText).toContain('issues:')
+  expect(workflowText).toContain('OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}')
+  expect(workflowText).toContain('GAKR_CODE_USE_OPENAI: "1"')
+  expect(workflowText).toContain('--heartbeat 30s')
+  expect(workflowText).toContain('--max-turns 20')
+  expect(workflowText).toContain('timeout-minutes: 15')
+  expect(workflowText).not.toContain('ANTHROPIC_API_KEY')
+
+  expect(secretSet?.args).toContain('OPENAI_API_KEY')
   expect(secretSet?.args).toContain('api-token')
   expect(openedUrls).toHaveLength(1)
   expect(openedUrls[0]).toContain(
     'https://github.com/owner/repo/compare/main...add-gakrcli-github-actions-',
   )
   expect(setupConfig.githubActionSetupCount).toBe(1)
+})
+
+test('setupGitHubActions applies a custom secret name and local provider env', async () => {
+  const previousBaseUrl = process.env.OPENAI_BASE_URL
+  const previousModel = process.env.OPENAI_MODEL
+  process.env.OPENAI_BASE_URL = 'https://example.test/v1'
+  process.env.OPENAI_MODEL = 'example-model'
+  try {
+    const { setupGitHubActions } = await importSetupGitHubActions()
+    await setupGitHubActions(
+      'owner/repo',
+      'api-token',
+      'MY_CUSTOM_KEY',
+      () => {},
+      false,
+      ['gakrcli'],
+      'api_key',
+    )
+  } finally {
+    if (previousBaseUrl === undefined) {
+      delete process.env.OPENAI_BASE_URL
+    } else {
+      process.env.OPENAI_BASE_URL = previousBaseUrl
+    }
+    if (previousModel === undefined) {
+      delete process.env.OPENAI_MODEL
+    } else {
+      process.env.OPENAI_MODEL = previousModel
+    }
+  }
+
+  const workflowWrite = execCalls.find(
+    call =>
+      call.args[0] === 'api' &&
+      call.args[1] === '--method' &&
+      call.args[2] === 'PUT' &&
+      call.args[3] === GAKR_WORKFLOW_PATH,
+  )
+  const contentArg = workflowWrite?.args.find(arg => arg.startsWith('content='))
+  const workflowText = Buffer.from(
+    contentArg!.slice('content='.length),
+    'base64',
+  ).toString()
+  expect(workflowText).toContain('${{ secrets.MY_CUSTOM_KEY }}')
+  expect(workflowText).not.toContain('${{ secrets.OPENAI_API_KEY }}')
+  expect(workflowText).toContain('OPENAI_BASE_URL: "https://example.test/v1"')
+  expect(workflowText).toContain('OPENAI_MODEL: "example-model"')
+
+  const secretSet = execCalls.find(call =>
+    call.args.includes('secret') && call.args.includes('set'),
+  )
+  expect(secretSet?.args).toContain('MY_CUSTOM_KEY')
 })
 
 test('setupGitHubActions skip mode configures the secret without workflow writes', async () => {

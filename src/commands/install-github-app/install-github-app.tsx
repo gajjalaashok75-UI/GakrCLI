@@ -7,8 +7,7 @@ import { useExitOnCtrlCDWithKeybindings } from '../../hooks/useExitOnCtrlCDWithK
 import type { KeyboardEvent } from '../../ink/events/keyboard-event.js';
 import { Box } from '../../ink.js';
 import type { LocalJSXCommandOnDone } from '../../types/command.js';
-import { getAnthropicApiKey, isAnthropicAuthEnabled } from '../../utils/auth.js';
-import { openBrowser } from '../../utils/browser.js';
+import { getAnthropicApiKey } from '../../utils/auth.js';
 import { execFileNoThrow } from '../../utils/execFileNoThrow.js';
 import { getGithubRepo } from '../../utils/git.js';
 import { plural } from '../../utils/stringUtils.js';
@@ -19,8 +18,6 @@ import { ChooseRepoStep } from './ChooseRepoStep.js';
 import { CreatingStep } from './CreatingStep.js';
 import { ErrorStep } from './ErrorStep.js';
 import { ExistingWorkflowStep } from './ExistingWorkflowStep.js';
-import { InstallAppStep } from './InstallAppStep.js';
-import { OAuthFlowStep } from './OAuthFlowStep.js';
 import { extractGitHubRepoSlug } from './repoSlug.js';
 import { SuccessStep } from './SuccessStep.js';
 import { setupGitHubActions } from './setupGitHubActions.js';
@@ -37,11 +34,11 @@ const INITIAL_STATE: State = {
   currentWorkflowInstallStep: 0,
   warnings: [],
   secretExists: false,
-  secretName: 'ANTHROPIC_API_KEY',
+  secretName: 'OPENAI_API_KEY',
   useExistingSecret: true,
   workflowExists: false,
   selectedWorkflows: ['gakrcli', 'gakrcli-review'] as Workflow[],
-  selectedApiKeyOption: 'new' as 'existing' | 'new' | 'oauth',
+  selectedApiKeyOption: 'new' as 'existing' | 'new',
   authType: 'api_key'
 };
 function InstallGitHubApp(props: {
@@ -51,7 +48,7 @@ function InstallGitHubApp(props: {
   const [state, setState] = useState({
     ...INITIAL_STATE,
     useExistingKey: !!existingApiKey,
-    selectedApiKeyOption: (existingApiKey ? 'existing' : isAnthropicAuthEnabled() ? 'oauth' : 'new') as 'existing' | 'new' | 'oauth'
+    selectedApiKeyOption: (existingApiKey ? 'existing' : 'new') as 'existing' | 'new'
   });
   useExitOnCtrlCDWithKeybindings();
   React.useEffect(() => {
@@ -181,10 +178,6 @@ function InstallGitHubApp(props: {
       }
     }
   }, [state.selectedRepoName, state.workflowAction, state.selectedWorkflows, state.useCurrentRepo, state.workflowExists, state.secretExists, state.authType]);
-  async function openGitHubAppInstallation() {
-    const installUrl = 'https://github.com/apps/gakrcli';
-    await openBrowser(installUrl);
-  }
   async function checkRepositoryPermissions(repoName: string): Promise<{
     hasAccess: boolean;
     error?: string;
@@ -213,57 +206,54 @@ function InstallGitHubApp(props: {
     }
   }
   async function checkExistingWorkflowFile(repoName_0: string): Promise<boolean> {
-    const checkFileResult = await execFileNoThrow('gh', ['api', `repos/${repoName_0}/contents/.github/workflows/gakrcli.yml`, '--jq', '.sha']);
-    return checkFileResult.code === 0;
+    const workflowPaths = ['.github/workflows/gakrcli.yml', '.github/workflows/gakrcli-code-review.yml'];
+    const contentChecks = await Promise.all(workflowPaths.map(workflowPath => execFileNoThrow('gh', ['api', `repos/${repoName_0}/contents/${workflowPath}`, '--jq', '.sha'])));
+    if (contentChecks.some(result => result.code === 0)) {
+      return true;
+    }
+    // Workflow files may exist only on an open pull request (not merged yet).
+    const prListResult = await execFileNoThrow('gh', ['pr', 'list', '--repo', repoName_0, '--state', 'open', '--json', 'number', '--jq', '.[].number']);
+    if (prListResult.code !== 0) {
+      return false;
+    }
+    const prNumbers = prListResult.stdout.trim().split('\n').map(n => n.trim()).filter(Boolean).slice(0, 20);
+    const fileResults = await Promise.all(prNumbers.map(prNumber => execFileNoThrow('gh', ['pr', 'view', prNumber, '--repo', repoName_0, '--json', 'files', '--jq', '.files[].path'])));
+    return fileResults.some(filesResult => {
+      if (filesResult.code !== 0) {
+        return false;
+      }
+      const changedPaths = filesResult.stdout.split('\n').map(p => p.trim());
+      return workflowPaths.some(p => changedPaths.includes(p));
+    });
+  }
+  async function hasOpenAISecret(repoName: string): Promise<boolean> {
+    const result = await execFileNoThrow('gh', ['secret', 'list', '--app', 'actions', '--repo', repoName]);
+    if (result.code !== 0) {
+      return false;
+    }
+    return result.stdout.split('\n').some(line => /^OPENAI_API_KEY\s+/.test(line));
   }
   async function checkExistingSecret() {
-    const checkSecretsResult = await execFileNoThrow('gh', ['secret', 'list', '--app', 'actions', '--repo', state.selectedRepoName]);
-    if (checkSecretsResult.code === 0) {
-      const lines = checkSecretsResult.stdout.split('\n');
-      const hasAnthropicKey = lines.some((line: string) => {
-        return /^ANTHROPIC_API_KEY\s+/.test(line);
-      });
-      if (hasAnthropicKey) {
-        setState(prev_6 => ({
-          ...prev_6,
-          secretExists: true,
-          step: 'check-existing-secret'
-        }));
-      } else {
-        // No existing secret found
-        if (existingApiKey) {
-          // User has local key, skip to creating with it
-          setState(prev_7 => ({
-            ...prev_7,
-            apiKeyOrOAuthToken: existingApiKey,
-            useExistingKey: true
-          }));
-          await runSetupGitHubActions(existingApiKey, state.secretName);
-        } else {
-          // No local key, go to API key step
-          setState(prev_8 => ({
-            ...prev_8,
-            step: 'api-key'
-          }));
-        }
-      }
+    if (await hasOpenAISecret(state.selectedRepoName)) {
+      setState(prev_6 => ({
+        ...prev_6,
+        secretExists: true,
+        step: 'check-existing-secret'
+      }));
+    } else if (existingApiKey) {
+      // User has local key, skip to creating with it
+      setState(prev_7 => ({
+        ...prev_7,
+        apiKeyOrOAuthToken: existingApiKey,
+        useExistingKey: true
+      }));
+      await runSetupGitHubActions(existingApiKey, state.secretName);
     } else {
-      // Error checking secrets
-      if (existingApiKey) {
-        // User has local key, skip to creating with it
-        setState(prev_9 => ({
-          ...prev_9,
-          apiKeyOrOAuthToken: existingApiKey,
-          useExistingKey: true
-        }));
-        await runSetupGitHubActions(existingApiKey, state.secretName);
-      } else {
-        // No local key, go to API key step
-        setState(prev_10 => ({
-          ...prev_10,
-          step: 'api-key'
-        }));
-      }
+      // No local key, go to API key step
+      setState(prev_8 => ({
+        ...prev_8,
+        step: 'api-key'
+      }));
     }
   }
   const handleSubmit = async () => {
@@ -273,9 +263,8 @@ function InstallGitHubApp(props: {
       });
       setState(prev_11 => ({
         ...prev_11,
-        step: 'install-app'
+        step: state.workflowExists ? 'check-existing-workflow' : 'select-workflows'
       }));
-      setTimeout(openGitHubAppInstallation, 0);
     } else if (state.step === 'choose-repo') {
       let repoName_1 = state.useCurrentRepo ? state.currentRepo : state.selectedRepoName;
       if (!repoName_1.trim()) {
@@ -332,23 +321,7 @@ function InstallGitHubApp(props: {
           ...prev_13,
           selectedRepoName: repoName_1,
           workflowExists,
-          step: 'install-app'
-        }));
-        setTimeout(openGitHubAppInstallation, 0);
-      }
-    } else if (state.step === 'install-app') {
-      logEvent('tengu_install_github_app_step_completed', {
-        step: 'install-app' as AnalyticsMetadata_I_VERIFIED_THIS_IS_NOT_CODE_OR_FILEPATHS
-      });
-      if (state.workflowExists) {
-        setState(prev_14 => ({
-          ...prev_14,
-          step: 'check-existing-workflow'
-        }));
-      } else {
-        setState(prev_15 => ({
-          ...prev_15,
-          step: 'select-workflows'
+          step: workflowExists ? 'check-existing-workflow' : 'select-workflows'
         }));
       }
     } else if (state.step === 'check-existing-workflow') {
@@ -368,12 +341,7 @@ function InstallGitHubApp(props: {
       }
     } else if (state.step === 'api-key') {
       // In the new flow, api-key step only appears when user has no existing key
-      // They either entered a new key or will create OAuth token
-      if (state.selectedApiKeyOption === 'oauth') {
-        // OAuth flow already handled by handleCreateOAuthToken
-        return;
-      }
-
+      // They either entered a new key or use the existing local key.
       // If user selected 'existing' option, use the existing API key
       const apiKeyToUse = state.selectedApiKeyOption === 'existing' ? existingApiKey : state.apiKeyOrOAuthToken;
       if (!apiKeyToUse) {
@@ -395,34 +363,18 @@ function InstallGitHubApp(props: {
         useExistingKey: state.selectedApiKeyOption === 'existing'
       }));
 
-      // Check if ANTHROPIC_API_KEY secret already exists
-      const checkSecretsResult_0 = await execFileNoThrow('gh', ['secret', 'list', '--app', 'actions', '--repo', state.selectedRepoName]);
-      if (checkSecretsResult_0.code === 0) {
-        const lines_0 = checkSecretsResult_0.stdout.split('\n');
-        const hasAnthropicKey_0 = lines_0.some((line_0: string) => {
-          return /^ANTHROPIC_API_KEY\s+/.test(line_0);
-        });
-        if (hasAnthropicKey_0) {
-          logEvent('tengu_install_github_app_step_completed', {
-            step: 'api-key' as AnalyticsMetadata_I_VERIFIED_THIS_IS_NOT_CODE_OR_FILEPATHS
-          });
-          setState(prev_18 => ({
-            ...prev_18,
-            secretExists: true,
-            step: 'check-existing-secret'
-          }));
-        } else {
-          logEvent('tengu_install_github_app_step_completed', {
-            step: 'api-key' as AnalyticsMetadata_I_VERIFIED_THIS_IS_NOT_CODE_OR_FILEPATHS
-          });
-          // No existing secret, proceed to creating
-          await runSetupGitHubActions(apiKeyToUse, state.secretName);
-        }
+      // Check if OPENAI_API_KEY secret already exists
+      logEvent('tengu_install_github_app_step_completed', {
+        step: 'api-key' as AnalyticsMetadata_I_VERIFIED_THIS_IS_NOT_CODE_OR_FILEPATHS
+      });
+      if (await hasOpenAISecret(state.selectedRepoName)) {
+        setState(prev_18 => ({
+          ...prev_18,
+          secretExists: true,
+          step: 'check-existing-secret'
+        }));
       } else {
-        logEvent('tengu_install_github_app_step_completed', {
-          step: 'api-key' as AnalyticsMetadata_I_VERIFIED_THIS_IS_NOT_CODE_OR_FILEPATHS
-        });
-        // Error checking secrets, proceed anyway
+        // No existing secret, proceed to creating
         await runSetupGitHubActions(apiKeyToUse, state.secretName);
       }
     }
@@ -442,37 +394,9 @@ function InstallGitHubApp(props: {
   const handleApiKeyOptionChange = (option: 'existing' | 'new' | 'oauth') => {
     setState(prev_21 => ({
       ...prev_21,
-      selectedApiKeyOption: option
+      selectedApiKeyOption: option === 'oauth' ? 'new' : option
     }));
   };
-  const handleCreateOAuthToken = useCallback(() => {
-    logEvent('tengu_install_github_app_step_completed', {
-      step: 'api-key' as AnalyticsMetadata_I_VERIFIED_THIS_IS_NOT_CODE_OR_FILEPATHS
-    });
-    setState(prev_22 => ({
-      ...prev_22,
-      step: 'oauth-flow'
-    }));
-  }, []);
-  const handleOAuthSuccess = useCallback((token: string) => {
-    logEvent('tengu_install_github_app_step_completed', {
-      step: 'oauth-flow' as AnalyticsMetadata_I_VERIFIED_THIS_IS_NOT_CODE_OR_FILEPATHS
-    });
-    setState(prev_23 => ({
-      ...prev_23,
-      apiKeyOrOAuthToken: token,
-      useExistingKey: false,
-      secretName: 'GAKR_CODE_OAUTH_TOKEN',
-      authType: 'oauth_token'
-    }));
-    void runSetupGitHubActions(token, 'GAKR_CODE_OAUTH_TOKEN');
-  }, [runSetupGitHubActions]);
-  const handleOAuthCancel = useCallback(() => {
-    setState(prev_24 => ({
-      ...prev_24,
-      step: 'api-key'
-    }));
-  }, []);
   const handleSecretNameChange = (value_1: string) => {
     if (value_1 && !/^[a-zA-Z0-9_]+$/.test(value_1)) return;
     setState(prev_25 => ({
@@ -497,7 +421,7 @@ function InstallGitHubApp(props: {
     setState(prev_28 => ({
       ...prev_28,
       useExistingSecret,
-      secretName: useExistingSecret ? 'ANTHROPIC_API_KEY' : ''
+      secretName: useExistingSecret ? 'OPENAI_API_KEY' : ''
     }));
   };
   const handleWorkflowAction = async (action: 'update' | 'skip' | 'exit') => {
@@ -525,6 +449,9 @@ function InstallGitHubApp(props: {
       }
     }
   };
+  const handleCancel = () => {
+    props.onDone('Installation cancelled by user');
+  };
   function handleDismissKeyDown(e: KeyboardEvent): void {
     e.preventDefault();
     if (state.step === 'success') {
@@ -536,17 +463,15 @@ function InstallGitHubApp(props: {
     case 'check-gh':
       return <CheckGitHubStep />;
     case 'warnings':
-      return <WarningsStep warnings={state.warnings} onContinue={handleSubmit} />;
+      return <WarningsStep warnings={state.warnings} onContinue={handleSubmit} onCancel={handleCancel} />;
     case 'choose-repo':
-      return <ChooseRepoStep currentRepo={state.currentRepo} useCurrentRepo={state.useCurrentRepo} repoUrl={state.selectedRepoName} onRepoUrlChange={handleRepoUrlChange} onToggleUseCurrentRepo={handleToggleUseCurrentRepo} onSubmit={handleSubmit} />;
-    case 'install-app':
-      return <InstallAppStep repoUrl={state.selectedRepoName} onSubmit={handleSubmit} />;
+      return <ChooseRepoStep currentRepo={state.currentRepo} useCurrentRepo={state.useCurrentRepo} repoUrl={state.selectedRepoName} onRepoUrlChange={handleRepoUrlChange} onToggleUseCurrentRepo={handleToggleUseCurrentRepo} onSubmit={handleSubmit} onCancel={handleCancel} />;
     case 'check-existing-workflow':
       return <ExistingWorkflowStep repoName={state.selectedRepoName} onSelectAction={handleWorkflowAction} />;
     case 'check-existing-secret':
-      return <CheckExistingSecretStep useExistingSecret={state.useExistingSecret} secretName={state.secretName} onToggleUseExistingSecret={handleToggleUseExistingSecret} onSecretNameChange={handleSecretNameChange} onSubmit={handleSubmit} />;
+      return <CheckExistingSecretStep useExistingSecret={state.useExistingSecret} secretName={state.secretName} onToggleUseExistingSecret={handleToggleUseExistingSecret} onSecretNameChange={handleSecretNameChange} onSubmit={handleSubmit} onCancel={handleCancel} />;
     case 'api-key':
-      return <ApiKeyStep existingApiKey={existingApiKey} useExistingKey={state.useExistingKey} apiKeyOrOAuthToken={state.apiKeyOrOAuthToken} onApiKeyChange={handleApiKeyChange} onToggleUseExistingKey={handleToggleUseExistingKey} onSubmit={handleSubmit} onCreateOAuthToken={isAnthropicAuthEnabled() ? handleCreateOAuthToken : undefined} selectedOption={state.selectedApiKeyOption} onSelectOption={handleApiKeyOptionChange} />;
+      return <ApiKeyStep existingApiKey={existingApiKey} useExistingKey={state.useExistingKey} apiKeyOrOAuthToken={state.apiKeyOrOAuthToken} onApiKeyChange={handleApiKeyChange} onToggleUseExistingKey={handleToggleUseExistingKey} onSubmit={handleSubmit} selectedOption={state.selectedApiKeyOption} onSelectOption={handleApiKeyOptionChange} onCancel={handleCancel} />;
     case 'creating':
       return <CreatingStep currentWorkflowInstallStep={state.currentWorkflowInstallStep} secretExists={state.secretExists} useExistingSecret={state.useExistingSecret} secretName={state.secretName} skipWorkflow={state.workflowAction === 'skip'} selectedWorkflows={state.selectedWorkflows} />;
     case 'success':
@@ -558,7 +483,7 @@ function InstallGitHubApp(props: {
           <ErrorStep error={state.error} errorReason={state.errorReason} errorInstructions={state.errorInstructions} />
         </Box>;
     case 'select-workflows':
-      return <WorkflowMultiselectDialog defaultSelections={state.selectedWorkflows} onSubmit={selectedWorkflows => {
+      return <WorkflowMultiselectDialog defaultSelections={state.selectedWorkflows} onCancel={handleCancel} onSubmit={selectedWorkflows => {
         logEvent('tengu_install_github_app_step_completed', {
           step: 'select-workflows' as AnalyticsMetadata_I_VERIFIED_THIS_IS_NOT_CODE_OR_FILEPATHS
         });
@@ -577,8 +502,6 @@ function InstallGitHubApp(props: {
           }));
         }
       }} />;
-    case 'oauth-flow':
-      return <OAuthFlowStep onSuccess={handleOAuthSuccess} onCancel={handleOAuthCancel} />;
   }
 }
 export async function call(onDone: LocalJSXCommandOnDone): Promise<React.ReactNode> {

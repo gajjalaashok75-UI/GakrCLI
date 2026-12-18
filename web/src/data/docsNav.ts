@@ -35,6 +35,7 @@ export const docsNav: DocsNavGroup[] = [
     items: [
       { title: 'Gakrcli in Chrome', href: '/docs/gakrcli-in-chrome/' },
       { title: 'VS Code extension', href: '/docs/vscode-extension/' },
+      { title: 'GitHub Actions', href: '/docs/github-actions/' },
     ],
   },
   {

@@ -8,12 +8,14 @@ import type { Warning } from './types.js';
 interface WarningsStepProps {
   warnings: Warning[];
   onContinue: () => void;
+  onCancel: () => void;
 }
 export function WarningsStep(t0) {
   const $ = _c(8);
   const {
     warnings,
-    onContinue
+    onContinue,
+    onCancel
   } = t0;
   let t1;
   if ($[0] === Symbol.for("react.memo_cache_sentinel")) {
@@ -25,6 +27,9 @@ export function WarningsStep(t0) {
     t1 = $[0];
   }
   useKeybinding("confirm:yes", onContinue, t1);
+  useKeybinding("confirm:no", onCancel, {
+    context: "Confirmation"
+  });
   let t2;
   if ($[1] === Symbol.for("react.memo_cache_sentinel")) {
     t2 = <Box flexDirection="column" marginBottom={1}><Text bold={true}>{figures.warning} Setup Warnings</Text><Text dimColor={true}>We found some potential issues, but you can continue anyway</Text></Box>;
@@ -42,7 +47,7 @@ export function WarningsStep(t0) {
   }
   let t4;
   if ($[4] === Symbol.for("react.memo_cache_sentinel")) {
-    t4 = <Box marginTop={1}><Text bold={true} color="permission">Press Enter to continue anyway, or Ctrl+C to exit and fix issues</Text></Box>;
+    t4 = <Box marginTop={1}><Text bold={true} color="permission">Press Enter to continue anyway, or Esc to cancel</Text></Box>;
     $[4] = t4;
   } else {
     t4 = $[4];

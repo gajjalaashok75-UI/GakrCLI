@@ -11,6 +11,7 @@ interface ChooseRepoStepProps {
   onRepoUrlChange: (value: string) => void;
   onToggleUseCurrentRepo: (useCurrentRepo: boolean) => void;
   onSubmit: () => void;
+  onCancel: () => void;
 }
 export function ChooseRepoStep(t0) {
   const $ = _c(49);
@@ -20,7 +21,8 @@ export function ChooseRepoStep(t0) {
     repoUrl,
     onRepoUrlChange,
     onSubmit,
-    onToggleUseCurrentRepo
+    onToggleUseCurrentRepo,
+    onCancel
   } = t0;
   const [cursorOffset, setCursorOffset] = useState(0);
   const [showEmptyError, setShowEmptyError] = useState(false);
@@ -121,6 +123,12 @@ export function ChooseRepoStep(t0) {
     t8 = $[19];
   }
   useKeybindings(t7, t8);
+  useKeybindings({
+    "confirm:no": onCancel
+  }, {
+    context: "Confirmation",
+    isActive: !isTextInputVisible
+  });
   let t9;
   if ($[20] === Symbol.for("react.memo_cache_sentinel")) {
     t9 = <Box flexDirection="column" marginBottom={1}><Text bold={true}>Install GitHub App</Text><Text dimColor={true}>Select GitHub repository</Text></Box>;
@@ -157,7 +165,7 @@ export function ChooseRepoStep(t0) {
     t16 = (!useCurrentRepo || !currentRepo) && <Box marginLeft={2} marginBottom={1}><TextInput value={repoUrl} onChange={value => {
         onRepoUrlChange(value);
         setShowEmptyError(false);
-      }} onSubmit={handleSubmit} focus={true} placeholder={"Enter a repo as owner/repo or https://github.com/owner/repo\u2026"} columns={textInputColumns} cursorOffset={cursorOffset} onChangeCursorOffset={setCursorOffset} showCursor={true} /></Box>;
+      }} onSubmit={handleSubmit} onExit={onCancel} focus={true} placeholder={"Enter a repo as owner/repo or https://github.com/owner/repo\u2026"} columns={textInputColumns} cursorOffset={cursorOffset} onChangeCursorOffset={setCursorOffset} showCursor={true} /></Box>;
     $[29] = currentRepo;
     $[30] = cursorOffset;
     $[31] = handleSubmit;
@@ -188,6 +196,7 @@ export function ChooseRepoStep(t0) {
     t18 = $[42];
   }
   const t19 = currentRepo ? "\u2191/\u2193 to select \xB7 " : "";
+  // Esc cancels the wizard from both the text field and the repo selector.
   let t20;
   if ($[43] !== t19) {
     t20 = <Box marginLeft={3}><Text dimColor={true}>{t19}Enter to continue</Text></Box>;

@@ -14,6 +14,7 @@ interface ApiKeyStepProps {
   onCreateOAuthToken?: () => void;
   selectedOption?: 'existing' | 'new' | 'oauth';
   onSelectOption?: (option: 'existing' | 'new' | 'oauth') => void;
+  onCancel: () => void;
 }
 export function ApiKeyStep(t0) {
   const $ = _c(55);
@@ -25,7 +26,8 @@ export function ApiKeyStep(t0) {
     onToggleUseExistingKey,
     onCreateOAuthToken,
     selectedOption: t1,
-    onSelectOption
+    onSelectOption,
+    onCancel
   } = t0;
   const selectedOption = t1 === undefined ? existingApiKey ? "existing" : onCreateOAuthToken ? "oauth" : "new" : t1;
   const [cursorOffset, setCursorOffset] = useState(0);
@@ -143,6 +145,12 @@ export function ApiKeyStep(t0) {
     t9 = $[25];
   }
   useKeybindings(t8, t9);
+  useKeybindings({
+    "confirm:no": onCancel
+  }, {
+    context: "Confirmation",
+    isActive: !isTextInputVisible
+  });
   let t10;
   if ($[26] === Symbol.for("react.memo_cache_sentinel")) {
     t10 = <Box flexDirection="column" marginBottom={1}><Text bold={true}>Install GitHub App</Text><Text dimColor={true}>Choose API key</Text></Box>;
@@ -189,7 +197,7 @@ export function ApiKeyStep(t0) {
   }
   let t15;
   if ($[40] !== apiKeyOrOAuthToken || $[41] !== cursorOffset || $[42] !== onApiKeyChange || $[43] !== onSubmit || $[44] !== selectedOption || $[45] !== terminalSize) {
-    t15 = selectedOption === "new" && <TextInput value={apiKeyOrOAuthToken} onChange={onApiKeyChange} onSubmit={onSubmit} onPaste={onApiKeyChange} focus={true} placeholder={"sk-ant\u2026 (Create a new key at https://platform.gakrcli.com/settings/keys)"} mask="*" columns={terminalSize.columns} cursorOffset={cursorOffset} onChangeCursorOffset={setCursorOffset} showCursor={true} />;
+    t15 = selectedOption === "new" && <TextInput value={apiKeyOrOAuthToken} onChange={onApiKeyChange} onSubmit={onSubmit} onPaste={onApiKeyChange} onExit={onCancel} focus={true} placeholder={"sk-\u2026 (paste your API key)"} mask="*" columns={terminalSize.columns} cursorOffset={cursorOffset} onChangeCursorOffset={setCursorOffset} showCursor={true} />;
     $[40] = apiKeyOrOAuthToken;
     $[41] = cursorOffset;
     $[42] = onApiKeyChange;

@@ -5,6 +5,7 @@ import {
 import { saveGlobalConfig } from 'src/utils/config.js'
 import {
   CODE_REVIEW_PLUGIN_WORKFLOW_CONTENT,
+  GITHUB_ACTION_SETUP_DOCS_URL,
   PR_BODY,
   PR_TITLE,
   WORKFLOW_CONTENT,
@@ -46,18 +47,35 @@ async function createWorkflowFile(
     fileSha = checkFileResult.stdout.trim()
   }
 
+  // Cloud OAuth is not available for this build (no cloud server or Anthropic
+  // config for that remote URL). The workflow reads the chosen repository
+  // secret directly as an environment variable.
   let content = workflowContent
-  if (secretName === 'GAKR_CODE_OAUTH_TOKEN') {
-    // For OAuth tokens, use the gakrcli_code_oauth_token parameter
-    content = workflowContent.replace(
-      /anthropic_api_key: \$\{\{ secrets\.ANTHROPIC_API_KEY \}\}/g,
-      `gakrcli_code_oauth_token: \${{ secrets.GAKR_CODE_OAUTH_TOKEN }}`,
+  if (secretName !== 'OPENAI_API_KEY') {
+    content = content.replace(
+      /\$\{\{ secrets\.OPENAI_API_KEY \}\}/g,
+      () => `\${{ secrets.${secretName} }}`,
     )
-  } else if (secretName !== 'ANTHROPIC_API_KEY') {
-    // For other custom secret names, keep using anthropic_api_key parameter
-    content = workflowContent.replace(
-      /anthropic_api_key: \$\{\{ secrets\.ANTHROPIC_API_KEY \}\}/g,
-      `anthropic_api_key: \${{ secrets.${secretName} }}`,
+  }
+
+  // Carry the local provider endpoint and model into the workflow so the
+  // runner does not fall back to the default provider profile.
+  const localBaseUrl =
+    process.env.OPENAI_BASE_URL?.trim() ||
+    process.env.OPENAI_API_BASE?.trim() ||
+    process.env.NVIDIA_BASE_URL?.trim()
+  const localModel =
+    process.env.OPENAI_MODEL?.trim() || process.env.NVIDIA_MODEL?.trim()
+  if (localBaseUrl) {
+    content = content.replace(
+      /"\$\{\{ vars\.GAKRCLI_BASE_URL \}\}"/g,
+      () => JSON.stringify(localBaseUrl),
+    )
+  }
+  if (localModel) {
+    content = content.replace(
+      /"\$\{\{ vars\.GAKRCLI_MODEL \|\| 'gpt-4o' \}\}"/g,
+      () => JSON.stringify(localModel),
     )
   }
   const base64Content = Buffer.from(content).toString('base64')
@@ -107,7 +125,7 @@ async function createWorkflowFile(
       '\n\nNeed help? Common issues:\n' +
       '· Permission denied → Run: gh auth refresh -h github.com -s repo,workflow\n' +
       '· Not authorized → Ensure you have admin access to the repository\n' +
-      '· For manual setup → Visit: https://github.com/gajjalaashok75-UI/gakrcli-action'
+      '· For manual setup → Visit: ' + GITHUB_ACTION_SETUP_DOCS_URL
 
     throw new Error(
       `Failed to create workflow file ${workflowPath}: ${createFileResult.stderr}${helpText}`,
@@ -133,7 +151,7 @@ export async function setupGitHubActions(
     logEvent('tengu_setup_github_actions_started', {
       skip_workflow: skipWorkflow,
       has_api_key: !!apiKeyOrOAuthToken,
-      using_default_secret_name: secretName === 'ANTHROPIC_API_KEY',
+      using_default_secret_name: secretName === 'OPENAI_API_KEY',
       selected_gakrcli_workflow: selectedWorkflows.includes('gakrcli'),
       selected_gakrcli_review_workflow:
         selectedWorkflows.includes('gakrcli-review'),
@@ -280,7 +298,7 @@ export async function setupGitHubActions(
           '\n\nNeed help? Common issues:\n' +
           '· Permission denied → Run: gh auth refresh -h github.com -s repo\n' +
           '· Not authorized → Ensure you have admin access to the repository\n' +
-          '· For manual setup → Visit: https://github.com/gajjalaashok75-UI/gakrcli-action'
+          '· For manual setup → Visit: ' + GITHUB_ACTION_SETUP_DOCS_URL
 
         throw new Error(
           `Failed to set API key secret: ${setSecretResult.stderr || 'Unknown error'}${helpText}`,
@@ -301,7 +319,7 @@ export async function setupGitHubActions(
       has_api_key: !!apiKeyOrOAuthToken,
       auth_type:
         authType as AnalyticsMetadata_I_VERIFIED_THIS_IS_NOT_CODE_OR_FILEPATHS,
-      using_default_secret_name: secretName === 'ANTHROPIC_API_KEY',
+      using_default_secret_name: secretName === 'OPENAI_API_KEY',
       selected_gakrcli_workflow: selectedWorkflows.includes('gakrcli'),
       selected_gakrcli_review_workflow:
         selectedWorkflows.includes('gakrcli-review'),

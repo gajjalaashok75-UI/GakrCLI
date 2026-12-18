@@ -1,6 +1,7 @@
 import { c as _c } from "react-compiler-runtime";
 import React from 'react';
 import { Select } from 'src/components/CustomSelect/index.js';
+import { GITHUB_ACTION_SETUP_DOCS_URL } from '../../constants/github-app.js';
 import { Box, Text } from '../../ink.js';
 interface ExistingWorkflowStepProps {
   repoName: string;
@@ -68,7 +69,7 @@ export function ExistingWorkflowStep(t0) {
   }
   let t6;
   if ($[8] === Symbol.for("react.memo_cache_sentinel")) {
-    t6 = <Box flexDirection="column" marginBottom={1}><Text>A GakrCLI workflow file already exists at{" "}<Text color="gakrcli">.github/workflows/gakrcli.yml</Text></Text><Text dimColor={true}>What would you like to do?</Text></Box>;
+    t6 = <Box flexDirection="column" marginBottom={1}><Text>A GakrCLI workflow file already exists in this repository or an open pull request at{" "}<Text color="gakrcli">.github/workflows/</Text></Text><Text dimColor={true}>What would you like to do?</Text></Box>;
     $[8] = t6;
   } else {
     t6 = $[8];
@@ -84,7 +85,7 @@ export function ExistingWorkflowStep(t0) {
   }
   let t8;
   if ($[12] === Symbol.for("react.memo_cache_sentinel")) {
-    t8 = <Box marginTop={1}><Text dimColor={true}>View the latest workflow template at:{" "}<Text color="gakrcli">https://github.com/anthropics/gakrcli-code-action/blob/main/examples/gakrcli.yml</Text></Text></Box>;
+    t8 = <Box marginTop={1}><Text dimColor={true}>View the latest workflow template at:{" "}<Text color="gakrcli">{GITHUB_ACTION_SETUP_DOCS_URL}</Text></Text></Box>;
     $[12] = t8;
   } else {
     t8 = $[12];

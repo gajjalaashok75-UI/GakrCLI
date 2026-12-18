@@ -31,15 +31,7 @@ export function SuccessStep(t0) {
   } else {
     t3 = $[2];
   }
-  let t4;
-  if ($[3] !== secretExists || $[4] !== useExistingSecret) {
-    t4 = secretExists && useExistingSecret && <Box marginTop={1}><Text color="success">✓ Using existing ANTHROPIC_API_KEY secret</Text></Box>;
-    $[3] = secretExists;
-    $[4] = useExistingSecret;
-    $[5] = t4;
-  } else {
-    t4 = $[5];
-  }
+  const t4 = secretExists && useExistingSecret && <Box marginTop={1}><Text color="success">✓ Using existing {secretName} secret</Text></Box>;
   let t5;
   if ($[6] !== secretExists || $[7] !== secretName || $[8] !== useExistingSecret) {
     t5 = (!secretExists || !useExistingSecret) && <Box marginTop={1}><Text color="success">✓ API key saved as {secretName} secret</Text></Box>;
@@ -59,7 +51,7 @@ export function SuccessStep(t0) {
   }
   let t7;
   if ($[11] !== skipWorkflow) {
-    t7 = skipWorkflow ? <><Text>1. Install the GakrCLI GitHub App if you haven't already</Text><Text>2. Your workflow file was kept unchanged</Text><Text>3. API key is configured and ready to use</Text></> : <><Text>1. A pre-filled PR page has been created</Text><Text>2. Install the GakrCLI GitHub App if you haven't already</Text><Text>3. Merge the PR to enable GakrCLI PR assistance</Text></>;
+    t7 = skipWorkflow ? <><Text>1. Your workflow file was kept unchanged</Text><Text>2. API key is configured and ready to use</Text></> : <><Text>1. A pre-filled PR page has been created</Text><Text>2. Merge the PR to enable GakrCLI workflows</Text></>;
     $[11] = skipWorkflow;
     $[12] = t7;
   } else {

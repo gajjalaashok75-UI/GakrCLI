@@ -1,8 +1,15 @@
+// Manual setup guide on the project web site. The old
+// gajjalaashok75-UI/gakrcli-action repo and the gakrcli.com/code.gakrcli.com
+// docs do not exist for this build. There is no cloud server or Anthropic
+// config for those remote URLs, so do not link to them.
 export const PR_TITLE = 'Add GakrCLI GitHub Workflow'
 
 export const GITHUB_ACTION_SETUP_DOCS_URL =
-  'https://github.com/gajjalaashok75-UI/gakrcli-action/blob/main/docs/setup.md'
+  'https://gakrcli.netlify.app/docs/github-actions/'
 
+// Mention workflow: runs when @gakrcli is mentioned in an issue, pull request,
+// review comment, or review. It installs the published CLI with npm and runs
+// it headless. No external GitHub App or action repo is needed.
 export const WORKFLOW_CONTENT = `name: GakrCLI
 
 on:
@@ -18,51 +25,81 @@ on:
 jobs:
   gakrcli:
     if: |
-      (github.event_name == 'issue_comment' && contains(github.event.comment.body, '@gakrcli')) ||
-      (github.event_name == 'pull_request_review_comment' && contains(github.event.comment.body, '@gakrcli')) ||
-      (github.event_name == 'pull_request_review' && contains(github.event.review.body, '@gakrcli')) ||
+      (github.event_name == 'issue_comment' && contains(github.event.comment.body, '@gakrcli') && contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.comment.author_association)) ||
+      (github.event_name == 'pull_request_review_comment' && contains(github.event.comment.body, '@gakrcli') && contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.comment.author_association)) ||
+      (github.event_name == 'pull_request_review' && contains(github.event.review.body, '@gakrcli') && contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.review.author_association)) ||
       (github.event_name == 'issues' && (contains(github.event.issue.body, '@gakrcli') || contains(github.event.issue.title, '@gakrcli')))
     runs-on: ubuntu-latest
     permissions:
-      contents: read
-      pull-requests: read
-      issues: read
-      id-token: write
+      contents: write
+      pull-requests: write
+      issues: write
       actions: read # Required for GakrCLI to read CI results on PRs
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
         with:
-          fetch-depth: 1
+          fetch-depth: 0
+
+      - name: Checkout pull request branch
+        if: github.event_name == 'pull_request_review_comment' || github.event_name == 'pull_request_review' || (github.event_name == 'issue_comment' && github.event.issue.pull_request)
+        env:
+          GH_TOKEN: \${{ secrets.GITHUB_TOKEN }}
+        run: gh pr checkout \${{ github.event.pull_request.number || github.event.issue.number }}
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Install GakrCLI
+        run: npm i -g @gakr-gakr/gakrcli
 
       - name: Run GakrCLI
-        id: gakrcli
-        uses: gajjalaashok75-UI/gakrcli-action@v1
-        with:
-          anthropic_api_key: \${{ secrets.ANTHROPIC_API_KEY }}
+        timeout-minutes: 15
+        env:
+          # Use the repository secret named below.
+          # The wizard stores your key as OPENAI_API_KEY for OpenAI-compatible
+          # providers (OpenAI, NVIDIA NIM, OpenRouter, DeepSeek, and others).
+          # Set the repository variables GAKRCLI_BASE_URL and GAKRCLI_MODEL to
+          # target a custom endpoint or model.
+          # Progress: --heartbeat 30s prints a status line every 30s while quiet.
+          # The step stops after 15 minutes.
+          # Cloud OAuth is not available here: there is no cloud server or
+          # Anthropic config for that remote URL.
+          GAKR_CODE_USE_OPENAI: "1"
+          OPENAI_API_KEY: \${{ secrets.OPENAI_API_KEY }}
+          NVIDIA_API_KEY: \${{ secrets.OPENAI_API_KEY }}
+          OPENAI_BASE_URL: "\${{ vars.GAKRCLI_BASE_URL }}"
+          OPENAI_MODEL: "\${{ vars.GAKRCLI_MODEL || 'gpt-4o' }}"
+          GH_TOKEN: \${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gakrcli -p "You are GakrCLI running in GitHub Actions for \${{ github.repository }}. Event: \${{ github.event_name }}. Read the event payload at \$GITHUB_EVENT_PATH. Follow the @gakrcli request in the issue, pull request, or comment. Inspect the repository, make the needed changes, run the relevant checks, commit the changes to a new branch, and open a pull request with gh. If no code change is needed, post a comment with your findings." --output-format text --dangerously-skip-permissions --heartbeat 30s --max-turns 20
 
-          # This is an optional setting that allows GakrCLI to read CI results on PRs
-          additional_permissions: |
-            actions: read
-
-          # Optional: Give a custom prompt to GakrCLI. If this is not specified, GakrCLI will perform the instructions specified in the comment that tagged it.
-          # prompt: 'Update the pull request description to include a summary of changes.'
-
-          # Optional: Add gakrcli_args to customize behavior and configuration
-          # See https://github.com/gajjalaashok75-UI/gakrcli-action/blob/main/docs/usage.md
-          # or https://code.gakrcli.com/docs/en/cli-reference for available options
-          # gakrcli_args: '--allowed-tools Bash(gh pr:*)'
-
+      - name: Open pull request for changes
+        env:
+          GH_TOKEN: \${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if [ -n "\$(git status --porcelain)" ]; then
+            git config user.name "gakrcli[bot]"
+            git config user.email "gakrcli[bot]@users.noreply.github.com"
+            branch="gakrcli/update-\${{ github.run_id }}"
+            git checkout -b "\$branch"
+            git add -A
+            git commit -m "Apply GakrCLI changes"
+            git push origin "\$branch"
+            gh pr create --title "GakrCLI changes" --body "Changes made by GakrCLI." --base "\${{ github.event.repository.default_branch }}" --head "\$branch"
+          fi
 `
 
-export const PR_BODY = `## 🤖 Installing GakrCLI GitHub App
+export const PR_BODY = `## 🤖 Installing GakrCLI GitHub Actions
 
-This PR adds a GitHub Actions workflow that enables GakrCLI integration in our repository.
+This PR adds GitHub Actions workflow files that enable GakrCLI in this repository.
 
 ### What is GakrCLI?
 
-[GakrCLI](https://gakrcli.com/gakrcli) is an AI coding agent that can help with:
-- Bug fixes and improvements  
+[GakrCLI](https://www.npmjs.com/package/@gakr-gakr/gakrcli) is an AI coding agent that can help with:
+- Bug fixes and improvements
 - Documentation updates
 - Implementing new features
 - Code reviews and suggestions
@@ -71,74 +108,111 @@ This PR adds a GitHub Actions workflow that enables GakrCLI integration in our r
 
 ### How it works
 
-Once this PR is merged, we'll be able to interact with GakrCLI by mentioning @gakrcli in a pull request or issue comment.
-Once the workflow is triggered, GakrCLI will analyze the comment and surrounding context, and execute on the request in a GitHub action.
+After you merge this PR:
+- Mention \`@gakrcli\` in an issue or pull request comment. The mentioning workflow runs GakrCLI and opens a pull request when it makes changes.
+- Open a new pull request. The auto workflow reviews it and can push fixes.
+- Open a new issue. The auto workflow fixes the issue and opens a pull request.
+- Push to the main branch. The auto workflow checks the change and reports findings.
+
+Each workflow installs the published CLI with \`npm i -g @gakr-gakr/gakrcli\` and runs it headless with \`gakrcli -p\`. No external GitHub App or action repository is needed.\n\nThe workflows use an OpenAI-compatible provider. The wizard stores the API key as the \`OPENAI_API_KEY\` secret. For a custom endpoint or model (for example NVIDIA NIM), set the repository variables \`GAKRCLI_BASE_URL\` and \`GAKRCLI_MODEL\`.
 
 ### Important Notes
 
-- **This workflow won't take effect until this PR is merged**
-- **@gakrcli mentions won't work until after the merge is complete**
-- The workflow runs automatically whenever GakrCLI is mentioned in PR or issue comments
-- GakrCLI gets access to the entire PR or issue context including files, diffs, and previous comments
+- **These workflows do not take effect until this PR is merged**
+- The workflows run only on the repository's own branch. Fork pull requests do not receive repository secrets
+- GakrCLI gets access to the issue or pull request context, files, and diffs
 
 ### Security
 
-- Our Anthropic API key is securely stored as a GitHub Actions secret
-- Only users with write access to the repository can trigger the workflow
+- The API key is stored as a GitHub Actions secret
+- Only users with write access can trigger the mention workflow
 - All GakrCLI runs are stored in the GitHub Actions run history
-- GakrCLI's default tools are limited to reading/writing files and interacting with our repo by creating comments, branches, and commits.
-- We can add more allowed tools by adding them to the workflow file like:
+- GakrCLI can write files, commit, and open pull requests in this repository
 
-\`\`\`
-allowed_tools: Bash(npm install),Bash(npm run build),Bash(npm run lint),Bash(npm run test)
-\`\`\`
+### Cloud note
 
-There's more information in the [GakrCLI action repo](https://github.com/gajjalaashok75-UI/gakrcli-action).
+This setup does not use a cloud OAuth server. There is no cloud server or Anthropic config for the old remote URLs, so the workflow uses the repository secret directly.
 
-After merging this PR, let's try mentioning @gakrcli in a comment on any PR to get started!`
+After merging this PR, mention \`@gakrcli\` in a comment on any issue or pull request to get started.\n\nFull guide: ${GITHUB_ACTION_SETUP_DOCS_URL}`
 
-export const CODE_REVIEW_PLUGIN_WORKFLOW_CONTENT = `name: GakrCLI Review
+// Auto workflow: handles new pull requests, new issues, and pushes to main.
+// It installs the published CLI with npm and runs it headless. The old
+// code-review plugin marketplace URL does not exist for this build.
+export const CODE_REVIEW_PLUGIN_WORKFLOW_CONTENT = `name: GakrCLI Auto
 
 on:
   pull_request:
     types: [opened, synchronize, ready_for_review, reopened]
-    # Optional: Only run on specific file changes
-    # paths:
-    #   - "src/**/*.ts"
-    #   - "src/**/*.tsx"
-    #   - "src/**/*.js"
-    #   - "src/**/*.jsx"
+  issues:
+    types: [opened]
+  push:
+    branches: [main]
+    # Change this branch name if your default branch is not main.
 
 jobs:
-  gakrcli-review:
-    # Optional: Filter by PR author
-    # if: |
-    #   github.event.pull_request.user.login == 'external-contributor' ||
-    #   github.event.pull_request.user.login == 'new-developer' ||
-    #   github.event.pull_request.author_association == 'FIRST_TIME_CONTRIBUTOR'
-
+  gakrcli-auto:
+    # Fork pull requests do not receive repository secrets, so skip them.
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     permissions:
-      contents: read
-      pull-requests: read
-      issues: read
-      id-token: write
+      contents: write
+      pull-requests: write
+      issues: write
+      actions: read
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
         with:
-          fetch-depth: 1
+          fetch-depth: 0
 
-      - name: Run GakrCLI Review
-        id: gakrcli-review
-        uses: gajjalaashok75-UI/gakrcli-action@v1
+      - name: Checkout pull request branch
+        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+        env:
+          GH_TOKEN: \${{ secrets.GITHUB_TOKEN }}
+        run: gh pr checkout \${{ github.event.pull_request.number }}
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
         with:
-          anthropic_api_key: \${{ secrets.ANTHROPIC_API_KEY }}
-          plugin_marketplaces: 'https://github.com/gajjalaashok75-UI/gakrcli.git'
-          plugins: 'code-review@gakrcli-plugins'
-          prompt: '/code-review:code-review \${{ github.repository }}/pull/\${{ github.event.pull_request.number }}'
-          # See https://github.com/gajjalaashok75-UI/gakrcli-action/blob/main/docs/usage.md
-          # or https://code.gakrcli.com/docs/en/cli-reference for available options
+          node-version: 20
 
+      - name: Install GakrCLI
+        run: npm i -g @gakr-gakr/gakrcli
+
+      - name: Run GakrCLI
+        timeout-minutes: 15
+        env:
+          # Use the repository secret named below.
+          # The wizard stores your key as OPENAI_API_KEY for OpenAI-compatible
+          # providers (OpenAI, NVIDIA NIM, OpenRouter, DeepSeek, and others).
+          # Set the repository variables GAKRCLI_BASE_URL and GAKRCLI_MODEL to
+          # target a custom endpoint or model.
+          # Progress: --heartbeat 30s prints a status line every 30s while quiet.
+          # The step stops after 15 minutes.
+          # Cloud OAuth is not available here: there is no cloud server or
+          # Anthropic config for that remote URL.
+          GAKR_CODE_USE_OPENAI: "1"
+          OPENAI_API_KEY: \${{ secrets.OPENAI_API_KEY }}
+          NVIDIA_API_KEY: \${{ secrets.OPENAI_API_KEY }}
+          OPENAI_BASE_URL: "\${{ vars.GAKRCLI_BASE_URL }}"
+          OPENAI_MODEL: "\${{ vars.GAKRCLI_MODEL || 'gpt-4o' }}"
+          GH_TOKEN: \${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gakrcli -p "You are GakrCLI running in GitHub Actions for \${{ github.repository }}. Event: \${{ github.event_name }}. Read the event payload at \$GITHUB_EVENT_PATH. For a pull_request event: review the pull request diff, post a review comment, and if you find clear bugs, fix them, run the relevant checks, commit, and push to the pull request branch. For an issues event: read the new issue, fix the problem in the repository, run the relevant checks, commit the changes to a new branch, and open a pull request with gh. For a push event: review the latest commits on the default branch, run the relevant checks, and report problems. Open a fix pull request only when the fix is clear. Do not ask questions; make the best decision." --output-format text --dangerously-skip-permissions --heartbeat 30s --max-turns 20
+
+      - name: Open pull request for changes
+        env:
+          GH_TOKEN: \${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if [ -n "\$(git status --porcelain)" ]; then
+            git config user.name "gakrcli[bot]"
+            git config user.email "gakrcli[bot]@users.noreply.github.com"
+            branch="gakrcli/update-\${{ github.run_id }}"
+            git checkout -b "\$branch"
+            git add -A
+            git commit -m "Apply GakrCLI changes"
+            git push origin "\$branch"
+            gh pr create --title "GakrCLI changes" --body "Changes made by GakrCLI." --base "\${{ github.event.repository.default_branch }}" --head "\$branch"
+          fi
 `

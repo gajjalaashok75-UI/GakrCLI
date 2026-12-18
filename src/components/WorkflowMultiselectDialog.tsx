@@ -14,6 +14,7 @@ type WorkflowOption = {
 
 type Props = {
   onSubmit: (selectedWorkflows: Workflow[]) => void;
+  onCancel: () => void;
   defaultSelections: Workflow[];
 };
 
@@ -24,7 +25,7 @@ const WORKFLOWS: WorkflowOption[] = [
   },
   {
     value: 'gakrcli-review' as const,
-    label: 'GakrCLI Code Review - Automated code review on new PRs',
+    label: 'GakrCLI Auto - Review new PRs, fix new issues, and check pushes to main',
   },
 ];
 
@@ -42,7 +43,7 @@ function renderInputGuide(exitState: ExitState): React.ReactNode {
   );
 }
 
-export function WorkflowMultiselectDialog({ onSubmit, defaultSelections }: Props): React.ReactNode {
+export function WorkflowMultiselectDialog({ onSubmit, onCancel, defaultSelections }: Props): React.ReactNode {
   const [showError, setShowError] = useState(false);
 
   const handleSubmit = useCallback(
@@ -61,23 +62,18 @@ export function WorkflowMultiselectDialog({ onSubmit, defaultSelections }: Props
     setShowError(false);
   }, []);
 
-  // Cancel just shows the error - user must select at least one workflow
-  const handleCancel = useCallback(() => {
-    setShowError(true);
-  }, []);
-
   return (
     <Dialog
       title="Select GitHub workflows to install"
       subtitle="We'll create a workflow file in your repository for each one you select."
-      onCancel={handleCancel}
+      onCancel={onCancel}
       inputGuide={renderInputGuide}
     >
       <Box>
         <Text dimColor>
-          More workflow examples (issue triage, CI fixes, etc.) at:{' '}
-          <Link url="https://github.com/anthropics/gakrcli-code-action/blob/main/examples/">
-            https://github.com/anthropics/gakrcli-code-action/blob/main/examples/
+          GakrCLI runs from the npm package{' '}
+          <Link url="https://www.npmjs.com/package/@gakr-gakr/gakrcli">
+            @gakr-gakr/gakrcli
           </Link>
         </Text>
       </Box>
@@ -90,7 +86,7 @@ export function WorkflowMultiselectDialog({ onSubmit, defaultSelections }: Props
         defaultValue={defaultSelections}
         onSubmit={handleSubmit}
         onChange={handleChange}
-        onCancel={handleCancel}
+        onCancel={onCancel}
         hideIndexes
       />
 
