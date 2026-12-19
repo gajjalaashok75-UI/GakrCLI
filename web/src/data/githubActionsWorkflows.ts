@@ -62,7 +62,8 @@ jobs:
           OPENAI_MODEL: "\${{ vars.GAKRCLI_MODEL || 'gpt-4o' }}"
           GH_TOKEN: \${{ secrets.GITHUB_TOKEN }}
         run: |
-          gakrcli -p "You are GakrCLI running in GitHub Actions for \${{ github.repository }}. Event: \${{ github.event_name }}. Read the event payload at \$GITHUB_EVENT_PATH. Follow the @gakrcli request in the issue, pull request, or comment. Inspect the repository, make the needed changes, run the relevant checks, commit the changes to a new branch, and open a pull request with gh. If no code change is needed, post a comment with your findings." --output-format text --dangerously-skip-permissions --heartbeat 30s --max-turns 50
+          set -o pipefail
+          gakrcli -p "You are GakrCLI running in GitHub Actions for \${{ github.repository }}. Event: \${{ github.event_name }}. Read the event payload at \$GITHUB_EVENT_PATH. Follow the @gakrcli request in the issue, pull request, or comment. Inspect the repository, make the needed changes, run the relevant checks. If the event comes from a pull request, push changes to that pull request branch; otherwise commit the changes to a new branch and open a pull request with gh. If no code change is needed, explain your findings in your final answer; the workflow posts it as a comment." --output-format text --dangerously-skip-permissions --heartbeat 30s --max-turns 50 | tee "$RUNNER_TEMP/gakrcli-output.txt"
 
       - name: Open pull request for changes
         env:
@@ -77,6 +78,25 @@ jobs:
             git commit -m "Apply GakrCLI changes"
             git push origin "\$branch"
             gh pr create --title "GakrCLI changes" --body "Changes made by GakrCLI." --base "\${{ github.event.repository.default_branch }}" --head "\$branch"
+          fi
+
+      - name: Post GakrCLI response
+        if: always()
+        env:
+          GH_TOKEN: \${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if [ ! -s "$RUNNER_TEMP/gakrcli-output.txt" ]; then
+            exit 0
+          fi
+          number="\${{ github.event.pull_request.number || github.event.issue.number }}"
+          if [ -z "\$number" ]; then
+            exit 0
+          fi
+          is_pr="\${{ github.event_name == 'pull_request' || github.event_name == 'pull_request_review' || github.event_name == 'pull_request_review_comment' || github.event.issue.pull_request != null }}"
+          if [ "\$is_pr" = "true" ]; then
+            gh pr comment "\$number" --body-file "$RUNNER_TEMP/gakrcli-output.txt"
+          else
+            gh issue comment "\$number" --body-file "$RUNNER_TEMP/gakrcli-output.txt"
           fi
 `
 
@@ -141,7 +161,8 @@ jobs:
           OPENAI_MODEL: "\${{ vars.GAKRCLI_MODEL || 'gpt-4o' }}"
           GH_TOKEN: \${{ secrets.GITHUB_TOKEN }}
         run: |
-          gakrcli -p "You are GakrCLI running in GitHub Actions for \${{ github.repository }}. Event: \${{ github.event_name }}. Read the event payload at \$GITHUB_EVENT_PATH. For a pull_request event: review the pull request diff, post a review comment, and if you find clear bugs, fix them, run the relevant checks, commit, and push to the pull request branch. For an issues event: read the new issue, fix the problem in the repository, run the relevant checks, commit the changes to a new branch, and open a pull request with gh. For a push event: review the latest commits on the default branch, run the relevant checks, and report problems. Open a fix pull request only when the fix is clear. Do not ask questions; make the best decision." --output-format text --dangerously-skip-permissions --heartbeat 30s --max-turns 50
+          set -o pipefail
+          gakrcli -p "You are GakrCLI running in GitHub Actions for \${{ github.repository }}. Event: \${{ github.event_name }}. Read the event payload at \$GITHUB_EVENT_PATH. For a pull_request event: review the pull request diff, and if you find clear bugs, fix them, run the relevant checks, commit, and push to the pull request branch. For an issues event: read the new issue, fix the problem in the repository, run the relevant checks, commit the changes to a new branch, and open a pull request with gh. For a push event: review the latest commits on the default branch, run the relevant checks, and report problems. Open a fix pull request only when the fix is clear. Always explain your review and what you changed in your final answer; the workflow posts it as a comment. Do not ask questions; make the best decision." --output-format text --dangerously-skip-permissions --heartbeat 30s --max-turns 50 | tee "$RUNNER_TEMP/gakrcli-output.txt"
 
       - name: Open pull request for changes
         env:
@@ -156,5 +177,24 @@ jobs:
             git commit -m "Apply GakrCLI changes"
             git push origin "\$branch"
             gh pr create --title "GakrCLI changes" --body "Changes made by GakrCLI." --base "\${{ github.event.repository.default_branch }}" --head "\$branch"
+          fi
+
+      - name: Post GakrCLI response
+        if: always()
+        env:
+          GH_TOKEN: \${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if [ ! -s "$RUNNER_TEMP/gakrcli-output.txt" ]; then
+            exit 0
+          fi
+          number="\${{ github.event.pull_request.number || github.event.issue.number }}"
+          if [ -z "\$number" ]; then
+            exit 0
+          fi
+          is_pr="\${{ github.event_name == 'pull_request' || github.event_name == 'pull_request_review' || github.event_name == 'pull_request_review_comment' || github.event.issue.pull_request != null }}"
+          if [ "\$is_pr" = "true" ]; then
+            gh pr comment "\$number" --body-file "$RUNNER_TEMP/gakrcli-output.txt"
+          else
+            gh issue comment "\$number" --body-file "$RUNNER_TEMP/gakrcli-output.txt"
           fi
 `

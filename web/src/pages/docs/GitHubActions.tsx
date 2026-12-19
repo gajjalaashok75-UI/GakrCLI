@@ -29,7 +29,7 @@ export default function GitHubActions() {
         update a pull request with <code>gh</code>.
       </p>
       <ul>
-        <li><strong>New pull request</strong> — reviews the diff, posts a review comment, and pushes a fix when it finds a clear bug.</li>
+        <li><strong>New pull request</strong> — reviews the diff, posts the review as a PR comment, and pushes a fix when it finds a clear bug.</li>
         <li><strong>New issue</strong> — reads the issue, makes the fix, and opens a pull request.</li>
         <li><strong>Push to main</strong> — reviews the latest commits, runs checks, and reports problems.</li>
         <li><strong>@gakrcli mention</strong> — runs when an owner, member, or collaborator mentions <code>@gakrcli</code> in an issue or pull request comment.</li>
@@ -133,7 +133,7 @@ gh variable set GAKRCLI_MODEL --body "nvidia/nemotron-3-ultra-550b-a55b"`}</code
             <tr>
               <td>New pull request (<code>opened</code>, <code>synchronize</code>, <code>ready_for_review</code>, <code>reopened</code>)</td>
               <td>GakrCLI Auto</td>
-              <td>Checks out the PR branch, reviews the diff, posts a review comment, and can push a fix.</td>
+              <td>Checks out the PR branch, reviews the diff, posts the review as a PR comment, and can push a fix.</td>
             </tr>
             <tr>
               <td>New issue (<code>opened</code>)</td>
@@ -148,7 +148,7 @@ gh variable set GAKRCLI_MODEL --body "nvidia/nemotron-3-ultra-550b-a55b"`}</code
             <tr>
               <td><code>@gakrcli</code> in a comment or review</td>
               <td>GakrCLI</td>
-              <td>Runs the request, checks out the PR branch when needed, commits to a new branch, and opens a pull request or posts findings. The author must be OWNER, MEMBER, or COLLABORATOR.</td>
+              <td>Runs the request, checks out the PR branch when needed, commits to a new branch, and opens a pull request or posts the response as a comment. The author must be OWNER, MEMBER, or COLLABORATOR.</td>
             </tr>
             <tr>
               <td>Issue or PR title/body contains <code>@gakrcli</code></td>
@@ -164,8 +164,18 @@ gh variable set GAKRCLI_MODEL --body "nvidia/nemotron-3-ultra-550b-a55b"`}</code
         </table>
       </div>
       <p>
+        The workflow captures the final <code>gakrcli</code> output and posts it as a comment on the pull
+        request or issue, so the review is visible on GitHub, not only in the Actions log. Push events have
+        no pull request or issue to comment on, so their output stays in the Actions log.
+      </p>
+              <p>
         Pushes made with <code>GITHUB_TOKEN</code> do not start new workflow runs, so a fix push does not
         create a loop.
+      </p>
+      <p>
+        Branches created by GakrCLI are named <code>gakrcli/update-&lt;run id&gt;</code>. Turn on
+        <strong>Settings → General → Automatically delete head branches</strong> in the repository so these
+        branches are removed after their pull request is merged.
       </p>
 
       <h2 id="status">status and time limits</h2>

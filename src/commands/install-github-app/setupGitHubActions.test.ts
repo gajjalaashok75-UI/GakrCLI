@@ -266,6 +266,10 @@ test('setupGitHubActions creates only the selected review workflow', async () =>
   expect(workflowText).toContain('--max-turns 50')
   expect(workflowText).toContain('timeout-minutes: 15')
   expect(workflowText).not.toContain('ANTHROPIC_API_KEY')
+  expect(workflowText).toContain('| tee "$RUNNER_TEMP/gakrcli-output.txt"')
+  expect(workflowText).toContain('name: Post GakrCLI response')
+  expect(workflowText).toContain('gh pr comment')
+  expect(workflowText).toContain('gh issue comment')
 
   expect(secretSet?.args).toContain('OPENAI_API_KEY')
   expect(secretSet?.args).toContain('api-token')
@@ -321,6 +325,8 @@ test('setupGitHubActions applies a custom secret name and local provider env', a
   expect(workflowText).not.toContain('${{ secrets.OPENAI_API_KEY }}')
   expect(workflowText).toContain('OPENAI_BASE_URL: "https://example.test/v1"')
   expect(workflowText).toContain('OPENAI_MODEL: "example-model"')
+  expect(workflowText).toContain('name: Post GakrCLI response')
+  expect(workflowText).toContain('gh pr comment')
 
   const secretSet = execCalls.find(call =>
     call.args.includes('secret') && call.args.includes('set'),
