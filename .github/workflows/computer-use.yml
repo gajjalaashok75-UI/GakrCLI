@@ -1,0 +1,172 @@
+name: Computer Use
+
+# The computer-use layer has platform-specific backends (xdotool on Linux,
+# Win32 + UI Automation on Windows, CoreGraphics on macOS). Until this
+# workflow existed, only the Linux backend had ever been executed — the other
+# two were reviewed by reading. These jobs run the unit suites everywhere and
+# the live smoke harness on each real OS.
+
+on:
+  pull_request:
+    paths:
+      - 'src/services/mcp/computerUse/**'
+      - 'src/utils/computerUse/**'
+      - 'scripts/cu-smoke.mjs'
+      - '.github/workflows/computer-use.yml'
+  push:
+    branches:
+      - master
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  unit:
+    name: unit (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: .bun-version
+
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Computer-use unit tests
+        run: bun test src/utils/computerUse src/services/mcp/computerUse
+
+      - name: Build
+        run: bun run build
+
+  smoke-linux:
+    name: live smoke (ubuntu + Xvfb)
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: .bun-version
+
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Install X11 tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            xvfb x11-utils xdotool scrot imagemagick wmctrl xclip x11-apps
+
+      - name: Build
+        run: bun run build
+
+      - name: Start Xvfb and a window to drive
+        run: |
+          Xvfb :99 -screen 0 1280x800x24 &
+          sleep 2
+          export DISPLAY=:99
+          xmessage -geometry 400x200+100+100 "computer-use smoke target" &
+          sleep 2
+          xdotool getdisplaygeometry
+
+      - name: Live smoke
+        env:
+          DISPLAY: ':99'
+        run: node scripts/cu-smoke.mjs
+
+      - name: Capture + latency report
+        env:
+          DISPLAY: ':99'
+        run: node scripts/cu-bench.mjs --json > cu-bench.json && cat cu-bench.json
+
+      - name: Upload reports
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: cu-reports-linux
+          path: cu-bench.json
+          if-no-files-found: warn
+
+  # Windows and macOS runners cannot grant Accessibility/TCC permission to a
+  # synthetic-event process, so parts of the live smoke are expected to skip.
+  # They are non-blocking until a first green run has been observed on each;
+  # a red run here is a finding to triage, not a merge blocker.
+  smoke-windows:
+    name: live smoke (windows)
+    runs-on: windows-latest
+    timeout-minutes: 25
+    continue-on-error: true
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: .bun-version
+
+      - name: Set up Python (UI Automation bridge)
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: '3.12'
+
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Build
+        run: bun run build
+
+      - name: Live smoke
+        run: node scripts/cu-smoke.mjs
+
+  smoke-macos:
+    name: live smoke (macos)
+    runs-on: macos-latest
+    timeout-minutes: 25
+    continue-on-error: true
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: .bun-version
+
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Build
+        run: bun run build
+
+      - name: Live smoke
+        run: node scripts/cu-smoke.mjs

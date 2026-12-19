@@ -287,3 +287,63 @@ to any single change:
 
 Run these files in separate processes (or separate shards), and do not read
 these failures as regressions.
+
+## Computer use (MCP server)
+
+- The server is `src/services/mcp/computerUse/` (tools, gates, dispatch, artifacts,
+  pixel compare); the host adapter and per-platform drivers are in
+  `src/utils/computerUse/`. Both are inside `src/` so the Bun-globals guard
+  (`__tests__/noDirectBunGlobals.test.ts`) covers them.
+- Linux runtime deps: `xdotool`, `scrot`, ImageMagick `convert`, `xrandr`, `xclip`,
+  `wmctrl`. Missing tools must surface as tool errors, never as empty images.
+- Verify against a real X server, not mocks: `Xvfb :99 -screen 0 1280x800x24`,
+  `DISPLAY=:99 xterm`, then drive `node dist/cli.mjs --computer-use-mcp` over
+  JSON-RPC on stdio (`initialize` → `tools/list` → `tools/call`). The approval
+  gate needs `request_access {apps:["xterm"]}` first; on Xvfb there is no window
+  manager, so frontmost identity falls back to the pointer.
+- Two identity namespaces must stay in sync: `listInstalled()` reports `.desktop`
+  basenames (`debian-xterm`), `getFrontmostApp()` must report the same, not the
+  exe path.
+- Design notes and the comparison with reference implementations live in
+  `references/COMPUTER_USE_REPORT.md` (gitignored, along with the clones). Round 5 adds
+  `references/CROSS_PLATFORM_VERIFICATION.md` (24 tools × 3 platforms, every cell labelled
+  LIVE / CI / SOURCE) and `references/COMPUTER_USE_SECURITY_AUDIT.md` (gate inventory and open
+  findings), and `references/WINDOWS_MACOS_TEST_PLAN.md` (the per-tool Windows/macOS checklist and
+  debug toolkit). Keep the labels honest: nothing is LIVE on Windows or macOS until the smoke has a
+  green run *and* the checklist has been walked there.
+- Latency: every mutating tool pays one post-action capture + diff (~200 ms on
+  Xvfb), so per-action tooling costs show up twice. Measure with a JSON-RPC
+  harness that times `tools/call`; the platform methods
+  (`loadPlatform().input.click`, `screenshot.captureScreenScoped`) are where the
+  fixed costs live. `xdotool click` must pass `--delay` — its 100 ms default was
+  the single largest cost in the surface.
+- The cross-platform executor (`executorCrossPlatform.ts`) is the Linux/Windows
+  counterpart of the macOS `executor.ts`. When adding behaviour, check the macOS
+  implementation first: `viaClipboard`, `holdKey` release-on-error and the
+  clipboard save/restore already existed there and were missing on Linux/Windows.
+- Windows clipboard goes through the persistent Python bridge
+  (`clipboard_read`/`clipboard_write` in `win32/bridge.py`), not PowerShell —
+  a cold PowerShell start is ~1 s and the clipboard guard runs on every
+  click-tier action.
+- **Scroll sign is the classic cross-platform trap here.** The tool layer maps
+  `scroll_direction: 'down'` to a *positive* dy. Linux agrees (positive → wheel
+  button 5 = down); CoreGraphics and Win32 do not (positive wheel delta = up).
+  Any new backend must negate at its boundary. Pinned by
+  `__tests__/scrollSign.test.ts`, which asserts the generated script/delta rather
+  than mocking the platform.
+- **Never let a platform call fail silently.** `xdotool` reports an unknown
+  keysym on stderr *and exits 0*; `Bun.spawnSync` caches `PATH` at process start
+  (so a PATH shim in a test will not be found — assert the generated script
+  instead, or use a pure builder function). Unknown key names must be an error on
+  every platform: Linux parses the stderr, macOS/Windows validate before spawning.
+- Verification is two-tier: `bun test src/utils/computerUse` for logic, then
+  `node scripts/cu-smoke.mjs` (needs `bun run build` first) for the real tool
+  surface — 19 checks that assert results, e.g. `mouse_move` lands within 2 px.
+  `node scripts/cu-bench.mjs` produces the latency table. CI:
+  `.github/workflows/computer-use.yml` (ubuntu blocking, windows/macos
+  non-blocking until a first green run, since those runners cannot grant
+  Accessibility/TCC).
+- Only Linux is verifiable on this host. Anything touching `platforms/win32.ts`,
+  `win32/bridge.py`, `native/input/backends/darwin.ts` or the Swift shim is
+  source-reviewed, and must be labelled that way in the docs — do not report it
+  as verified.
