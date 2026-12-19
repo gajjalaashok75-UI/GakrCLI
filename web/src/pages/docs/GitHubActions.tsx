@@ -8,6 +8,7 @@ const toc = [
   { id: 'workflows', label: 'workflow files' },
   { id: 'events', label: 'events and behavior' },
   { id: 'status', label: 'status and time limits' },
+  { id: 'security', label: 'security and branches' },
   { id: 'prompts', label: 'example prompts' },
   { id: 'troubleshooting', label: 'troubleshooting' },
 ]
@@ -172,6 +173,17 @@ gh variable set GAKRCLI_MODEL --body "gpt-4o"`}</code></pre>
         <strong>Settings → General → Automatically delete head branches</strong> in the repository so these
         branches are removed after their pull request is merged.
       </p>
+
+      <h2 id="security">security and branches</h2>
+      <ul>
+        <li><strong>Branch naming</strong> — GakrCLI creates branches named <code>gakrcli/update-&lt;run id&gt;</code>. Turn on <strong>Settings → General → Automatically delete head branches</strong> so they are removed after their pull request is merged.</li>
+        <li><strong>No run loop</strong> — pushes made with <code>GITHUB_TOKEN</code> do not start new workflow runs. When GakrCLI pushes a fix to a pull request branch, no second run starts, so there is no infinite loop.</li>
+        <li><strong>Second review</strong> — a new review only starts when a person pushes new commits (a <code>synchronize</code> event) or reopens the pull request. After a merge, a push to <code>main</code> starts a run that reviews the latest commits.</li>
+        <li><strong>Fork pull requests</strong> — skipped, because forks do not receive repository secrets.</li>
+        <li><strong>Mention authors</strong> — only OWNER, MEMBER, or COLLABORATOR authors can trigger <code>@gakrcli</code>. Other comments are ignored.</li>
+        <li><strong>Secrets</strong> — only <code>OPENAI_API_KEY</code> is needed. Do not add other provider keys to the workflow. Use repository variables for the endpoint and model.</li>
+        <li><strong>Workflow changes</strong> — <code>GITHUB_TOKEN</code> cannot push changes to <code>.github/workflows/*</code>. Update workflow files through a pull request created by a user.</li>
+      </ul>
 
       <h2 id="status">status and time limits</h2>
       <p>
