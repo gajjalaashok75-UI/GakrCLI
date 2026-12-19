@@ -16,6 +16,10 @@ import { readdirSync, readFileSync, statSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 
 const ROOT = resolve(import.meta.dirname, '..')
+// The MCP server package was vendored (`vendor/computer-use-mcp`) and lived
+// outside every scan root, so its direct Bun calls survived the original fix.
+const MCP_ROOT = resolve(ROOT, '../../services/mcp/computerUse')
+const SCAN_ROOTS = [ROOT, MCP_ROOT]
 const COMPAT_FILE = join(ROOT, 'bunCompat.ts')
 
 // Only the globals the compat layer replaces. `Bun.wrapAnsi`, `Bun.hash`, etc.
@@ -56,12 +60,14 @@ function codeLines(source: string): Array<{ line: number; text: string }> {
 test('computer-use backends do not call Bun globals directly', () => {
   const offenders: string[] = []
 
-  for (const file of walk(ROOT)) {
-    if (file === COMPAT_FILE) continue
-    for (const { line, text } of codeLines(readFileSync(file, 'utf8'))) {
-      for (const g of GUARDED_GLOBALS) {
-        if (text.includes(g)) {
-          offenders.push(`${file.replace(ROOT + '/', '')}:${line} → ${g}`)
+  for (const root of SCAN_ROOTS) {
+    for (const file of walk(root)) {
+      if (file === COMPAT_FILE) continue
+      for (const { line, text } of codeLines(readFileSync(file, 'utf8'))) {
+        for (const g of GUARDED_GLOBALS) {
+          if (text.includes(g)) {
+            offenders.push(`${file.replace(ROOT + '/', '')}:${line} → ${g}`)
+          }
         }
       }
     }

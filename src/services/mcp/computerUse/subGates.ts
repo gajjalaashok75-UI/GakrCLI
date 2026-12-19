@@ -7,6 +7,7 @@ export const ALL_SUB_GATES_ON: CuSubGates = {
   hideBeforeAction: true,
   autoTargetDisplay: true,
   clipboardGuard: true,
+  actionVerification: true,
 }
 
 export const ALL_SUB_GATES_OFF: CuSubGates = {
@@ -16,4 +17,5 @@ export const ALL_SUB_GATES_OFF: CuSubGates = {
   hideBeforeAction: false,
   autoTargetDisplay: false,
   clipboardGuard: false,
+  actionVerification: false,
 }

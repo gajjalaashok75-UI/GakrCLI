@@ -105,6 +105,27 @@ const BLOCKED_WIN32 = new Set([
 ])
 
 /**
+ * X11/GNOME/KDE shortcuts that leave the app the user granted: spawn a
+ * terminal, switch VT, kill the X server, lock or log out the session.
+ * Without this list Linux fell through to BLOCKED_WIN32, which misses every
+ * Linux-specific launcher (`ctrl+alt+t` being the obvious one).
+ */
+const BLOCKED_LINUX = new Set([
+  'ctrl+alt+t', // terminal emulator
+  'ctrl+alt+delete', // logout / restart dialog
+  'ctrl+alt+backspace', // kill the X server
+  'alt+f2', // GNOME run dialog
+  'alt+f4', // close window
+  'alt+tab', // window switcher
+  'alt+print', // SysRq (REISUB) — kernel-level
+  'meta+l', // lock screen (GNOME)
+  'meta+d', // show desktop
+  'ctrl+alt+l', // lock screen (KDE / older GNOME)
+  // VT switch: ctrl+alt+F1..F12 hands the console to another session.
+  ...Array.from({ length: 12 }, (_, i) => `ctrl+alt+f${i + 1}`),
+])
+
+/**
  * Partition into sorted-canonical modifiers and non-modifier keys.
  * Shared by normalizeKeySequence (join for display) and isSystemKeyCombo
  * (check mods+each-key to catch the cmd+q+a suffix bypass).
@@ -155,11 +176,19 @@ export function normalizeKeySequence(seq: string): string {
  * that falls through to false. Covers the click-modifier case where
  * `left_click(text="cmd")` is legitimate.
  */
+const BLOCKLISTS: Readonly<
+  Record<'darwin' | 'win32' | 'linux', ReadonlySet<string>>
+> = {
+  darwin: BLOCKED_DARWIN,
+  win32: BLOCKED_WIN32,
+  linux: BLOCKED_LINUX,
+}
+
 export function isSystemKeyCombo(
   seq: string,
-  platform: 'darwin' | 'win32',
+  platform: 'darwin' | 'win32' | 'linux',
 ): boolean {
-  const blocklist = platform === 'darwin' ? BLOCKED_DARWIN : BLOCKED_WIN32
+  const blocklist = BLOCKLISTS[platform]
   const { mods, keys } = partitionKeys(seq)
   const prefix = mods.length > 0 ? mods.join('+') + '+' : ''
 
@@ -183,5 +212,6 @@ export const _test = {
   CANONICAL_MODIFIER,
   BLOCKED_DARWIN,
   BLOCKED_WIN32,
+  BLOCKED_LINUX,
   MODIFIER_ORDER,
 }

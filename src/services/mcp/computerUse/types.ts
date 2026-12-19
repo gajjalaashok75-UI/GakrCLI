@@ -4,6 +4,17 @@ import type {
   ScreenshotResult,
 } from './executor.js'
 
+export type {
+  ComputerExecutor,
+  ComputerExecutorCapabilities,
+  DisplayGeometry,
+  FrontmostApp,
+  InstalledApp,
+  ResolvePrepareCaptureResult,
+  RunningApp,
+  ScreenshotResult,
+} from './executor.js'
+
 /** `ScreenshotResult` without the base64 blob. The shape hosts persist for
  *  cross-respawn `scaleCoord` survival. */
 export type ScreenshotDims = Omit<ScreenshotResult, 'base64'>
@@ -131,6 +142,12 @@ export interface CuSubGates {
    * a non-"click" app becomes frontmost, or at turn end.
    */
   clipboardGuard: boolean
+  /**
+   * Capture the screen after every mutating action and report when nothing
+   * changed, so "Clicked." becomes a fact the model can act on. Costs one
+   * screenshot per action; the frame is reused by the next staleness check.
+   */
+  actionVerification: boolean
 }
 
 // ----------------------------------------------------------------------------
@@ -171,7 +188,7 @@ export interface CuPermissionRequest {
    * `executor.capabilities.screenshotFiltering` so the renderer doesn't
    * need to know about platforms.
    */
-  screenshotFiltering: 'native' | 'none'
+  screenshotFiltering: 'native' | 'redacted' | 'none'
   /**
    * Present only when TCC permissions are NOT yet granted. When present,
    * the renderer shows a TCC toggle panel (two rows: Accessibility, Screen
@@ -277,6 +294,14 @@ export interface ComputerUseHostAdapter {
     jpegBase64: string,
     rect: { x: number; y: number; width: number; height: number },
   ): Buffer | null
+
+  /**
+   * Fraction of screen cells that changed between two frames (0–1), or null
+   * when the host cannot decode images. Used to turn "Clicked." into a fact:
+   * the screen is captured after a mutating action and compared with the frame
+   * from before it.
+   */
+  diffFrames?(beforeJpegBase64: string, afterJpegBase64: string): number | null
 }
 
 // ----------------------------------------------------------------------------
@@ -420,6 +445,15 @@ export interface ComputerUseOverrides {
    * cold start → pixel validation skipped (click proceeds).
    */
   lastScreenshot?: ScreenshotResult
+
+  /**
+   * Most recent capture of the current screen — the frame from after the
+   * previous action, or the last screenshot the model saw. Unlike
+   * `lastScreenshot` it is not necessarily an image the model has seen, so it
+   * is only used to answer "what is on screen right now": the staleness guard
+   * compares against it, and post-action verification diffs it.
+   */
+  lastFrame?: ScreenshotResult
 
   /**
    * Fired after every `prepareForAction` with the bundle IDs it just hid.
@@ -627,7 +661,7 @@ export interface CuTeachPermissionRequest {
   /** Model-provided reason. Shown in the dialog headline ("guide you through {reason}"). */
   reason: string
   apps: ResolvedAppRequest[]
-  screenshotFiltering: 'native' | 'none'
+  screenshotFiltering: 'native' | 'redacted' | 'none'
   /** Present only when TCC is ungranted — same semantics as `CuPermissionRequest.tccState`. */
   tccState?: {
     accessibility: boolean

@@ -1,4 +1,4 @@
-import type { CoordinateMode, CuSubGates } from '@gakr/computer-use-mcp/types'
+import type { CoordinateMode, CuSubGates } from 'src/services/mcp/computerUse/types.js'
 
 import { getDynamicConfig_CACHED_MAY_BE_STALE } from '../../services/analytics/growthbook.js'
 
@@ -9,7 +9,8 @@ type ChicagoConfig = CuSubGates & {
 
 const DEFAULTS: ChicagoConfig = {
   enabled: true,
-  pixelValidation: false,
+  pixelValidation: true,
+  actionVerification: true,
   clipboardPasteMultiline: true,
   mouseAnimation: true,
   hideBeforeAction: true,

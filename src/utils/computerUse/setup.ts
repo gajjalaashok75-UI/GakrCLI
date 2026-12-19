@@ -1,4 +1,4 @@
-import { buildComputerUseTools } from '@gakr/computer-use-mcp'
+import { buildComputerUseTools } from 'src/services/mcp/computerUse/index.js'
 import { join } from 'path'
 import { buildMcpToolName } from '../../services/mcp/mcpStringUtils.js'
 import type { ScopedMcpServerConfig } from '../../services/mcp/types.js'

@@ -16,13 +16,15 @@
  */
 
 import type { FrontmostAppInfo, InputBackend } from '../types.js'
+import { bunSpawn, bunSpawnSync } from 'src/utils/computerUse/bunCompat.js'
+import { buildWin32WheelScript } from 'src/utils/computerUse/win32/shared.js'
 
 // ---------------------------------------------------------------------------
 // PowerShell helper — run a script and return trimmed stdout
 // ---------------------------------------------------------------------------
 
 function ps(script: string): string {
-  const result = Bun.spawnSync({
+  const result = bunSpawnSync({
     cmd: ['powershell', '-NoProfile', '-NonInteractive', '-Command', script],
     stdout: 'pipe',
     stderr: 'pipe',
@@ -31,7 +33,7 @@ function ps(script: string): string {
 }
 
 async function psAsync(script: string): Promise<string> {
-  const proc = Bun.spawn(
+  const proc = bunSpawn(
     ['powershell', '-NoProfile', '-NonInteractive', '-Command', script],
     { stdout: 'pipe', stderr: 'pipe' },
   )
@@ -227,15 +229,26 @@ export const mouseButton: InputBackend['mouseButton'] = async (
   }
 }
 
+/**
+ * Contract: positive = down/right. Win32 is the opposite — a positive
+ * WHEEL/HWHEEL delta is "rotated forward, away from the user" (up/right).
+ */
+export function buildWheelScript(
+  amount: number,
+  direction: 'vertical' | 'horizontal',
+): string {
+  return buildWin32WheelScript(WIN32_TYPES, amount, direction)
+}
+
 export const mouseScroll: InputBackend['mouseScroll'] = async (
   amount,
   direction,
 ) => {
-  const flag =
-    direction === 'vertical' ? 'MOUSEEVENTF_WHEEL' : 'MOUSEEVENTF_HWHEEL'
-  ps(
-    `${WIN32_TYPES}; $i = New-Object CuWin32+INPUT; $i.type=[CuWin32]::INPUT_MOUSE; $i.mi.dwFlags=[CuWin32]::${flag}; $i.mi.mouseData=${amount * 120}; [CuWin32]::SendInput(1, @($i), [Runtime.InteropServices.Marshal]::SizeOf($i)) | Out-Null`,
-  )
+  ps(buildWheelScript(amount, direction))
+}
+
+function unknownKeyError(name: string): string {
+  return `key: unknown key name "${name}" on Windows. Use a single character or a key name such as ctrl, shift, alt, win, enter, tab, escape, up, down, f1-f12.`
 }
 
 export const key: InputBackend['key'] = async (keyName, action) => {
@@ -252,6 +265,8 @@ export const key: InputBackend['key'] = async (keyName, action) => {
     ps(
       `${WIN32_TYPES}; $vk = [CuWin32]::VkKeyScan([char]${charCode}) -band 0xFF; [CuWin32]::keybd_event([byte]$vk, 0, ${flags}, [UIntPtr]::Zero)`,
     )
+  } else {
+    throw new Error(unknownKeyError(keyName))
   }
 }
 
@@ -282,6 +297,8 @@ export const keys: InputBackend['keys'] = async parts => {
   } else if (finalKey.length === 1) {
     const charCode = finalKey.charCodeAt(0)
     script += `$vk = [CuWin32]::VkKeyScan([char]${charCode}) -band 0xFF; [CuWin32]::keybd_event([byte]$vk, 0, 0, [UIntPtr]::Zero); [CuWin32]::keybd_event([byte]$vk, 0, 2, [UIntPtr]::Zero); `
+  } else {
+    throw new Error(unknownKeyError(finalKey))
   }
   for (const mk of modifiers.reverse()) {
     script += `[CuWin32]::keybd_event(${mk}, 0, 2, [UIntPtr]::Zero); `

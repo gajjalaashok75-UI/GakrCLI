@@ -6,13 +6,14 @@
  */
 
 import type { FrontmostAppInfo, InputBackend } from '../types.js'
+import { bunSpawn, bunSpawnSync } from 'src/utils/computerUse/bunCompat.js'
 
 // ---------------------------------------------------------------------------
 // Shell helper — run a command and return trimmed stdout
 // ---------------------------------------------------------------------------
 
 function run(cmd: string[]): string {
-  const result = Bun.spawnSync({
+  const result = bunSpawnSync({
     cmd,
     stdout: 'pipe',
     stderr: 'pipe',
@@ -21,7 +22,7 @@ function run(cmd: string[]): string {
 }
 
 async function runAsync(cmd: string[]): Promise<string> {
-  const proc = Bun.spawn(cmd, { stdout: 'pipe', stderr: 'pipe' })
+  const proc = bunSpawn(cmd, { stdout: 'pipe', stderr: 'pipe' })
   const out = await new Response(proc.stdout).text()
   await proc.exited
   return out.trim()

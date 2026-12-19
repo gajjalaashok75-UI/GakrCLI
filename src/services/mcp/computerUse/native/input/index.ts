@@ -1,8 +1,10 @@
 /**
- * @gakr/computer-use-input — macOS keyboard & mouse simulation (enigo)
+ * Native keyboard / mouse facade for the Computer Use MCP.
  *
- * This package wraps the macOS-only native enigo .node module.
- * For Windows/Linux, use src/utils/computerUse/platforms/ instead.
+ * Picks the backend for the current platform: `backends/darwin.ts` (osascript
+ * System Events), `backends/win32.ts` (SendInput) or `backends/linux.ts`
+ * (xdotool). Windows and Linux normally go through
+ * `src/utils/computerUse/platforms/` instead.
  */
 
 export interface FrontmostAppInfo {
@@ -28,6 +30,8 @@ export interface InputBackend {
   getFrontmostAppInfo(): FrontmostAppInfo | null
 }
 
+let loadError: unknown
+
 function loadBackend(): InputBackend | null {
   try {
     if (process.platform === 'darwin') {
@@ -37,13 +41,22 @@ function loadBackend(): InputBackend | null {
     } else if (process.platform === 'linux') {
       return require('./backends/linux.js') as InputBackend
     }
-  } catch {
+  } catch (err) {
+    // Keep the reason: `isSupported === false` on a supported platform means
+    // the backend failed to load, not that the platform is unsupported.
+    loadError = err
     return null
   }
   return null
 }
 
 const backend = loadBackend()
+
+/** Why the backend failed to load, when it did. Used by the host loader to
+ *  report the real cause instead of "not supported on this platform". */
+export function getInputBackendLoadError(): unknown {
+  return loadError
+}
 
 export const isSupported = backend !== null
 export const moveMouse = backend?.moveMouse

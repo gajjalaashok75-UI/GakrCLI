@@ -151,6 +151,11 @@ export interface CuCallTelemetry {
  */
 export type CuCallToolResult = CallToolResult & {
   screenshot?: ScreenshotResult
+  /**
+   * Screen state captured after this action, for the host's frame cache.
+   * Internal: never serialized to the model, unlike `screenshot`.
+   */
+  frame?: ScreenshotResult
   /** Piggybacked telemetry — stripped by the host wrapper before SDK return. */
   telemetry?: CuCallTelemetry
 }
@@ -626,6 +631,17 @@ async function runInputActionGates(
     if (bound === true) return null // pass — bound window gated separately
   }
 
+  // Pointer-derived frontmost (Linux without a WM): the identity IS the
+  // pointer target, so gating a pointer move on it is circular — the model
+  // could never move off an ungranted window. Clicks and keys stay gated;
+  // a move lands nothing.
+  if (
+    actionKind === 'mouse_position' &&
+    adapter.executor.capabilities.frontmostIdentity === 'pointer'
+  ) {
+    return null
+  }
+
   // Frontmost gate. Check FRESH on every call.
   const frontmost = await adapter.executor.getFrontmostApp()
 
@@ -862,7 +878,11 @@ async function takeScreenshotWithRetry(
 // Grapheme iteration — §6 item 7, ported from the Vercept acquisition
 // ---------------------------------------------------------------------------
 
-const INTER_GRAPHEME_SLEEP_MS = 8 // §6 item 4 — 125 Hz USB polling
+const INTER_GRAPHEME_SLEEP_MS = 8
+
+/** Graphemes per executor.type() call. Bounded so an abort is never more
+ *  than one chunk away. */
+const TYPE_CHUNK_MAX = 24
 
 function segmentGraphemes(text: string): string[] {
   try {
@@ -1943,6 +1963,7 @@ async function executeTeachStep(
     ...subGates,
     hideBeforeAction: false,
     pixelValidation: false,
+    actionVerification: false,
     // Anchors are pre-computed against the display at batch start.
     // A mid-batch resolver switch would break tooltip positioning.
     autoTargetDisplay: false,
@@ -2402,6 +2423,7 @@ async function handleScreenshot(
       displayId: result.displayId,
       originX: result.originX,
       originY: result.originY,
+      redactedApps: result.redactedApps,
     }
 
     const monitorNote = await buildMonitorNote(
@@ -2411,10 +2433,13 @@ async function handleScreenshot(
       overrides.onDisplayPinned !== undefined,
     )
 
+    const redactionNote = buildRedactionNote(shot.redactedApps)
+
     return {
       content: [
         ...(monitorNote ? [{ type: 'text' as const, text: monitorNote }] : []),
         ...(hiddenNote ? [{ type: 'text' as const, text: hiddenNote }] : []),
+        ...(redactionNote ? [{ type: 'text' as const, text: redactionNote }] : []),
         // Accessibility snapshot: structured GUI element tree (Windows bound-window mode)
         ...(shot.accessibilityText
           ? [
@@ -2487,10 +2512,13 @@ async function handleScreenshot(
     overrides.onDisplayPinned !== undefined,
   )
 
+  const redactionNote = buildRedactionNote(shot.redactedApps)
+
   return {
     content: [
       ...(monitorNote ? [{ type: 'text' as const, text: monitorNote }] : []),
       ...(hiddenNote ? [{ type: 'text' as const, text: hiddenNote }] : []),
+      ...(redactionNote ? [{ type: 'text' as const, text: redactionNote }] : []),
       // Accessibility snapshot: structured GUI element tree (Windows bound-window mode)
       ...(shot.accessibilityText
         ? [
@@ -2577,9 +2605,12 @@ async function handleZoom(
     last.displayId,
   )
 
+  const redactionNote = buildRedactionNote(zoomed.redactedApps)
+
   // Return the image. NO `.screenshot` piggyback — this is the invariant.
   return {
     content: [
+      ...(redactionNote ? [{ type: 'text' as const, text: redactionNote }] : []),
       {
         type: 'image',
         data: zoomed.base64,
@@ -2587,6 +2618,18 @@ async function handleZoom(
       },
     ],
   }
+}
+
+/**
+ * Tell the model which apps were blacked out, so a blank region is explained
+ * rather than silently confusing. Empty string when nothing was redacted.
+ */
+function buildRedactionNote(redactedApps: string[] | undefined): string {
+  if (!redactedApps || redactedApps.length === 0) return ''
+  return (
+    `Blacked out windows from ${redactedApps.join(', ')} — ` +
+    'not granted for this session. Call request_access to include them.'
+  )
 }
 
 /** Shared handler for all five click variants. */
@@ -2676,8 +2719,11 @@ async function handleClickVariant(
       xPct,
       yPct,
       async () => {
-        // The fresh screenshot for validation uses the SAME allow-set as
-        // the model's last screenshot did, so we compare like with like.
+        // The frame captured after the previous action IS the current screen,
+        // so reuse it instead of paying for another capture on every click.
+        if (overrides.lastFrame?.base64) return overrides.lastFrame
+        // Otherwise capture fresh, with the SAME allow-set the model's last
+        // screenshot used, so we compare like with like.
         const allowedIds = overrides.allowedApps.map(g => g.bundleId)
         try {
           // Fresh shot must match lastScreenshot's display, not the current
@@ -2763,24 +2809,42 @@ async function handleType(
   //      and terminals ignore it; the model's intent (submit/execute) is lost.
   // CRLF (\r\n) is one grapheme cluster (UAX #29 GB3), so check for it too.
   const graphemes = segmentGraphemes(text)
+
+  // Plain runs go to the executor in one call: on Linux each `type()` is an
+  // `xdotool type` process, so a keystroke-per-call loop paid a process spawn
+  // per grapheme. The platform backends pace characters themselves
+  // (`xdotool --delay`, enigo, WM_CHAR). Newlines and tabs still route through
+  // key() one at a time — see the comment above.
+  let chunk = ''
+  const flush = async (): Promise<void> => {
+    if (chunk.length === 0) return
+    const payload = chunk
+    chunk = ''
+    await sleep(INTER_GRAPHEME_SLEEP_MS)
+    await adapter.executor.type(payload, { viaClipboard: false })
+  }
+
   for (const [i, g] of graphemes.entries()) {
-    // Same abort check as handleComputerBatch. At 8ms/grapheme a 50-char
-    // type() runs ~400ms; this is where an in-flight batch actually
-    // spends its time.
+    // Same abort check as handleComputerBatch; a chunk is at most
+    // TYPE_CHUNK_MAX graphemes, so the interrupt latency stays bounded.
     if (overrides.isAborted?.()) {
+      await flush()
       return errorResult(
         `Typing aborted after ${i} of ${graphemes.length} graphemes (user interrupt).`,
       )
     }
-    await sleep(INTER_GRAPHEME_SLEEP_MS)
     if (g === '\n' || g === '\r' || g === '\r\n') {
+      await flush()
       await adapter.executor.key('return')
     } else if (g === '\t') {
+      await flush()
       await adapter.executor.key('tab')
     } else {
-      await adapter.executor.type(g, { viaClipboard: false })
+      chunk += g
+      if (chunk.length >= TYPE_CHUNK_MAX) await flush()
     }
   }
+  await flush()
   return okText(`Typed ${graphemes.length} grapheme(s).`)
 }
 
@@ -4290,6 +4354,7 @@ async function handleComputerBatch(
     ...subGates,
     hideBeforeAction: false,
     pixelValidation: false,
+    actionVerification: false,
     // Batch already took its screenshot (appended at end); a mid-batch
     // resolver switch would make that screenshot inconsistent with
     // earlier clicks' lastScreenshot-based scaleCoord targeting.
@@ -4672,6 +4737,91 @@ async function dispatchAction(
 }
 
 // ---------------------------------------------------------------------------
+// Post-action verification
+// ---------------------------------------------------------------------------
+
+/**
+ * Actions whose success implies the screen changed. Excludes pointer moves and
+ * half-drags (`left_mouse_down` alone legitimately shows nothing until the
+ * move), `wait`, and read-only tools.
+ */
+const MUTATING_TOOLS = new Set([
+  'left_click',
+  'right_click',
+  'middle_click',
+  'double_click',
+  'triple_click',
+  'left_click_drag',
+  'type',
+  'key',
+  'hold_key',
+  'scroll',
+  'computer_batch',
+])
+
+/**
+ * Fraction of screen cells that must change for the screen to count as
+ * changed. Small on purpose: a single character appearing in a terminal moves
+ * about 0.1% of a 200×125 grid.
+ */
+const FRAME_CHANGE_THRESHOLD = 0.0002
+
+function appendNote(result: CuCallToolResult, note: string): CuCallToolResult {
+  return {
+    ...result,
+    content: [{ type: 'text' as const, text: note }, ...result.content],
+  }
+}
+
+/**
+ * Capture the screen after a mutating action and diff it against the frame
+ * from before it. A tool call that reports success while the screen is
+ * unchanged is the failure mode this exists to surface: the click landed on
+ * dead space, the app ignored the keystroke, or the window is frozen.
+ *
+ * Never turns a success into an error, and never throws — verification is
+ * advisory. The captured frame rides back on the result so the next click's
+ * staleness check does not need its own capture.
+ */
+export async function verifyActionOutcome(
+  adapter: ComputerUseHostAdapter,
+  name: string,
+  result: CuCallToolResult,
+  overrides: ComputerUseOverrides,
+  subGates: CuSubGates,
+): Promise<CuCallToolResult> {
+  if (!subGates.actionVerification) return result
+  if (result.isError) return result
+  if (!MUTATING_TOOLS.has(name)) return result
+  const diff = adapter.diffFrames
+  if (!diff) return result
+
+  const before = overrides.lastFrame?.base64 || overrides.lastScreenshot?.base64
+  if (!before) return result
+
+  let after: ScreenshotResult
+  try {
+    after = await adapter.executor.screenshot({
+      allowedBundleIds: overrides.allowedApps.map(g => g.bundleId),
+      displayId:
+        overrides.lastScreenshot?.displayId ?? overrides.selectedDisplayId,
+    })
+  } catch {
+    return result
+  }
+
+  const delta = diff(before, after.base64)
+  const withFrame: CuCallToolResult = { ...result, frame: after }
+  if (delta === null || delta >= FRAME_CHANGE_THRESHOLD) return withFrame
+
+  return appendNote(
+    withFrame,
+    `No visible change after ${name}: the screen is identical to before the action. ` +
+      'It may not have registered — take a screenshot to confirm the state before retrying.',
+  )
+}
+
+// ---------------------------------------------------------------------------
 // Main dispatch
 // ---------------------------------------------------------------------------
 
@@ -4855,7 +5005,8 @@ export async function handleToolCall(
     if (name === 'teach_batch') {
       return await handleTeachBatch(adapter, a, overrides, subGates)
     }
-    return await dispatchAction(name, a, adapter, overrides, subGates)
+    const result = await dispatchAction(name, a, adapter, overrides, subGates)
+    return await verifyActionOutcome(adapter, name, result, overrides, subGates)
   } catch (err) {
     // Fail-closed. If the gate machinery itself throws (e.g.
     // getFrontmostApp() rejects), the executor has NOT been called yet for

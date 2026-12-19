@@ -14,11 +14,11 @@ import {
   DEFAULT_GRANT_FLAGS,
   _keyBlocklistTest,
   _toolCallsTest,
-} from '@gakr/computer-use-mcp'
+} from 'src/services/mcp/computerUse/index.js'
 import type {
   ComputerUseHostAdapter,
   ComputerUseOverrides,
-} from '@gakr/computer-use-mcp'
+} from 'src/services/mcp/computerUse/index.js'
 
 import { setupComputerUseMCP } from '../src/utils/computerUse/setup.js'
 import { CLI_CU_CAPABILITIES, CLI_HOST_BUNDLE_ID } from '../src/utils/computerUse/common.js'
@@ -52,7 +52,7 @@ check('buildComputerUseTools returns tools', tools.length > 0, `${tools.length} 
 const EXPECTED_TOOL_COUNT: Record<string, number> = {
   darwin: 24,
   linux: 24,
-  win32: 35,
+  win32: 37,
 }
 // Teach tools are appended when teach mode is enabled (3 more, every platform).
 const TEACH_TOOL_COUNT = 3
@@ -185,7 +185,7 @@ for (const combo of _keyBlocklistTest.BLOCKED_DARWIN) {
 // added tool fails here instead of silently bypassing the gate via
 // `default: return null`.
 const toolSource = await Bun.file(
-  new URL('../vendor/computer-use-mcp/src/tools.ts', import.meta.url),
+  new URL('../src/services/mcp/computerUse/tools.ts', import.meta.url),
 ).text()
 const definedTools = [...toolSource.matchAll(/name: '([a-z_]+)'/g)].map(m => m[1])
 check('derived a plausible tool list from tools.ts', definedTools.length >= 30, `${definedTools.length} names`)
@@ -236,7 +236,7 @@ for (const [combo, platform] of allowed) {
 // ── Allowlist enforcement (real gate) ─────────────────────────────────────
 console.log('\n── Phase 2: allowlist enforcement ───────────────────────────')
 
-const { handleToolCall } = await import('@gakr/computer-use-mcp')
+const { handleToolCall } = await import('src/services/mcp/computerUse/index.js')
 
 function makeAdapter(): ComputerUseHostAdapter {
   const calls: string[] = []

@@ -20,6 +20,9 @@ export interface ScreenshotResult {
   displayId?: number
   /** Accessibility snapshot — structured GUI element tree as model-friendly text. Windows only. */
   accessibilityText?: string
+  /** Apps whose windows were blacked out of this image, when the platform
+   *  redacts ungranted windows instead of filtering them at capture time. */
+  redactedApps?: string[]
 }
 
 export interface FrontmostApp {
@@ -52,8 +55,21 @@ export interface ResolvePrepareCaptureResult extends ScreenshotResult {
 }
 
 export interface ComputerExecutorCapabilities {
-  screenshotFiltering: 'native' | 'none'
-  platform: 'darwin' | 'win32'
+  /**
+   * `native` — the capture API itself only returns granted apps (macOS
+   * SCContentFilter). `redacted` — the whole screen is captured and windows
+   * from ungranted apps are blacked out before the image is returned (X11).
+   * `none` — no filtering; the model can see every window.
+   */
+  screenshotFiltering: 'native' | 'redacted' | 'none'
+  /**
+   * How the platform decides which app is "in front". `focus` = the window
+   * with keyboard focus (macOS, Windows). `pointer` = derived from the pointer
+   * position (Linux without a window manager), which makes the frontmost gate
+   * circular for pointer moves — see `runInputActionGates`.
+   */
+  frontmostIdentity: 'focus' | 'pointer'
+  platform: 'darwin' | 'win32' | 'linux'
   hostBundleId: string
 }
 
@@ -86,7 +102,7 @@ export interface ComputerExecutor {
     regionLogical: { x: number; y: number; w: number; h: number },
     allowedBundleIds: string[],
     displayId?: number,
-  ): Promise<{ base64: string; width: number; height: number }>
+  ): Promise<{ base64: string; width: number; height: number; redactedApps?: string[] }>
   key(keySequence: string, repeat?: number): Promise<void>
   holdKey(keyNames: string[], durationMs: number): Promise<void>
   type(text: string, opts: { viaClipboard: boolean }): Promise<void>

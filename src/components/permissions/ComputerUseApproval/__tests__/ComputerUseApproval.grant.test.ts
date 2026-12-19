@@ -1,10 +1,11 @@
 import { describe, expect, it } from 'bun:test';
-import type { CuPermissionRequest, InstalledApp } from '@gakr/computer-use-mcp/types';
+import type { CuPermissionRequest, InstalledApp } from 'src/services/mcp/computerUse/types.js';
 import { buildAllowResponse, buildDenyResponse, toGrant } from '../ComputerUseApproval.js';
 
 const NOTEPAD: InstalledApp = {
   bundleId: 'Microsoft.WindowsNotepad_8wekyb3d8bbwe',
   displayName: 'Notepad',
+  path: 'C:\\Program Files\\WindowsApps\\Notepad\\Notepad.exe',
   exePath: 'C:\\Program Files\\WindowsApps\\Notepad\\Notepad.exe',
 };
 
@@ -38,7 +39,14 @@ describe('ComputerUseApproval.toGrant', () => {
   it('does not invent an exePath the host never resolved', () => {
     // macOS grants legitimately have no executable path; leaving it undefined
     // is correct and must not be coerced into a match-anything value.
-    const grant = toGrant({ bundleId: 'com.apple.Safari', displayName: 'Safari' }, 1000);
+    const grant = toGrant(
+      {
+        bundleId: 'com.apple.Safari',
+        displayName: 'Safari',
+        path: '/Applications/Safari.app',
+      },
+      1000,
+    );
     expect(grant.exePath).toBeUndefined();
   });
 });

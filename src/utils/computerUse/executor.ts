@@ -1,7 +1,7 @@
 /**
  * CLI `ComputerExecutor` implementation. Wraps two native modules:
- *   - `@gakr/computer-use-input` (Rust/enigo) — mouse, keyboard, frontmost app
- *   - `@gakr/computer-use-swift` — SCContentFilter screenshots, NSWorkspace apps, TCC
+ *   - `src/services/mcp/computerUse/native/input/index.js` (Rust/enigo) — mouse, keyboard, frontmost app
+ *   - `src/services/mcp/computerUse/native/swift/index.js` — SCContentFilter screenshots, NSWorkspace apps, TCC
  *
  * Contract: `packages/desktop/computer-use-mcp/src/executor.ts` in the apps
  * repo. The reference impl is Cowork's `apps/desktop/src/main/nest-only/
@@ -35,9 +35,9 @@ import type {
   ResolvePrepareCaptureResult,
   RunningApp,
   ScreenshotResult,
-} from '@gakr/computer-use-mcp'
+} from 'src/services/mcp/computerUse/index.js'
 
-import { API_RESIZE_PARAMS, targetImageSize } from '@gakr/computer-use-mcp'
+import { API_RESIZE_PARAMS, targetImageSize } from 'src/services/mcp/computerUse/index.js'
 import { logForDebugging } from '../debug.js'
 import { errorMessage } from '../errors.js'
 import { execFileNoThrow } from '../execFileNoThrow.js'

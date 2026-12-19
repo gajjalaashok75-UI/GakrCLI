@@ -3,11 +3,11 @@
 import type {
   ComputerExecutor,
   ComputerUseHostAdapter,
-} from '@gakr/computer-use-mcp/types'
+} from 'src/services/mcp/computerUse/types.js'
 import type {
   ComputerExecutor as ReExportedComputerExecutor,
   ComputerUseHostAdapter as ReExportedComputerUseHostAdapter,
-} from '@gakr/computer-use-mcp'
+} from 'src/services/mcp/computerUse/index.js'
 
 type Assert<T extends true> = T
 type IsEqual<A, B> = (<T>() => T extends A ? 1 : 2) extends <
@@ -19,8 +19,8 @@ type IsEqual<A, B> = (<T>() => T extends A ? 1 : 2) extends <
 type _HostAdapterExecutorIsPublicExecutor = Assert<
   IsEqual<ComputerUseHostAdapter['executor'], ComputerExecutor>
 >
-type _ExecutorPlatformIsDarwin = Assert<
-  IsEqual<ComputerExecutor['capabilities']['platform'], 'darwin'>
+type _ExecutorPlatformCoversEverySupportedOs = Assert<
+  IsEqual<ComputerExecutor['capabilities']['platform'], 'darwin' | 'win32' | 'linux'>
 >
 type _ReExportedHostAdapterExecutorIsPublicExecutor = Assert<
   IsEqual<ReExportedComputerUseHostAdapter['executor'], ReExportedComputerExecutor>

@@ -96,6 +96,10 @@ export function bindSessionContext(
   // Screenshot blob persists here across calls — NOT on `ctx`. Hosts hold
   // onto the returned dispatcher; that's the identity that matters.
   let lastScreenshot: ScreenshotResult | undefined
+  // What is on screen right now: the frame captured after the previous action,
+  // or the last screenshot the model saw. Feeds the staleness guard and
+  // post-action diffing.
+  let lastFrame: ScreenshotResult | undefined
 
   const wrapPermission = ctx.onPermissionRequest
     ? async (
@@ -207,6 +211,7 @@ export function bindSessionContext(
       lastScreenshot:
         lastScreenshot ??
         (dimsFallback ? { ...dimsFallback, base64: '' } : undefined),
+      lastFrame,
       onPermissionRequest: wrapPermission
         ? req => wrapPermission(req, dialogAbort.signal)
         : undefined,
@@ -238,8 +243,10 @@ export function bindSessionContext(
     try {
       const result = await handleToolCall(adapter, name, args, overrides)
 
+      if (result.frame) lastFrame = result.frame
       if (result.screenshot) {
         lastScreenshot = result.screenshot
+        lastFrame = result.screenshot
         const { base64: _blob, ...dims } = result.screenshot
         logger.debug(`[${serverName}] screenshot dims: ${JSON.stringify(dims)}`)
         ctx.onScreenshotCaptured?.(dims)

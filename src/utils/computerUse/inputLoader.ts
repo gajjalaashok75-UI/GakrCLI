@@ -1,7 +1,7 @@
 import type {
   ComputerUseInput,
   ComputerUseInputAPI,
-} from '@gakr/computer-use-input'
+} from 'src/services/mcp/computerUse/native/input/index.js'
 
 let cached: ComputerUseInputAPI | undefined
 
@@ -22,9 +22,9 @@ let cached: ComputerUseInputAPI | undefined
 export function requireComputerUseInput(): ComputerUseInputAPI {
   if (cached) return cached
   // eslint-disable-next-line @typescript-eslint/no-require-imports
-  const input = require('@gakr/computer-use-input') as ComputerUseInput
+  const input = require('src/services/mcp/computerUse/native/input/index.js') as ComputerUseInput
   if (!input.isSupported) {
-    throw new Error('@gakr/computer-use-input is not supported on this platform')
+    throw new Error('src/services/mcp/computerUse/native/input/index.js is not supported on this platform')
   }
   return (cached = input)
 }

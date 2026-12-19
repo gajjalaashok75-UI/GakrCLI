@@ -152,12 +152,6 @@ export const INTENTIONALLY_BUNDLED: string[] = [
   // bundled nor external. See RUNTIME_INDIRECTION_ONLY_EXTERNALS.
   '@anthropic-ai/sandbox-runtime',
   '@anthropic-ai/vertex-sdk',
-  // Computer-use packages are vendored under vendor/ and bundled into the CLI
-  // bundle (pure TS, no native modules). Not external — the CLI must run from
-  // a single dist/cli.mjs without a node_modules tree.
-  '@gakr/computer-use-input',
-  '@gakr/computer-use-mcp',
-  '@gakr/computer-use-swift',
   // CLI / TUI utilities
   '@alcalzone/ansi-tokenize',
   '@commander-js/extra-typings',

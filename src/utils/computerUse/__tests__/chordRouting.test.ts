@@ -23,9 +23,9 @@ import { readFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 
 const CU_ROOT = resolve(import.meta.dirname, '..')
-const VENDOR_TOOLCALLS = resolve(
+const CU_TOOLCALLS = resolve(
   CU_ROOT,
-  '../../../vendor/computer-use-mcp/src/toolCalls.ts',
+  '../../services/mcp/computerUse/toolCalls.ts',
 )
 const EXECUTOR = join(CU_ROOT, 'executorCrossPlatform.ts')
 const PLATFORM = join(CU_ROOT, 'platforms/win32.ts')
@@ -37,7 +37,7 @@ function read(path: string): string {
 }
 
 test('bound-mode key/hold_key are not rerouted to virtual_keyboard', () => {
-  const src = read(VENDOR_TOOLCALLS)
+  const src = read(CU_TOOLCALLS)
   // The old reroute mapped case 'key'/'hold_key' to handleVirtualKeyboard
   // inside the bound-window auto-routing switch.
   expect(src).not.toMatch(/case 'key':\s*\n\s*if \(typeof a\.text === 'string'\)\s*\n\s*return handleVirtualKeyboard/)

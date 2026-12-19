@@ -25,67 +25,49 @@ const root = path.resolve(import.meta.dir, '..')
 
 console.log('\n── Phase 1: integration ──────────────────────────────────────')
 
-// 1. Vendored sources are tracked (not living in the gitignored node_modules).
-for (const pkg of [
-  'computer-use-mcp',
-  'computer-use-swift',
-  'computer-use-input',
+// 1. The computer-use packages live in src/, so a clean checkout has them and
+//    the bundle guard and the Bun-globals guard both cover them.
+for (const rel of [
+  'src/services/mcp/computerUse/index.ts',
+  'src/services/mcp/computerUse/tools.ts',
+  'src/services/mcp/computerUse/native/swift/index.ts',
+  'src/services/mcp/computerUse/native/input/index.ts',
 ]) {
-  const pkgJson = path.join(root, 'vendor', pkg, 'package.json')
-  check(`vendor/${pkg} present`, existsSync(pkgJson))
+  check(`${rel} present`, existsSync(path.join(root, rel)))
 }
 
-// 2. package.json declares them as file: deps so a clean clone installs them.
+// 2. They are plain source now, not file: dependencies, and no stale copy is
+//    left in vendor/ for the build to pick up by accident.
 const pkg = await Bun.file(path.join(root, 'package.json')).json()
-for (const name of [
-  '@gakr/computer-use-mcp',
-  '@gakr/computer-use-swift',
-  '@gakr/computer-use-input',
-]) {
-  const spec = pkg.dependencies?.[name]
-  check(`${name} is a file: dependency`, typeof spec === 'string' && spec.startsWith('file:vendor/'), String(spec))
+const staleDeps = Object.keys(pkg.dependencies ?? {}).filter(name =>
+  name.includes('computerUse') || name.includes('computer-use'),
+)
+check('no computer-use file: dependencies left', staleDeps.length === 0, staleDeps.join(', '))
+for (const pkgName of ['computer-use-mcp', 'computer-use-swift', 'computer-use-input']) {
+  check(`vendor/${pkgName} removed`, !existsSync(path.join(root, 'vendor', pkgName)))
 }
 
-// 3. They resolve from node_modules after install.
-for (const name of [
-  '@gakr/computer-use-mcp',
-  '@gakr/computer-use-swift',
-  '@gakr/computer-use-input',
-]) {
-  let resolved: string | null = null
-  try {
-    resolved = require.resolve(name, { paths: [root] })
-  } catch {
-    resolved = null
-  }
-  check(`${name} resolves`, loaded(resolved))
+// 3. The host adapter imports the in-src server, not a package specifier.
+const bundled = await Bun.file(
+  path.join(root, 'src/services/mcp/bundled/computerUse.ts'),
+).text()
+check(
+  'bundled/computerUse.ts points at the in-src server',
+  bundled.includes('services/mcp/computerUse'),
+  '',
+)
+
+// 4. The server is in-process: the bundle must contain it and no out-of-process
+//    bridge script is expected (there is no bridge.ts any more).
+const bundlePath = path.join(root, 'dist', 'cli.mjs')
+if (existsSync(bundlePath)) {
+  const bundle = await Bun.file(bundlePath).text()
+  const leaked = bundle.match(new RegExp(`${root.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}/src`, 'g'))
+  check('no hardcoded src absolute paths in bundle', !leaked, leaked ? `${leaked.length} occurrences` : '')
+  check('bundle carries the in-process computer-use server', bundle.includes('computerUse'))
+} else {
+  check('dist/cli.mjs exists', false, 'run `bun run build` first')
 }
-
-  // 4. bridge.js ships next to the bundle and is the real script.
-  const distBridge = path.join(root, 'dist', 'computerUse', 'bridge.js')
-  check('dist/computerUse/bridge.js exists', existsSync(distBridge))
-  if (existsSync(distBridge)) {
-    const text = await Bun.file(distBridge).text()
-    check('bridge.js is the real script', text.includes('readline') && text.length > 1000, `${text.length} bytes`)
-  }
-
-  // 5. No build-machine absolute paths leaked into the bundle.
-  const bundlePath = path.join(root, 'dist', 'cli.mjs')
-  if (existsSync(bundlePath)) {
-    const bundle = await Bun.file(bundlePath).text()
-    const leaked = bundle.match(new RegExp(`${root.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}/src`, 'g'))
-    check('no hardcoded src absolute paths in bundle', !leaked, leaked ? `${leaked.length} occurrences` : '')
-    check(
-      'bundle resolves bridge via distRoot',
-      bundle.includes('computerUse') && !bundle.includes('join(__dirname, "bridge.py")'),
-    )
-  } else {
-    check('dist/cli.mjs exists', false, 'run `bun run build` first')
-  }
-
-  // 6. Assets are copied by build.ts.
-  const buildSrc = await Bun.file(path.join(root, 'scripts', 'build.ts')).text()
-  check('build.ts compiles bridge.ts', buildSrc.includes('dist/computerUse/bridge.js'))
 
 console.log(`\n  ${pass} passed, ${fail} failed\n`)
 if (fail > 0) {

@@ -17,10 +17,38 @@
  */
 
 import { spawn as nodeSpawn, spawnSync as nodeSpawnSync } from 'node:child_process'
+import { accessSync, constants } from 'node:fs'
 import { readFile as nodeReadFile } from 'node:fs/promises'
+import { delimiter, join } from 'node:path'
 import { Readable } from 'node:stream'
 
 const hasBun = typeof Bun !== 'undefined'
+
+// ---------------------------------------------------------------------------
+// Executable lookup
+// ---------------------------------------------------------------------------
+
+/** True when `file` exists and is executable. */
+export function isExecutable(file: string): boolean {
+  try {
+    accessSync(file, constants.X_OK)
+    return true
+  } catch {
+    return false
+  }
+}
+
+/**
+ * PATH lookup without spawning `which`, which is absent from minimal images
+ * (and made every probe on such an image report "tool not installed").
+ */
+export function commandExistsOnPath(name: string): boolean {
+  for (const dir of (process.env.PATH ?? '').split(delimiter)) {
+    if (dir === '') continue
+    if (isExecutable(join(dir, name))) return true
+  }
+  return false
+}
 
 // ---------------------------------------------------------------------------
 // spawnSync
@@ -136,8 +164,12 @@ export function bunSpawn(cmd: string[], options: SpawnOptions = {}): BunProcLike
     stdout: toWeb(proc.stdout),
     stderr: toWeb(proc.stderr),
     stdin: proc.stdin as unknown as NodeJS.WritableStream,
+    // 'exit', not 'close': a child that daemonizes (xclip forks a process to
+    // own the X selection) leaves the stdio pipes open in the grandchild, so
+    // 'close' never fires. Bun resolves `exited` on process exit; match that.
+    // Callers that need the full output read the stream to EOF first.
     exited: new Promise<number>(resolve => {
-      proc.on('close', code => resolve(code ?? 0))
+      proc.on('exit', code => resolve(code ?? 0))
       proc.on('error', () => resolve(1))
     }),
     kill: () => {

@@ -1,6 +1,6 @@
-import { getSentinelCategory } from '@gakr/computer-use-mcp/sentinelApps';
-import type { CuPermissionRequest, CuPermissionResponse, InstalledApp } from '@gakr/computer-use-mcp/types';
-import { DEFAULT_GRANT_FLAGS } from '@gakr/computer-use-mcp/types';
+import { getSentinelCategory } from 'src/services/mcp/computerUse/sentinelApps.js';
+import type { CuPermissionRequest, CuPermissionResponse, InstalledApp } from 'src/services/mcp/computerUse/types.js';
+import { DEFAULT_GRANT_FLAGS } from 'src/services/mcp/computerUse/types.js';
 import figures from 'figures';
 import * as React from 'react';
 import { useMemo, useState } from 'react';

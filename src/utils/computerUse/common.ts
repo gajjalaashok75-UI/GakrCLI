@@ -54,12 +54,20 @@ export function getTerminalBundleId(): string | null {
 export const CLI_CU_CAPABILITIES = {
   screenshotFiltering: (process.platform === 'darwin'
     ? 'native'
-    : 'none') as any,
+    : process.platform === 'linux'
+      ? 'redacted'
+      : 'none') as any,
   platform: (process.platform === 'win32'
     ? 'win32'
     : process.platform === 'linux'
       ? 'linux'
       : 'darwin') as any,
+  // Linux falls back to the window under the pointer when no WM is running,
+  // so its "frontmost" answer is the pointer target rather than the focused
+  // window.
+  frontmostIdentity: (process.platform === 'linux'
+    ? 'pointer'
+    : 'focus') as any,
 }
 
 export function isComputerUseMCPServer(name: string): boolean {

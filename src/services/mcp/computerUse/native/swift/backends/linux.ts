@@ -20,13 +20,19 @@ import type {
   SwiftBackend,
   WindowDisplayInfo,
 } from '../types.js'
+import {
+  bunFile,
+  bunSpawn,
+  bunSpawnSync,
+  commandExistsOnPath,
+} from 'src/utils/computerUse/bunCompat.js'
 
 // ---------------------------------------------------------------------------
 // Shell helpers
 // ---------------------------------------------------------------------------
 
 function run(cmd: string[]): string {
-  const result = Bun.spawnSync({
+  const result = bunSpawnSync({
     cmd,
     stdout: 'pipe',
     stderr: 'pipe',
@@ -35,19 +41,10 @@ function run(cmd: string[]): string {
 }
 
 async function runAsync(cmd: string[]): Promise<string> {
-  const proc = Bun.spawn(cmd, { stdout: 'pipe', stderr: 'pipe' })
+  const proc = bunSpawn(cmd, { stdout: 'pipe', stderr: 'pipe' })
   const out = await new Response(proc.stdout).text()
   await proc.exited
   return out.trim()
-}
-
-function commandExists(name: string): boolean {
-  const result = Bun.spawnSync({
-    cmd: ['which', name],
-    stdout: 'pipe',
-    stderr: 'pipe',
-  })
-  return result.exitCode === 0
 }
 
 // ---------------------------------------------------------------------------
@@ -208,7 +205,7 @@ export const apps: AppsAPI = {
   listRunning(): RunningApp[] {
     try {
       // Try wmctrl first
-      if (commandExists('wmctrl')) {
+      if (commandExistsOnPath('wmctrl')) {
         const raw = run(['wmctrl', '-l', '-p'])
         const apps: RunningApp[] = []
         for (const line of raw.split('\n').filter(Boolean)) {
@@ -264,7 +261,7 @@ export const apps: AppsAPI = {
     // Try gtk-launch first (for .desktop file names), fall back to xdg-open
     try {
       const desktopName = name.endsWith('.desktop') ? name : `${name}.desktop`
-      if (commandExists('gtk-launch')) {
+      if (commandExistsOnPath('gtk-launch')) {
         await runAsync(['gtk-launch', desktopName])
         return
       }
@@ -278,7 +275,7 @@ export const apps: AppsAPI = {
   async unhide(bundleIds): Promise<void> {
     for (const id of bundleIds) {
       try {
-        if (commandExists('wmctrl') && id.startsWith('0x')) {
+        if (commandExistsOnPath('wmctrl') && id.startsWith('0x')) {
           // Window ID — use wmctrl
           await runAsync(['wmctrl', '-i', '-R', id])
         } else {
@@ -310,7 +307,7 @@ export const screenshot: ScreenshotAPI = {
       await runAsync(['scrot', '-o', SCREENSHOT_PATH])
 
       // Read the file as base64
-      const file = Bun.file(SCREENSHOT_PATH)
+      const file = bunFile(SCREENSHOT_PATH)
       const buffer = await file.arrayBuffer()
       const base64 = Buffer.from(buffer).toString('base64')
 
@@ -343,7 +340,7 @@ export const screenshot: ScreenshotAPI = {
         SCREENSHOT_PATH,
       ])
 
-      const file = Bun.file(SCREENSHOT_PATH)
+      const file = bunFile(SCREENSHOT_PATH)
       const buffer = await file.arrayBuffer()
       const base64 = Buffer.from(buffer).toString('base64')
 

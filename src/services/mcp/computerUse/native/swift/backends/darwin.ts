@@ -21,6 +21,7 @@ import type {
   SwiftBackend,
   WindowDisplayInfo,
 } from '../types.js'
+import { bunSpawn, bunSpawnSync } from 'src/utils/computerUse/bunCompat.js'
 
 export type {
   DisplayGeometry,
@@ -38,7 +39,7 @@ export type {
 // ---------------------------------------------------------------------------
 
 function jxaSync(script: string): string {
-  const result = Bun.spawnSync({
+  const result = bunSpawnSync({
     cmd: ['osascript', '-l', 'JavaScript', '-e', script],
     stdout: 'pipe',
     stderr: 'pipe',
@@ -47,7 +48,7 @@ function jxaSync(script: string): string {
 }
 
 function osascriptSync(script: string): string {
-  const result = Bun.spawnSync({
+  const result = bunSpawnSync({
     cmd: ['osascript', '-e', script],
     stdout: 'pipe',
     stderr: 'pipe',
@@ -56,7 +57,7 @@ function osascriptSync(script: string): string {
 }
 
 async function osascript(script: string): Promise<string> {
-  const proc = Bun.spawn(['osascript', '-e', script], {
+  const proc = bunSpawn(['osascript', '-e', script], {
     stdout: 'pipe',
     stderr: 'pipe',
   })
@@ -66,7 +67,7 @@ async function osascript(script: string): Promise<string> {
 }
 
 async function jxa(script: string): Promise<string> {
-  const proc = Bun.spawn(['osascript', '-l', 'JavaScript', '-e', script], {
+  const proc = bunSpawn(['osascript', '-l', 'JavaScript', '-e', script], {
     stdout: 'pipe',
     stderr: 'pipe',
   })
@@ -196,7 +197,7 @@ export const apps: AppsAPI = {
         const expanded = dir.startsWith('~')
           ? join(process.env.HOME ?? '~', dir.slice(1))
           : dir
-        const proc = Bun.spawn(
+        const proc = bunSpawn(
           [
             'bash',
             '-c',
@@ -271,7 +272,7 @@ async function captureScreenToBase64(
   args: string[],
 ): Promise<{ base64: string; width: number; height: number }> {
   const tmpFile = join(tmpdir(), `cu-screenshot-${Date.now()}.png`)
-  const proc = Bun.spawn(['screencapture', ...args, tmpFile], {
+  const proc = bunSpawn(['screencapture', ...args, tmpFile], {
     stdout: 'pipe',
     stderr: 'pipe',
   })

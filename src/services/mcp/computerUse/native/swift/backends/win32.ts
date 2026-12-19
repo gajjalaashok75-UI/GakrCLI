@@ -29,13 +29,14 @@ import {
   captureWindow,
   captureWindowByHwnd,
 } from 'src/utils/computerUse/win32/windowCapture.js'
+import { bunSpawn, bunSpawnSync } from 'src/utils/computerUse/bunCompat.js'
 
 // ---------------------------------------------------------------------------
 // PowerShell helper
 // ---------------------------------------------------------------------------
 
 function ps(script: string): string {
-  const result = Bun.spawnSync({
+  const result = bunSpawnSync({
     cmd: ['powershell', '-NoProfile', '-NonInteractive', '-Command', script],
     stdout: 'pipe',
     stderr: 'pipe',
@@ -44,7 +45,7 @@ function ps(script: string): string {
 }
 
 async function psAsync(script: string): Promise<string> {
-  const proc = Bun.spawn(
+  const proc = bunSpawn(
     ['powershell', '-NoProfile', '-NonInteractive', '-Command', script],
     { stdout: 'pipe', stderr: 'pipe' },
   )

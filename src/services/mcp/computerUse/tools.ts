@@ -117,7 +117,7 @@ const BATCH_ACTION_ITEM_SCHEMA = {
  */
 export function buildComputerUseTools(
   caps: {
-    screenshotFiltering: 'native' | 'none'
+    screenshotFiltering: 'native' | 'redacted' | 'none'
     platform: 'darwin' | 'win32' | 'linux'
     /** Include request_teach_access + teach_step. Read once at server construction. */
     teachMode?: boolean
@@ -154,7 +154,9 @@ export function buildComputerUseTools(
   const screenshotDesc =
     caps.screenshotFiltering === 'native'
       ? 'Take a screenshot of the primary display. Applications not in the session allowlist are excluded at the compositor level — only granted apps and the desktop are visible.'
-      : 'Take a screenshot of the primary display. On this platform, screenshots are NOT filtered — all open windows are visible. Input actions targeting apps not in the session allowlist are rejected.'
+      : caps.screenshotFiltering === 'redacted'
+        ? 'Take a screenshot of the primary display. Windows from applications not in the session allowlist are blacked out before the image is returned, so only granted apps are visible; the result names any app that was hidden this way. Input actions targeting apps not in the session allowlist are rejected.'
+        : 'Take a screenshot of the primary display. On this platform, screenshots are NOT filtered — all open windows are visible. Input actions targeting apps not in the session allowlist are rejected.'
 
   return [
     {

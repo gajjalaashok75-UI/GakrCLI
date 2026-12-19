@@ -38,25 +38,25 @@
  *  - pattern actions expand/collapse/toggle/select/scroll_into_view/set_range
  *    are exposed through the bridge and an interact_element tool
  *  - click_element / type_into_element accept a per-snapshot nodeId
- *  - the ambient ComputerExecutor declaration stays in sync with the vendor
- *    interface (an out-of-sync copy silently drops new methods from tsc)
+ *  - the ComputerExecutor interface has exactly one definition (the package),
+ *    so a stale ambient copy cannot drop new methods from tsc
  */
 import { expect, test } from 'bun:test'
 import { readFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 
 const CU_ROOT = resolve(import.meta.dirname, '..')
-const VENDOR_TOOLCALLS = resolve(
+const CU_TOOLCALLS = resolve(
   CU_ROOT,
-  '../../../vendor/computer-use-mcp/src/toolCalls.ts',
+  '../../services/mcp/computerUse/toolCalls.ts',
 )
-const VENDOR_TOOLS = resolve(
+const CU_TOOLS = resolve(
   CU_ROOT,
-  '../../../vendor/computer-use-mcp/src/tools.ts',
+  '../../services/mcp/computerUse/tools.ts',
 )
-const VENDOR_EXECUTOR = resolve(
+const CU_EXECUTOR = resolve(
   CU_ROOT,
-  '../../../vendor/computer-use-mcp/src/executor.ts',
+  '../../services/mcp/computerUse/executor.ts',
 )
 const OPTIONAL_MODULES_DTS = resolve(CU_ROOT, '../../optionalModules.d.ts')
 const EXECUTOR = join(CU_ROOT, 'executorCrossPlatform.ts')
@@ -233,7 +233,7 @@ test('walk depth default is raised to 10 across the bridge and TS call sites', (
 })
 
 test('vendor toolCalls still has no key/hold_key reroute and screenshot attaches a11y text', () => {
-  const src = read(VENDOR_TOOLCALLS)
+  const src = read(CU_TOOLCALLS)
   // Regression guard carried over from chordRouting: the reroute stays gone
   // while the accessibility text attach path is untouched.
   expect(src).toContain('deliberately NOT rerouted')
@@ -353,15 +353,15 @@ test('executor prefers RuntimeId actions, keeps automationId fallbacks, and expo
 })
 
 test('vendor surface: interact_element tool, nodeId selectors, and tier mapping', () => {
-  const tools = read(VENDOR_TOOLS)
+  const tools = read(CU_TOOLS)
   expect(tools).toContain("name: 'interact_element'")
   expect(tools.match(/nodeId/g)?.length).toBeGreaterThanOrEqual(3)
 
-  const vendorExec = read(VENDOR_EXECUTOR)
+  const vendorExec = read(CU_EXECUTOR)
   expect(vendorExec).toContain('interactElement?(')
   expect(vendorExec.match(/nodeId/g)?.length).toBeGreaterThanOrEqual(3)
 
-  const calls = read(VENDOR_TOOLCALLS)
+  const calls = read(CU_TOOLCALLS)
   expect(calls).toContain('handleInteractElement')
   expect(calls).toContain("case 'interact_element':")
   // Tier mapping follows action risk: viewport-only < click-like < value-set.
@@ -372,11 +372,15 @@ test('vendor surface: interact_element tool, nodeId selectors, and tier mapping'
   expect(calls.match(/Math\.trunc\(args\.nodeId\)/g)?.length).toBeGreaterThanOrEqual(3)
 })
 
-test('ambient ComputerExecutor declaration stays in sync with the vendor interface', () => {
-  // optionalModules.d.ts shadows the real package types for tsc; when it
-  // drifts, new executor methods vanish from typecheck while runtime keeps
-  // working — the exact failure interact_element hit during development.
+test('ComputerExecutor lives only in the MCP package, not in an ambient copy', () => {
+  // optionalModules.d.ts used to shadow the real package types. When the copy
+  // drifted, new executor methods vanished from typecheck while runtime kept
+  // working — the exact failure interact_element hit during development. The
+  // package now lives in src/services/mcp/computerUse, so the declaration must
+  // be gone and the real interface must carry the win32 methods.
   const dts = read(OPTIONAL_MODULES_DTS)
-  expect(dts).toContain('interactElement?(')
-  expect(dts.match(/nodeId/g)?.length).toBeGreaterThanOrEqual(3)
+  expect(dts).not.toContain('declare module \'src/services/mcp/computerUse')
+  const executor = read(CU_EXECUTOR)
+  expect(executor).toContain('interactElement?(')
+  expect(executor.match(/nodeId/g)?.length).toBeGreaterThanOrEqual(3)
 })

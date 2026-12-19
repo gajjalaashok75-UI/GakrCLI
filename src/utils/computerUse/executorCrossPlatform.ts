@@ -34,7 +34,7 @@ import type {
   ResolvePrepareCaptureResult,
   RunningApp,
   ScreenshotResult,
-} from '@gakr/computer-use-mcp'
+} from 'src/services/mcp/computerUse/index.js'
 
 import { logForDebugging } from '../debug.js'
 import { sleep } from '../sleep.js'
@@ -45,7 +45,112 @@ import {
 } from './win32/bridgeUia.js'
 import { CLI_CU_CAPABILITIES, CLI_HOST_BUNDLE_ID } from './common.js'
 import { validateHwnd } from './win32/shared.js'
-import { loadPlatform } from './platforms/index.js'
+import { loadPlatform, type Platform } from './platforms/index.js'
+import type {
+  ScreenshotPlatform,
+  ScreenshotResult as PlatformScreenshotResult,
+} from './platforms/types.js'
+
+// ---------------------------------------------------------------------------
+// Clipboard
+// ---------------------------------------------------------------------------
+
+/**
+ * Windows clipboard through the persistent Python bridge.
+ *
+ * The PowerShell fallback costs ~0.7–1 s per call, and the clipboard guard
+ * calls writeClipboard on *every* click-tier action, so PowerShell put a
+ * second of latency on each click. The bridge is already running for UIA and
+ * window work; its clipboard path is two Win32 calls.
+ */
+async function bridgeClipboard(
+  command: 'clipboard_read' | 'clipboard_write',
+  params: Record<string, unknown> = {},
+): Promise<unknown> {
+  const { call } = require('./win32/bridgeClient.js') as typeof import('./win32/bridgeClient.js')
+  return call(command, params)
+}
+
+async function readClipboardText(): Promise<string> {
+  if (process.platform === 'win32') {
+    try {
+      const value = await bridgeClipboard('clipboard_read')
+      if (typeof value === 'string') return value
+    } catch (err) {
+      logForDebugging(
+        `[computer-use] bridge clipboard read failed, using PowerShell: ${String(err)}`,
+      )
+    }
+    const result = bunSpawnSync({
+      cmd: ['powershell', '-NoProfile', '-Command', 'Get-Clipboard'],
+      stdout: 'pipe',
+    })
+    return new TextDecoder().decode(result.stdout).trim()
+  }
+  const result = bunSpawnSync({
+    cmd: ['xclip', '-selection', 'clipboard', '-o'],
+    stdout: 'pipe',
+  })
+  return new TextDecoder().decode(result.stdout).trim()
+}
+
+async function writeClipboardText(text: string): Promise<void> {
+  if (process.platform === 'win32') {
+    try {
+      await bridgeClipboard('clipboard_write', { text })
+      return
+    } catch (err) {
+      logForDebugging(
+        `[computer-use] bridge clipboard write failed, using PowerShell: ${String(err)}`,
+      )
+    }
+    const escaped = text.replace(/'/g, "''")
+    bunSpawnSync({
+      cmd: [
+        'powershell',
+        '-NoProfile',
+        '-Command',
+        `Set-Clipboard -Value '${escaped}'`,
+      ],
+    })
+    return
+  }
+  // Linux. xclip forks a process to own the selection and keeps running until
+  // another app takes it, so it must not be awaited unconditionally. stdio is
+  // ignored so the forked child cannot hold our pipes open.
+  const proc = bunSpawn(['xclip', '-selection', 'clipboard', '-i'], {
+    stdin: 'pipe',
+    stdout: 'ignore',
+    stderr: 'ignore',
+  })
+  proc.stdin.write(text)
+  proc.stdin.end()
+  const exited = await Promise.race([
+    proc.exited.then(() => true),
+    sleep(2000).then(() => false),
+  ])
+  if (!exited) {
+    // Still running means it holds the selection, which is the normal steady
+    // state for xclip — nothing to wait for.
+    logForDebugging(
+      '[computer-use] xclip is still holding the selection; not waiting for exit',
+    )
+    return
+  }
+  // xclip exits non-zero (and copies nothing) when there is no X display or
+  // the selection is unavailable. Read back so the caller gets a real error
+  // instead of a silent no-op.
+  const readBack = bunSpawnSync({
+    cmd: ['xclip', '-selection', 'clipboard', '-o'],
+    stdout: 'pipe',
+  })
+  const got = new TextDecoder().decode(readBack.stdout)
+  if (readBack.exitCode !== 0 || got !== text) {
+    throw new Error(
+      `clipboard write failed: xclip exited ${readBack.exitCode} and read back ${got.length} of ${text.length} characters`,
+    )
+  }
+}
 
 // ---------------------------------------------------------------------------
 // Helpers for HWND-bound mode
@@ -196,8 +301,19 @@ async function getAccessibilityText(): Promise<string | undefined> {
  * When HWND-bound: set displayWidth = imageWidth so coords map 1:1.
  * Also captures accessibility snapshot on Windows for GUI element awareness.
  */
+/** Scoped capture when the platform can redact, plain capture otherwise. */
+function captureScreen(
+  screenshot: ScreenshotPlatform,
+  allowedBundleIds: string[],
+  displayId?: number,
+): Promise<PlatformScreenshotResult> {
+  return screenshot.captureScreenScoped
+    ? screenshot.captureScreenScoped(allowedBundleIds, displayId)
+    : screenshot.captureScreen(displayId)
+}
+
 async function augmentScreenshot(
-  raw: { base64: string; width: number; height: number },
+  raw: { base64: string; width: number; height: number; redactedApps?: string[] },
   display: { width: number; height: number; displayId?: number },
 ): Promise<ScreenshotResult> {
   if (isBound()) {
@@ -224,6 +340,7 @@ async function augmentScreenshot(
       originX: 0,
       originY: 0,
       accessibilityText,
+      redactedApps: raw.redactedApps,
     }
   }
   return {
@@ -234,6 +351,7 @@ async function augmentScreenshot(
     displayHeight: display.height,
     originX: 0,
     originY: 0,
+    redactedApps: raw.redactedApps,
   }
 }
 
@@ -241,11 +359,13 @@ async function augmentScreenshot(
 // Executor
 // ---------------------------------------------------------------------------
 
-export function createCrossPlatformExecutor(_opts: {
+export function createCrossPlatformExecutor(opts: {
   getMouseAnimationEnabled: () => boolean
   getHideBeforeActionEnabled: () => boolean
+  /** Test seam: drive a stub platform instead of the host's. */
+  platform?: Platform
 }): ComputerExecutor {
-  const platform = loadPlatform()
+  const platform = opts.platform ?? loadPlatform()
 
   logForDebugging(
     `[computer-use] cross-platform executor for ${process.platform}`,
@@ -303,14 +423,34 @@ export function createCrossPlatformExecutor(_opts: {
       doHide?: boolean
     }): Promise<ResolvePrepareCaptureResult> {
       const d = platform.display.getSize(opts.preferredDisplayId)
-      const raw = await platform.screenshot.captureScreen(
-        opts.preferredDisplayId,
-      )
-      const shot = await augmentScreenshot(raw, d)
-      return {
-        ...shot,
-        hidden: [],
-        displayId: opts.preferredDisplayId ?? d.displayId ?? 0,
+      try {
+        const raw = await captureScreen(
+          platform.screenshot,
+          opts.allowedBundleIds,
+          opts.preferredDisplayId,
+        )
+        const shot = await augmentScreenshot(raw, d)
+        return {
+          ...shot,
+          hidden: [],
+          displayId: opts.preferredDisplayId ?? d.displayId ?? 0,
+        }
+      } catch (err) {
+        // A failed capture must not reach the model as a successful empty
+        // image — the tool layer turns captureError into a tool error.
+        return {
+          base64: '',
+          width: 0,
+          height: 0,
+          displayWidth: d.width,
+          displayHeight: d.height,
+          originX: 0,
+          originY: 0,
+          hidden: [],
+          displayId: opts.preferredDisplayId ?? d.displayId ?? 0,
+          captureError:
+            err instanceof Error ? err.message : String(err),
+        }
       }
     },
 
@@ -319,21 +459,23 @@ export function createCrossPlatformExecutor(_opts: {
       displayId?: number
     }): Promise<ScreenshotResult> {
       const d = platform.display.getSize(opts.displayId)
-      const raw = await platform.screenshot.captureScreen(opts.displayId)
+      const raw = await captureScreen(
+        platform.screenshot,
+        opts.allowedBundleIds,
+        opts.displayId,
+      )
       return augmentScreenshot(raw, d)
     },
 
     async zoom(
       regionLogical: { x: number; y: number; w: number; h: number },
-      _allowedBundleIds: string[],
+      allowedBundleIds: string[],
       _displayId?: number,
-    ): Promise<{ base64: string; width: number; height: number }> {
-      return platform.screenshot.captureRegion(
-        regionLogical.x,
-        regionLogical.y,
-        regionLogical.w,
-        regionLogical.h,
-      )
+    ): Promise<{ base64: string; width: number; height: number; redactedApps?: string[] }> {
+      const { x, y, w, h } = regionLogical
+      return platform.screenshot.captureRegionScoped
+        ? platform.screenshot.captureRegionScoped(allowedBundleIds, x, y, w, h)
+        : platform.screenshot.captureRegion(x, y, w, h)
     },
 
     // ── Keyboard ─────────────────────────────────────────────────────────
@@ -394,56 +536,57 @@ export function createCrossPlatformExecutor(_opts: {
     },
 
     async holdKey(keyNames: string[], durationMs: number): Promise<void> {
-      for (const k of keyNames) {
-        await platform.input.key(k, 'press')
-      }
-      await sleep(durationMs)
-      for (const k of [...keyNames].reverse()) {
-        await platform.input.key(k, 'release')
+      const pressed: string[] = []
+      try {
+        for (const k of keyNames) {
+          await platform.input.key(k, 'press')
+          pressed.push(k)
+        }
+        await sleep(durationMs)
+      } finally {
+        // Release whatever actually went down. Without this, a throw from a
+        // later press (or an aborted run) leaves Ctrl/Alt/Shift held at the OS
+        // level and every subsequent click becomes a modified click.
+        for (const k of pressed.reverse()) {
+          try {
+            await platform.input.key(k, 'release')
+          } catch (err) {
+            logForDebugging(
+              `[computer-use] failed to release ${k} after hold: ${String(err)}`,
+            )
+          }
+        }
       }
     },
 
-    async type(text: string, _opts: { viaClipboard: boolean }): Promise<void> {
-      await platform.input.typeText(text)
-    },
-
-    async readClipboard(): Promise<string> {
-      if (process.platform === 'win32') {
-        const result = bunSpawnSync({
-          cmd: ['powershell', '-NoProfile', '-Command', 'Get-Clipboard'],
-          stdout: 'pipe',
-        })
-        return new TextDecoder().decode(result.stdout).trim()
-      }
-      // Linux
-      const result = bunSpawnSync({
-        cmd: ['xclip', '-selection', 'clipboard', '-o'],
-        stdout: 'pipe',
-      })
-      return new TextDecoder().decode(result.stdout).trim()
-    },
-
-    async writeClipboard(text: string): Promise<void> {
-      if (process.platform === 'win32') {
-        const escaped = text.replace(/'/g, "''")
-        bunSpawnSync({
-          cmd: [
-            'powershell',
-            '-NoProfile',
-            '-Command',
-            `Set-Clipboard -Value '${escaped}'`,
-          ],
-        })
+    async type(text: string, opts: { viaClipboard: boolean }): Promise<void> {
+      if (!opts.viaClipboard) {
+        await platform.input.typeText(text)
         return
       }
-      // Linux
-      const proc = bunSpawn(['xclip', '-selection', 'clipboard'], {
-        stdin: 'pipe',
-      })
-      proc.stdin.write(text)
-      proc.stdin.end()
-      await proc.exited
+      // One clipboard write plus one chord instead of a keystroke per
+      // grapheme. The previous clipboard contents are restored afterwards.
+      const saved = await readClipboardText().catch(() => undefined)
+      try {
+        await writeClipboardText(text)
+        if ((await readClipboardText()) !== text) {
+          throw new Error('Clipboard write did not round-trip.')
+        }
+        await platform.input.keys(['ctrl', 'v'])
+        await sleep(100)
+      } finally {
+        if (typeof saved === 'string') {
+          await writeClipboardText(saved).catch(() =>
+            logForDebugging(
+              '[computer-use] clipboard restore after paste failed',
+            ),
+          )
+        }
+      }
     },
+
+    readClipboard: readClipboardText,
+    writeClipboard: writeClipboardText,
 
     // ── Mouse ────────────────────────────────────────────────────────────
 
@@ -506,6 +649,18 @@ export function createCrossPlatformExecutor(_opts: {
     },
 
     async mouseDown(): Promise<void> {
+      // Non-Windows: the platform driver owns button state. Without this the
+      // call fell through as a silent no-op, so every drag moved the pointer
+      // with no button held and still reported "Dragged.".
+      if (process.platform !== 'win32') {
+        if (!platform.input.mouseDown) {
+          throw new Error(
+            `Mouse button state is not implemented on ${process.platform}; drag is unavailable.`,
+          )
+        }
+        await platform.input.mouseDown('left')
+        return
+      }
       if (isBound() && process.platform === 'win32') {
         const { getBoundHwnd } =
           require('./platforms/win32.js') as typeof import('./platforms/win32.js')
@@ -540,6 +695,15 @@ $i = New-Object MDown+INPUT; $i.type=0; $i.mi.dwFlags=0x0002; [MDown]::SendInput
     },
 
     async mouseUp(): Promise<void> {
+      if (process.platform !== 'win32') {
+        if (!platform.input.mouseUp) {
+          throw new Error(
+            `Mouse button state is not implemented on ${process.platform}; drag is unavailable.`,
+          )
+        }
+        await platform.input.mouseUp('left')
+        return
+      }
       if (isBound() && process.platform === 'win32') {
         const { getBoundHwnd } =
           require('./platforms/win32.js') as typeof import('./platforms/win32.js')
