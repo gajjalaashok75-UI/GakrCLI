@@ -263,7 +263,7 @@ test('setupGitHubActions creates only the selected review workflow', async () =>
   expect(workflowText).toContain('OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}')
   expect(workflowText).toContain('GAKR_CODE_USE_OPENAI: "1"')
   expect(workflowText).toContain('--heartbeat 30s')
-  expect(workflowText).toContain('--max-turns 20')
+  expect(workflowText).toContain('--max-turns 50')
   expect(workflowText).toContain('timeout-minutes: 15')
   expect(workflowText).not.toContain('ANTHROPIC_API_KEY')
 

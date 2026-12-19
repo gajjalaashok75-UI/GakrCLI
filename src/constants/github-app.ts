@@ -74,7 +74,7 @@ jobs:
           OPENAI_MODEL: "\${{ vars.GAKRCLI_MODEL || 'gpt-4o' }}"
           GH_TOKEN: \${{ secrets.GITHUB_TOKEN }}
         run: |
-          gakrcli -p "You are GakrCLI running in GitHub Actions for \${{ github.repository }}. Event: \${{ github.event_name }}. Read the event payload at \$GITHUB_EVENT_PATH. Follow the @gakrcli request in the issue, pull request, or comment. Inspect the repository, make the needed changes, run the relevant checks, commit the changes to a new branch, and open a pull request with gh. If no code change is needed, post a comment with your findings." --output-format text --dangerously-skip-permissions --heartbeat 30s --max-turns 20
+          gakrcli -p "You are GakrCLI running in GitHub Actions for \${{ github.repository }}. Event: \${{ github.event_name }}. Read the event payload at \$GITHUB_EVENT_PATH. Follow the @gakrcli request in the issue, pull request, or comment. Inspect the repository, make the needed changes, run the relevant checks, commit the changes to a new branch, and open a pull request with gh. If no code change is needed, post a comment with your findings." --output-format text --dangerously-skip-permissions --heartbeat 30s --max-turns 50
 
       - name: Open pull request for changes
         env:
@@ -199,7 +199,7 @@ jobs:
           OPENAI_MODEL: "\${{ vars.GAKRCLI_MODEL || 'gpt-4o' }}"
           GH_TOKEN: \${{ secrets.GITHUB_TOKEN }}
         run: |
-          gakrcli -p "You are GakrCLI running in GitHub Actions for \${{ github.repository }}. Event: \${{ github.event_name }}. Read the event payload at \$GITHUB_EVENT_PATH. For a pull_request event: review the pull request diff, post a review comment, and if you find clear bugs, fix them, run the relevant checks, commit, and push to the pull request branch. For an issues event: read the new issue, fix the problem in the repository, run the relevant checks, commit the changes to a new branch, and open a pull request with gh. For a push event: review the latest commits on the default branch, run the relevant checks, and report problems. Open a fix pull request only when the fix is clear. Do not ask questions; make the best decision." --output-format text --dangerously-skip-permissions --heartbeat 30s --max-turns 20
+          gakrcli -p "You are GakrCLI running in GitHub Actions for \${{ github.repository }}. Event: \${{ github.event_name }}. Read the event payload at \$GITHUB_EVENT_PATH. For a pull_request event: review the pull request diff, post a review comment, and if you find clear bugs, fix them, run the relevant checks, commit, and push to the pull request branch. For an issues event: read the new issue, fix the problem in the repository, run the relevant checks, commit the changes to a new branch, and open a pull request with gh. For a push event: review the latest commits on the default branch, run the relevant checks, and report problems. Open a fix pull request only when the fix is clear. Do not ask questions; make the best decision." --output-format text --dangerously-skip-permissions --heartbeat 30s --max-turns 50
 
       - name: Open pull request for changes
         env:

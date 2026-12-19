@@ -190,8 +190,8 @@ gh variable set GAKRCLI_MODEL --body "nvidia/nemotron-3-ultra-550b-a55b"`}</code
               <td>Prints a status line to stderr every 30 seconds while the run is quiet. This is not a debug log.</td>
             </tr>
             <tr>
-              <td><code>--max-turns 20</code></td>
-              <td>Stops the agent after 20 turns, so a tool loop cannot run forever.</td>
+              <td><code>--max-turns 50</code></td>
+              <td>Stops the agent after 50 turns, so a tool loop cannot run forever.</td>
             </tr>
             <tr>
               <td><code>timeout-minutes: 15</code></td>
@@ -266,7 +266,7 @@ gh variable set GAKRCLI_MODEL --body "nvidia/nemotron-3-ultra-550b-a55b"`}</code
           </tbody>
         </table>
       </div>
-      <pre><code>{`gakrcli -p "/review 2" --output-format text --dangerously-skip-permissions --heartbeat 30s --max-turns 20`}</code></pre>
+      <pre><code>{`gakrcli -p "/review 2" --output-format text --dangerously-skip-permissions --heartbeat 30s --max-turns 50`}</code></pre>
       <p>
         These commands need only a prompt: <code>/review</code>, <code>/security-review</code>, and{' '}
         <code>/pr-comments</code>. Interactive-only commands such as <code>/install-github-app</code>,{' '}
