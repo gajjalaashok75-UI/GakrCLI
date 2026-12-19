@@ -256,7 +256,8 @@ test('setupGitHubActions creates only the selected review workflow', async () =>
     contentArg!.slice('content='.length),
     'base64',
   ).toString()
-  expect(workflowText).toContain('npm i -g @gakr-gakr/gakrcli')
+  expect(workflowText).toContain('npm i -g @gakr-gakr/gakrcli@0.6.1')
+  expect(workflowText).toContain('node-version: 22')
   expect(workflowText).not.toContain('gakrcli-action')
   expect(workflowText).toContain('issues:')
   expect(workflowText).toContain('OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}')

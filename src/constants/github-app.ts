@@ -50,10 +50,10 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 22
 
       - name: Install GakrCLI
-        run: npm i -g @gakr-gakr/gakrcli
+        run: npm i -g @gakr-gakr/gakrcli@0.6.1
 
       - name: Run GakrCLI
         timeout-minutes: 15
@@ -175,10 +175,10 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 22
 
       - name: Install GakrCLI
-        run: npm i -g @gakr-gakr/gakrcli
+        run: npm i -g @gakr-gakr/gakrcli@0.6.1
 
       - name: Run GakrCLI
         timeout-minutes: 15

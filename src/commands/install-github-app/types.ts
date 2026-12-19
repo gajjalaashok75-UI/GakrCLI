@@ -8,6 +8,8 @@ export type Warning = {
 
 export type ApiKeyOption = 'existing' | 'new'
 
+export type SecretAction = 'use' | 'update' | 'rename'
+
 export type AuthType = 'api_key' | 'oauth_token'
 
 export type WorkflowAction = 'update' | 'skip' | 'exit'
@@ -35,6 +37,8 @@ export type State = {
   warnings: Warning[]
   secretExists: boolean
   secretName: string
+  secretAction: SecretAction
+  newApiKey: string
   useExistingSecret: boolean
   workflowExists: boolean
   selectedWorkflows: Workflow[]

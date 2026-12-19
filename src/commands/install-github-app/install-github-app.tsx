@@ -21,7 +21,7 @@ import { ExistingWorkflowStep } from './ExistingWorkflowStep.js';
 import { extractGitHubRepoSlug } from './repoSlug.js';
 import { SuccessStep } from './SuccessStep.js';
 import { setupGitHubActions } from './setupGitHubActions.js';
-import type { State, Warning, Workflow } from './types.js';
+import type { SecretAction, State, Warning, Workflow } from './types.js';
 import { WarningsStep } from './WarningsStep.js';
 const INITIAL_STATE: State = {
   step: 'check-gh',
@@ -35,6 +35,8 @@ const INITIAL_STATE: State = {
   warnings: [],
   secretExists: false,
   secretName: 'OPENAI_API_KEY',
+  secretAction: 'use',
+  newApiKey: '',
   useExistingSecret: true,
   workflowExists: false,
   selectedWorkflows: ['gakrcli', 'gakrcli-review'] as Workflow[],
@@ -238,6 +240,7 @@ function InstallGitHubApp(props: {
       setState(prev_6 => ({
         ...prev_6,
         secretExists: true,
+        apiKeyOrOAuthToken: prev_6.apiKeyOrOAuthToken || existingApiKey || '',
         step: 'check-existing-secret'
       }));
     } else if (existingApiKey) {
@@ -333,11 +336,41 @@ function InstallGitHubApp(props: {
       logEvent('tengu_install_github_app_step_completed', {
         step: 'check-existing-secret' as AnalyticsMetadata_I_VERIFIED_THIS_IS_NOT_CODE_OR_FILEPATHS
       });
-      if (state.useExistingSecret) {
-        await runSetupGitHubActions(null, state.secretName);
+      if (state.secretAction === 'use') {
+        await runSetupGitHubActions(null, 'OPENAI_API_KEY');
+      } else if (state.secretAction === 'update') {
+        // Overwrite the existing OPENAI_API_KEY secret with the new key.
+        const newKey = state.newApiKey.trim();
+        if (!newKey) {
+          setState(prev_16a => ({
+            ...prev_16a,
+            step: 'error',
+            error: 'API key is required'
+          }));
+          return;
+        }
+        setState(prev_16b => ({
+          ...prev_16b,
+          apiKeyOrOAuthToken: newKey,
+          useExistingSecret: false
+        }));
+        await runSetupGitHubActions(newKey, 'OPENAI_API_KEY');
       } else {
         // User wants to use a new secret name with their API key
-        await runSetupGitHubActions(state.apiKeyOrOAuthToken, state.secretName);
+        const key = state.apiKeyOrOAuthToken.trim();
+        if (!key || !state.secretName.trim()) {
+          setState(prev_16c => ({
+            ...prev_16c,
+            step: 'error',
+            error: key ? 'Secret name is required' : 'API key is required'
+          }));
+          return;
+        }
+        setState(prev_16d => ({
+          ...prev_16d,
+          useExistingSecret: false
+        }));
+        await runSetupGitHubActions(key, state.secretName);
       }
     } else if (state.step === 'api-key') {
       // In the new flow, api-key step only appears when user has no existing key
@@ -417,11 +450,18 @@ function InstallGitHubApp(props: {
       useExistingKey
     }));
   };
-  const handleToggleUseExistingSecret = (useExistingSecret: boolean) => {
+  const handleSecretActionChange = (secretAction: SecretAction) => {
     setState(prev_28 => ({
       ...prev_28,
-      useExistingSecret,
-      secretName: useExistingSecret ? 'OPENAI_API_KEY' : ''
+      secretAction,
+      useExistingSecret: secretAction === 'use',
+      secretName: secretAction === 'rename' ? '' : 'OPENAI_API_KEY'
+    }));
+  };
+  const handleNewApiKeyChange = (value: string) => {
+    setState(prev_28a => ({
+      ...prev_28a,
+      newApiKey: value
     }));
   };
   const handleWorkflowAction = async (action: 'update' | 'skip' | 'exit') => {
@@ -469,7 +509,7 @@ function InstallGitHubApp(props: {
     case 'check-existing-workflow':
       return <ExistingWorkflowStep repoName={state.selectedRepoName} onSelectAction={handleWorkflowAction} />;
     case 'check-existing-secret':
-      return <CheckExistingSecretStep useExistingSecret={state.useExistingSecret} secretName={state.secretName} onToggleUseExistingSecret={handleToggleUseExistingSecret} onSecretNameChange={handleSecretNameChange} onSubmit={handleSubmit} onCancel={handleCancel} />;
+      return <CheckExistingSecretStep action={state.secretAction} onActionChange={handleSecretActionChange} secretName={state.secretName} newApiKey={state.newApiKey} onNewApiKeyChange={handleNewApiKeyChange} onSecretNameChange={handleSecretNameChange} onSubmit={handleSubmit} onCancel={handleCancel} />;
     case 'api-key':
       return <ApiKeyStep existingApiKey={existingApiKey} useExistingKey={state.useExistingKey} apiKeyOrOAuthToken={state.apiKeyOrOAuthToken} onApiKeyChange={handleApiKeyChange} onToggleUseExistingKey={handleToggleUseExistingKey} onSubmit={handleSubmit} selectedOption={state.selectedApiKeyOption} onSelectOption={handleApiKeyOptionChange} onCancel={handleCancel} />;
     case 'creating':
