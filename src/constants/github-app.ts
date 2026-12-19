@@ -1,7 +1,6 @@
-// Manual setup guide on the project web site. The old
-// gajjalaashok75-UI/gakrcli-action repo and the gakrcli.com/code.gakrcli.com
-// docs do not exist for this build. There is no cloud server or Anthropic
-// config for those remote URLs, so do not link to them.
+// Manual setup guide on the project web site.
+// The gajjalaashok75-UI/gakrcli-action repo do not exist for this build. 
+// There is no cloud server for those remote URLs, so do not link to them.
 export const PR_TITLE = 'Add GakrCLI GitHub Workflow'
 
 export const GITHUB_ACTION_SETUP_DOCS_URL =
@@ -60,18 +59,15 @@ jobs:
         env:
           # Use the repository secret named below.
           # The wizard stores your key as OPENAI_API_KEY for OpenAI-compatible
-          # providers (OpenAI, NVIDIA NIM, OpenRouter, DeepSeek, and others).
+          # provider.
           # Set the repository variables GAKRCLI_BASE_URL and GAKRCLI_MODEL to
           # target a custom endpoint or model.
           # Progress: --heartbeat 30s prints a status line every 30s while quiet.
           # The step stops after 15 minutes.
-          # Cloud OAuth is not available here: there is no cloud server or
-          # Anthropic config for that remote URL.
           GAKR_CODE_USE_OPENAI: "1"
           OPENAI_API_KEY: \${{ secrets.OPENAI_API_KEY }}
-          NVIDIA_API_KEY: \${{ secrets.OPENAI_API_KEY }}
           OPENAI_BASE_URL: "\${{ vars.GAKRCLI_BASE_URL }}"
-          OPENAI_MODEL: "\${{ vars.GAKRCLI_MODEL || 'gpt-4o' }}"
+          OPENAI_MODEL: "\${{ vars.GAKRCLI_MODEL }}"
           GH_TOKEN: \${{ secrets.GITHUB_TOKEN }}
         run: |
           set -o pipefail
@@ -134,7 +130,7 @@ After you merge this PR:
 - Open a new issue. The auto workflow fixes the issue and opens a pull request.
 - Push to the main branch. The auto workflow checks the change and reports findings.
 
-Each workflow installs the published CLI with \`npm i -g @gakr-gakr/gakrcli\` and runs it headless with \`gakrcli -p\`. No external GitHub App or action repository is needed.\n\nThe workflows use an OpenAI-compatible provider. The wizard stores the API key as the \`OPENAI_API_KEY\` secret. For a custom endpoint or model (for example NVIDIA NIM), set the repository variables \`GAKRCLI_BASE_URL\` and \`GAKRCLI_MODEL\`.
+Each workflow installs the published CLI with \`npm i -g @gakr-gakr/gakrcli\` and runs it headless with \`gakrcli -p\`. No external GitHub App or action repository is needed.\n\nThe workflows use an OpenAI-compatible provider. The wizard stores the API key as the \`OPENAI_API_KEY\` secret. For a custom endpoint or model, set the repository variables \`GAKRCLI_BASE_URL\` and \`GAKRCLI_MODEL\`.
 
 ### Important Notes
 
@@ -148,10 +144,6 @@ Each workflow installs the published CLI with \`npm i -g @gakr-gakr/gakrcli\` an
 - Only users with write access can trigger the mention workflow
 - All GakrCLI runs are stored in the GitHub Actions run history
 - GakrCLI can write files, commit, and open pull requests in this repository
-
-### Cloud note
-
-This setup does not use a cloud OAuth server. There is no cloud server or Anthropic config for the old remote URLs, so the workflow uses the repository secret directly.
 
 After merging this PR, mention \`@gakrcli\` in a comment on any issue or pull request to get started.\n\nFull guide: ${GITHUB_ACTION_SETUP_DOCS_URL}`
 
@@ -205,18 +197,15 @@ jobs:
         env:
           # Use the repository secret named below.
           # The wizard stores your key as OPENAI_API_KEY for OpenAI-compatible
-          # providers (OpenAI, NVIDIA NIM, OpenRouter, DeepSeek, and others).
+          # provider.
           # Set the repository variables GAKRCLI_BASE_URL and GAKRCLI_MODEL to
           # target a custom endpoint or model.
           # Progress: --heartbeat 30s prints a status line every 30s while quiet.
           # The step stops after 15 minutes.
-          # Cloud OAuth is not available here: there is no cloud server or
-          # Anthropic config for that remote URL.
           GAKR_CODE_USE_OPENAI: "1"
           OPENAI_API_KEY: \${{ secrets.OPENAI_API_KEY }}
-          NVIDIA_API_KEY: \${{ secrets.OPENAI_API_KEY }}
           OPENAI_BASE_URL: "\${{ vars.GAKRCLI_BASE_URL }}"
-          OPENAI_MODEL: "\${{ vars.GAKRCLI_MODEL || 'gpt-4o' }}"
+          OPENAI_MODEL: "\${{ vars.GAKRCLI_MODEL }}"
           GH_TOKEN: \${{ secrets.GITHUB_TOKEN }}
         run: |
           set -o pipefail

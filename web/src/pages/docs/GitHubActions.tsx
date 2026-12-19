@@ -84,12 +84,12 @@ gakrcli
             <tr>
               <td><code>GAKRCLI_BASE_URL</code></td>
               <td>variable</td>
-              <td>Optional custom endpoint, for example <code>https://integrate.api.nvidia.com/v1</code>.</td>
+              <td>Optional custom endpoint for your OpenAI-compatible provider.</td>
             </tr>
             <tr>
               <td><code>GAKRCLI_MODEL</code></td>
               <td>variable</td>
-              <td>Optional model id, for example <code>nvidia/nemotron-3-ultra-550b-a55b</code>.</td>
+              <td>Optional model id for your OpenAI-compatible provider.</td>
             </tr>
           </tbody>
         </table>
@@ -98,17 +98,12 @@ gakrcli
         The wizard copies your local endpoint and model into the workflow when they are configured locally.
         If they are not copied, set the repository variables:
       </p>
-      <pre><code>{`gh variable set GAKRCLI_BASE_URL --body "https://integrate.api.nvidia.com/v1"
-gh variable set GAKRCLI_MODEL --body "nvidia/nemotron-3-ultra-550b-a55b"`}</code></pre>
+      <pre><code>{`gh variable set GAKRCLI_BASE_URL --body "https://api.openai.com/v1"
+gh variable set GAKRCLI_MODEL --body "gpt-4o"`}</code></pre>
       <p>
-        The workflow also sets <code>NVIDIA_API_KEY</code> from the same <code>OPENAI_API_KEY</code> secret,
-        so NVIDIA NIM works without a second secret. GitHub provides <code>GITHUB_TOKEN</code> automatically.
-        The workflow uses it as <code>GH_TOKEN</code> for git pushes and <code>gh</code> commands. Do not
-        create a separate GitHub token for same-repository runs.
-      </p>
-      <p>
-        <strong>Cloud note:</strong> this setup does not use a cloud OAuth server. There is no cloud server
-        or Anthropic config for the old remote URLs, so the workflow reads the repository secret directly.
+        GitHub provides <code>GITHUB_TOKEN</code> automatically. The workflow uses it as <code>GH_TOKEN</code>
+        for git pushes and <code>gh</code> commands. Do not create a separate GitHub token for
+        same-repository runs.
       </p>
 
       <h2 id="workflows">workflow files</h2>

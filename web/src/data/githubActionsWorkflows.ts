@@ -48,18 +48,15 @@ jobs:
         env:
           # Use the repository secret named below.
           # The wizard stores your key as OPENAI_API_KEY for OpenAI-compatible
-          # providers (OpenAI, NVIDIA NIM, OpenRouter, DeepSeek, and others).
+          # provider.
           # Set the repository variables GAKRCLI_BASE_URL and GAKRCLI_MODEL to
           # target a custom endpoint or model.
           # Progress: --heartbeat 30s prints a status line every 30s while quiet.
           # The step stops after 15 minutes.
-          # Cloud OAuth is not available here: there is no cloud server or
-          # Anthropic config for that remote URL.
           GAKR_CODE_USE_OPENAI: "1"
           OPENAI_API_KEY: \${{ secrets.OPENAI_API_KEY }}
-          NVIDIA_API_KEY: \${{ secrets.OPENAI_API_KEY }}
           OPENAI_BASE_URL: "\${{ vars.GAKRCLI_BASE_URL }}"
-          OPENAI_MODEL: "\${{ vars.GAKRCLI_MODEL || 'gpt-4o' }}"
+          OPENAI_MODEL: "\${{ vars.GAKRCLI_MODEL }}"
           GH_TOKEN: \${{ secrets.GITHUB_TOKEN }}
         run: |
           set -o pipefail
@@ -147,18 +144,15 @@ jobs:
         env:
           # Use the repository secret named below.
           # The wizard stores your key as OPENAI_API_KEY for OpenAI-compatible
-          # providers (OpenAI, NVIDIA NIM, OpenRouter, DeepSeek, and others).
+          # provider.
           # Set the repository variables GAKRCLI_BASE_URL and GAKRCLI_MODEL to
           # target a custom endpoint or model.
           # Progress: --heartbeat 30s prints a status line every 30s while quiet.
           # The step stops after 15 minutes.
-          # Cloud OAuth is not available here: there is no cloud server or
-          # Anthropic config for that remote URL.
           GAKR_CODE_USE_OPENAI: "1"
           OPENAI_API_KEY: \${{ secrets.OPENAI_API_KEY }}
-          NVIDIA_API_KEY: \${{ secrets.OPENAI_API_KEY }}
           OPENAI_BASE_URL: "\${{ vars.GAKRCLI_BASE_URL }}"
-          OPENAI_MODEL: "\${{ vars.GAKRCLI_MODEL || 'gpt-4o' }}"
+          OPENAI_MODEL: "\${{ vars.GAKRCLI_MODEL }}"
           GH_TOKEN: \${{ secrets.GITHUB_TOKEN }}
         run: |
           set -o pipefail

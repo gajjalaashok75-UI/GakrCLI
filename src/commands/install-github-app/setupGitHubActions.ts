@@ -47,9 +47,8 @@ async function createWorkflowFile(
     fileSha = checkFileResult.stdout.trim()
   }
 
-  // Cloud OAuth is not available for this build (no cloud server or Anthropic
-  // config for that remote URL). The workflow reads the chosen repository
-  // secret directly as an environment variable.
+  // The workflow reads the chosen repository secret directly as an
+  // environment variable.
   let content = workflowContent
   if (secretName !== 'OPENAI_API_KEY') {
     content = content.replace(
@@ -74,7 +73,7 @@ async function createWorkflowFile(
   }
   if (localModel) {
     content = content.replace(
-      /"\$\{\{ vars\.GAKRCLI_MODEL \|\| 'gpt-4o' \}\}"/g,
+      /"\$\{\{ vars\.GAKRCLI_MODEL \}\}"/g,
       () => JSON.stringify(localModel),
     )
   }
