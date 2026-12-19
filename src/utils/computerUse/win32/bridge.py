@@ -1366,6 +1366,68 @@ def paste_text(hwnd_str, text):
     return True
 
 # ---------------------------------------------------------------------------
+# Clipboard read/write
+# ---------------------------------------------------------------------------
+CF_UNICODETEXT = 13
+GMEM_MOVEABLE = 0x0002
+
+def _open_clipboard(retries=10):
+    """OpenClipboard fails while another process holds it; retry briefly.
+
+    Returns True on success. Every caller must CloseClipboard in a finally.
+    """
+    import time
+    for _ in range(retries):
+        if user32.OpenClipboard(0):
+            return True
+        time.sleep(0.01)
+    return False
+
+def clipboard_read():
+    """Current CF_UNICODETEXT, or '' when the clipboard is empty/not text."""
+    if not _open_clipboard():
+        raise RuntimeError('OpenClipboard failed; another process holds it')
+    try:
+        handle = user32.GetClipboardData(CF_UNICODETEXT)
+        if not handle:
+            return ''
+        ptr = kernel32.GlobalLock(handle)
+        if not ptr:
+            return ''
+        try:
+            return ctypes.wstring_at(ptr)
+        finally:
+            kernel32.GlobalUnlock(handle)
+    finally:
+        user32.CloseClipboard()
+
+def clipboard_write(text):
+    """Replace the clipboard with `text` as CF_UNICODETEXT."""
+    if not _open_clipboard():
+        raise RuntimeError('OpenClipboard failed; another process holds it')
+    try:
+        user32.EmptyClipboard()
+        data = text.encode('utf-16-le') + b'\x00\x00'
+        handle = kernel32.GlobalAlloc(GMEM_MOVEABLE, len(data))
+        if not handle:
+            raise RuntimeError('GlobalAlloc failed')
+        ptr = kernel32.GlobalLock(handle)
+        if not ptr:
+            kernel32.GlobalFree(handle)
+            raise RuntimeError('GlobalLock failed')
+        try:
+            ctypes.memmove(ptr, data, len(data))
+        finally:
+            kernel32.GlobalUnlock(handle)
+        if not user32.SetClipboardData(CF_UNICODETEXT, handle):
+            # SetClipboardData takes ownership on success only.
+            kernel32.GlobalFree(handle)
+            raise RuntimeError('SetClipboardData failed')
+    finally:
+        user32.CloseClipboard()
+    return True
+
+# ---------------------------------------------------------------------------
 # Mouse wheel scroll (WM_MOUSEWHEEL / WM_MOUSEHWHEEL)
 # ---------------------------------------------------------------------------
 WM_MOUSEWHEEL = 0x020A
@@ -1375,13 +1437,21 @@ WM_MOUSEHWHEEL = 0x020E
 user32.ClientToScreen.argtypes = [ctypes.c_void_p, ctypes.POINTER(POINT)]
 user32.ClientToScreen.restype = ctypes.c_bool
 
-def send_mouse_wheel(hwnd_str, x, y, delta, horizontal=False):
+def send_mouse_wheel(hwnd_str, x=None, y=None, delta=0, horizontal=False):
     """Send mouse wheel scroll at client coordinates (x, y).
     delta: positive = up/right, negative = down/left. In "clicks" (1 click = 120 units).
+    x/y default to the centre of the client area, so a caller that only has a
+    window handle (the bound-scroll path) needs no rect round-trip.
     """
     hwnd = int(hwnd_str)
     msg = WM_MOUSEHWHEEL if horizontal else WM_MOUSEWHEEL
     wheel_delta = int(delta) * 120
+    if x is None or y is None:
+        cr = RECT()
+        if not user32.GetClientRect(hwnd, ctypes.byref(cr)):
+            return False
+        x = (cr.right - cr.left) // 2
+        y = (cr.bottom - cr.top) // 2
     # Convert client coords to screen coords for lParam
     pt = POINT(int(x), int(y))
     user32.ClientToScreen(hwnd, ctypes.byref(pt))
@@ -2002,7 +2072,9 @@ METHODS = {
     'send_mouse_up': lambda p: send_mouse_up(p['hwnd'], p['x'], p['y']),
     'send_mouse_move': lambda p: send_mouse_move(p['hwnd'], p['x'], p['y']),
     'paste_text': lambda p: paste_text(p['hwnd'], p['text']),
-    'send_mouse_wheel': lambda p: send_mouse_wheel(p['hwnd'], p['x'], p['y'], p['delta'], p.get('horizontal', False)),
+    'clipboard_read': lambda p: clipboard_read(),
+    'clipboard_write': lambda p: clipboard_write(p['text']),
+    'send_mouse_wheel': lambda p: send_mouse_wheel(p['hwnd'], p.get('x'), p.get('y'), p.get('delta', 0), p.get('horizontal', False)),
     'find_edit_child': lambda p: find_edit_child(p['hwnd']),
     'uia_invoke': lambda p: uia_invoke(p['hwnd'], p['automation_id']),
     'uia_set_value': lambda p: uia_set_value(p['hwnd'], p['automation_id'], p.get('value', '')),

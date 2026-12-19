@@ -109,6 +109,21 @@ export const VK_MAP: Record<string, number> = {
   f12: 0x7b,
 }
 
+/**
+ * SendInput wheel script. Win32 treats a positive WHEEL/HWHEEL delta as
+ * "rotated forward, away from the user" (up/right), so the executor's
+ * positive-is-down contract is flipped here.
+ */
+export function buildWin32WheelScript(
+  win32Types: string,
+  amount: number,
+  direction: 'vertical' | 'horizontal',
+): string {
+  const flag =
+    direction === 'vertical' ? 'MOUSEEVENTF_WHEEL' : 'MOUSEEVENTF_HWHEEL'
+  return `${win32Types}; $i = New-Object CuWin32+INPUT; $i.type=[CuWin32]::INPUT_MOUSE; $i.mi.dwFlags=[CuWin32]::${flag}; $i.mi.mouseData=${-amount * 120}; [CuWin32]::SendInput(1, @($i), [Runtime.InteropServices.Marshal]::SizeOf($i)) | Out-Null`
+}
+
 export const MODIFIER_KEYS = new Set([
   'shift',
   'lshift',

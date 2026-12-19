@@ -21,6 +21,8 @@ export interface ScreenshotResult {
   base64: string
   width: number
   height: number
+  /** Apps whose windows were blacked out of this image (scoped captures). */
+  redactedApps?: string[]
 }
 
 export interface DisplayInfo {
@@ -73,6 +75,14 @@ export interface InputPlatform {
   scroll(amount: number, direction: 'vertical' | 'horizontal'): Promise<void>
   mouseLocation(): Promise<{ x: number; y: number }>
 
+  /**
+   * Press/release a button without moving the pointer — required for drag.
+   * Optional: a platform without it reports drag as unavailable rather than
+   * pretending to drag.
+   */
+  mouseDown?(button: 'left' | 'right' | 'middle'): Promise<void>
+  mouseUp?(button: 'left' | 'right' | 'middle'): Promise<void>
+
   // --- Mode B: Window-bound input (Windows only, optional) ---
   sendChar?(hwnd: string, char: string): Promise<void>
   sendKey?(hwnd: string, vk: number, action: 'down' | 'up'): Promise<void>
@@ -92,8 +102,25 @@ export interface InputPlatform {
 export interface ScreenshotPlatform {
   /** Full-screen capture. Returns JPEG base64. */
   captureScreen(displayId?: number): Promise<ScreenshotResult>
+  /**
+   * Full-screen capture restricted to `allowedBundleIds`: windows from any
+   * other app are blacked out. Optional — a platform that cannot enumerate
+   * windows leaves it undefined and the caller falls back to `captureScreen`.
+   */
+  captureScreenScoped?(
+    allowedBundleIds: string[],
+    displayId?: number,
+  ): Promise<ScreenshotResult>
   /** Region capture. Returns JPEG base64. */
   captureRegion(
+    x: number,
+    y: number,
+    w: number,
+    h: number,
+  ): Promise<ScreenshotResult>
+  /** Region capture with ungranted windows blacked out, in screen coordinates. */
+  captureRegionScoped?(
+    allowedBundleIds: string[],
     x: number,
     y: number,
     w: number,

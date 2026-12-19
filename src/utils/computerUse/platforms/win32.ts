@@ -38,6 +38,7 @@ import {
 } from '../win32/virtualCursor.js'
 import { showIndicator, hideIndicator } from '../win32/inputIndicator.js'
 import {
+  buildWin32WheelScript,
   ps,
   psAsync,
   validateHwnd,
@@ -152,6 +153,18 @@ public class CuWin32 {
 }
 '@
 `
+
+/**
+ * SendInput wheel script for the unbound path. Positive WHEEL/HWHEEL data is
+ * "rotated away from the user" (up/right), so the executor's positive-is-down
+ * contract has to be flipped here.
+ */
+export function unboundWheelScript(
+  amount: number,
+  direction: 'vertical' | 'horizontal',
+): string {
+  return buildWin32WheelScript(WIN32_TYPES, amount, direction)
+}
 
 // VK_MAP and MODIFIER_KEYS imported from '../win32/shared.js'
 
@@ -467,10 +480,25 @@ const input: InputPlatform = {
 
   async scroll(amount, direction) {
     if (boundHwnd) {
+      const notches = Math.round(amount)
+      if (notches === 0) return
+      // The bridge posts WM_MOUSEWHEEL/HWHEEL once for the whole notch count;
+      // the PowerShell SendMessage loop below pays a cold start per notch
+      // (~1 s each), so a five-notch scroll took five seconds. delta is
+      // negated because the bridge's convention is "positive = up/right".
+      if (
+        bridgeCallSync<boolean>('send_mouse_wheel', {
+          hwnd: boundHwnd,
+          delta: -notches,
+          horizontal: direction === 'horizontal',
+        }) === true
+      ) {
+        return
+      }
       // WM_VSCROLL / WM_HSCROLL for window-bound scrolling
       const msg = direction === 'vertical' ? '0x0115' : '0x0114' // WM_VSCROLL / WM_HSCROLL
       const wParam = amount > 0 ? '1' : '0' // SB_LINEDOWN=1 (positive=down) / SB_LINEUP=0 (negative=up)
-      const n = Math.abs(Math.round(amount))
+      const n = Math.abs(notches)
       let script = `
 Add-Type @'
 using System;
@@ -487,11 +515,7 @@ public class WScroll {
       ps(script)
       return
     }
-    const flag =
-      direction === 'vertical' ? 'MOUSEEVENTF_WHEEL' : 'MOUSEEVENTF_HWHEEL'
-    ps(
-      `${WIN32_TYPES}; $i = New-Object CuWin32+INPUT; $i.type=[CuWin32]::INPUT_MOUSE; $i.mi.dwFlags=[CuWin32]::${flag}; $i.mi.mouseData=${amount * 120}; [CuWin32]::SendInput(1, @($i), [Runtime.InteropServices.Marshal]::SizeOf($i)) | Out-Null`,
-    )
+    ps(unboundWheelScript(amount, direction))
   },
 
   async mouseLocation() {
