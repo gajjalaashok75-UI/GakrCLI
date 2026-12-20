@@ -2974,7 +2974,13 @@ async function* queryLoop(
       sleepRan ? 'later' : 'next',
     ).filter(cmd => {
       if (isSlashCommand(cmd)) return false
-      if (isMainThread) return cmd.agentId === undefined
+      if (isMainThread) {
+        return (
+          cmd.agentId === undefined &&
+          (cmd.queueScope === undefined ||
+            cmd.queueScope === getSessionId())
+        )
+      }
       // Subagents only drain task-notifications addressed to them — never
       // user prompts, even if someone stamps an agentId on one.
       return cmd.mode === 'task-notification' && cmd.agentId === currentAgentId

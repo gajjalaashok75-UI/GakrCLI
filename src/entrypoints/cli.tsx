@@ -764,6 +764,24 @@ export async function main(
     return;
   }
 
+  // Fast-path for `gakrcli gateway [subcommand]`: messaging platform bridge.
+  if (feature('MESSAGING_GATEWAY') && args[0] === 'gateway') {
+    profileCheckpoint('cli_gateway_path');
+    const {
+      enableConfigs
+    } = await import('../utils/config.js');
+    enableConfigs();
+    const {
+      applySafeConfigEnvironmentVariables
+    } = await import('../utils/managedEnv.js');
+    applySafeConfigEnvironmentVariables();
+    const {
+      gatewayMain
+    } = await import('../services/gateway/cli.js');
+    await gatewayMain(args.slice(1));
+    return;
+  }
+
   // Fast-path for template job commands.
   if (feature('TEMPLATES') && (args[0] === 'new' || args[0] === 'list' || args[0] === 'reply')) {
     profileCheckpoint('cli_templates_path');

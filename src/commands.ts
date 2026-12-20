@@ -69,6 +69,7 @@ import skillStoreCommand from './commands/skill-store/index.js'
 import status from './commands/status/index.js'
 import tasks from './commands/tasks/index.js'
 import todos from './commands/todos/index.js'
+import artifacts from './commands/artifacts/index.js'
 import teleport from './commands/teleport/index.js'
 import tui, { tuiNonInteractive } from './commands/tui/index.js'
 /* eslint-disable @typescript-eslint/no-require-imports */
@@ -185,6 +186,11 @@ const poor = feature('POOR')
 const daemonCmd = feature('DAEMON') || feature('BG_SESSIONS')
   ? (
       require('./commands/daemon/index.js') as typeof import('./commands/daemon/index.js')
+    ).default
+  : null
+const gatewayCmd = feature('MESSAGING_GATEWAY')
+  ? (
+      require('./commands/gateway/index.js') as typeof import('./commands/gateway/index.js')
     ).default
   : null
 const monitorCmd = feature('MONITOR_TOOL')
@@ -347,6 +353,7 @@ const COMMANDS = memoize((): Command[] => [
   addDir,
   advisor,
   agents,
+  artifacts,
   autoFix,
   autonomy,
   benchmark,
@@ -452,6 +459,7 @@ const COMMANDS = memoize((): Command[] => [
   ...(buddy ? [buddy] : []),
   ...(poor ? [poor] : []),
   ...(daemonCmd ? [daemonCmd] : []),
+  ...(gatewayCmd ? [gatewayCmd] : []),
   ...(monitorCmd ? [monitorCmd] : []),
   ...(coordinatorCmd ? [coordinatorCmd] : []),
   ...(forceSnip ? [forceSnip] : []),

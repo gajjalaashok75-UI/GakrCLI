@@ -357,6 +357,12 @@ export type QueuedCommand = {
    */
   origin?: MessageOrigin
   /**
+   * Optional isolation scope for a mid-turn queue entry. Entries with a scope
+   * are drained only by the session with the same id, so independent gateway
+   * chats sharing one process cannot inject into each other's turns.
+   */
+  queueScope?: string
+  /**
    * When true, the queued prompt is eligible to be re-queued as an
    * interruption correction (the user's next prompt pre-empts the current
    * turn and the current turn's reply is deferred). Defaults to true for

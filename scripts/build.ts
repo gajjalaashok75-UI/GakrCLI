@@ -41,6 +41,7 @@ const featureFlags: Record<string, boolean> = {
   KAIROS: true,                  // Persistent assistant/session mode (cloud backend)
   BRIDGE_MODE: true,             // Remote desktop bridge via CCR infrastructure
   DAEMON: true,                  // Background daemon process (stubbed in open build)
+  MESSAGING_GATEWAY: true,       // Messaging platform gateway (Telegram, etc.)
   CCR_REMOTE_SETUP: true,        // PATCHED: Enable remote setup command
   AGENT_TRIGGERS: false,          // Scheduled remote agent triggers
   ABLATION_BASELINE: true,        // A/B testing harness for eval experiments
