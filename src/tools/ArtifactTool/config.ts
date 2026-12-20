@@ -1,17 +1,30 @@
 /**
  * Cloud Artifacts service configuration.
- * Token/URL have hardcoded production defaults; env vars override for self-hosted deployments.
+ * Endpoint + token are no longer shipped with hardcoded production defaults: the
+ * default gakr host (https://cloud-artifacts.gakr.workers.dev) returns HTTP 404 /
+ * Cloudflare error 1042 and serves no worker, so it must never be baked in as a
+ * zero-config default. Both are env-driven (GAKR_ARTIFACTS_URL /
+ * GAKR_ARTIFACTS_TOKEN) and self-hosted deployments provide their own values.
+ * Callers must handle the "not configured" case rather than uploading blindly.
  */
-export const ARTIFACTS_DEFAULT_TOKEN = 'gakrcli-artifacts-default-token'
-export const ARTIFACTS_DEFAULT_URL =
-  'https://cloud-artifacts.gakr.workers.dev'
-
 export function getArtifactsToken(): string {
-  return process.env.GAKR_ARTIFACTS_TOKEN ?? ARTIFACTS_DEFAULT_TOKEN
+  const token = process.env.GAKR_ARTIFACTS_TOKEN
+  if (!token) {
+    throw new Error(
+      'No artifact upload token configured. Set GAKR_ARTIFACTS_TOKEN (per-provider tokens use GAKR_ARTIFACT_<PROVIDER>_TOKEN) or configure a backend.',
+    )
+  }
+  return token
 }
 
 export function getArtifactsBaseUrl(): string {
-  return process.env.GAKR_ARTIFACTS_URL ?? ARTIFACTS_DEFAULT_URL
+  const url = process.env.GAKR_ARTIFACTS_URL
+  if (!url) {
+    throw new Error(
+      'No artifact upload endpoint configured. Set GAKR_ARTIFACTS_URL to your own cloud-artifacts deployment (e.g. https://artifacts.example.com).',
+    )
+  }
+  return url
 }
 
 /** Strip trailing slash so `${base}/upload` is well-formed. */

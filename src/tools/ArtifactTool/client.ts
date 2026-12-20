@@ -28,21 +28,29 @@ export async function uploadArtifact(
     body: params.html,
   })
 
-  // Deno Deploy proxy flattens upstream status to 200; the Worker embeds the
-  // real error in the body as `{ "error": "<code>" }`. Always parse body first.
+  // Some self-hosted proxies flatten error statuses to 200 and put the real
+  // error code in the body. Always parse the body before trusting the status.
   const text = await response.text()
   let parsed: unknown
   try {
     parsed = JSON.parse(text)
   } catch {
     throw new Error(
-      `Artifact upload failed: HTTP ${response.status} (non-JSON body)`,
+      `Upload failed: HTTP ${response.status} (non-JSON body)`,
     )
   }
 
   if (parsed && typeof parsed === 'object' && 'error' in parsed) {
     const code = (parsed as { error: unknown }).error
     throw new Error(`Artifact upload failed: ${String(code)}`)
+  }
+
+  if (!response.ok) {
+    throw new Error(
+      `Upload failed: HTTP ${response.status}${
+        text ? ` - ${text}` : ''
+      }`,
+    )
   }
 
   const data = parsed as Partial<UploadResult>

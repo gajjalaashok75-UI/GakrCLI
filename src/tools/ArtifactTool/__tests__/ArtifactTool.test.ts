@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, rmSync, writeFileSync } from 'fs'
+import { mkdirSync, rmSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
 import { afterEach, beforeEach, describe, expect, mock, test } from 'bun:test'
@@ -31,9 +31,12 @@ describe('ArtifactTool.call', () => {
   })
 
   afterEach(() => {
-    if (existsSync(TEST_DIR)) rmSync(TEST_DIR, { recursive: true, force: true })
+    rmSync(TEST_DIR, { recursive: true, force: true })
     delete process.env.GAKR_ARTIFACTS_TOKEN
     delete process.env.GAKR_ARTIFACTS_URL
+    delete process.env.GAKR_ARTIFACT_NETLIFY_TOKEN
+    delete process.env.GAKR_ARTIFACT_VERCEL_TOKEN
+    delete process.env.GAKR_ARTIFACT_PROVIDER
     globalThis.fetch = originalFetch
   })
 
@@ -44,7 +47,7 @@ describe('ArtifactTool.call', () => {
       expiresAt: '2026-06-27T10:00:00.000Z',
     })
 
-    const result = await ArtifactTool.call({ file_path: TEST_FILE, ttl: 7 })
+    const result = await ArtifactTool.call({ action: 'upload', file_path: TEST_FILE, ttl: 7 })
 
     expect(result.data).toMatchObject({
       id: 'abc123',
@@ -62,7 +65,7 @@ describe('ArtifactTool.call', () => {
     })
     globalThis.fetch = fetchMock
 
-    await ArtifactTool.call({ file_path: TEST_FILE, hash: 'stable-id', ttl: 7 })
+    await ArtifactTool.call({ action: 'upload', file_path: TEST_FILE, hash: 'stable-id', ttl: 7 })
 
     const calledUrl = (
       fetchMock as unknown as { mock: { calls: [string | URL | Request][] } }
@@ -77,7 +80,7 @@ describe('ArtifactTool.call', () => {
       return Promise.resolve(new Response('{}'))
     }) as unknown as typeof fetch
 
-    const result = await ArtifactTool.call({ file_path: MISSING_FILE, ttl: 7 })
+    const result = await ArtifactTool.call({ action: 'upload', file_path: MISSING_FILE, ttl: 7 })
 
     expect(fetchCalled).toBe(false)
     expect((result.data as { error?: string }).error).toContain(
@@ -86,7 +89,7 @@ describe('ArtifactTool.call', () => {
   })
 
   test('returns error when path is a directory', async () => {
-    const result = await ArtifactTool.call({ file_path: DIR_AS_FILE, ttl: 7 })
+    const result = await ArtifactTool.call({ action: 'upload', file_path: DIR_AS_FILE, ttl: 7 })
 
     expect((result.data as { error?: string }).error).toContain(
       'not a regular file',
@@ -103,10 +106,75 @@ describe('ArtifactTool.call', () => {
     ) as unknown as typeof fetch
 
     // Force the size guard to pass by writing a small file but having backend complain.
-    const result = await ArtifactTool.call({ file_path: TEST_FILE, ttl: 7 })
+    const result = await ArtifactTool.call({ action: 'upload', file_path: TEST_FILE, ttl: 7 })
 
     expect((result.data as { error?: string }).error).toContain(
       'payload_too_large',
+    )
+  })
+
+  test('list_backends needs no file and returns provider status', async () => {
+    let fetchCalled = false
+    globalThis.fetch = mock(() => {
+      fetchCalled = true
+      return Promise.resolve(new Response('{}'))
+    }) as unknown as typeof fetch
+
+    const result = await ArtifactTool.call({ action: 'list_backends', ttl: 7 })
+    const data = result.data as {
+      backends?: { name: string }[]
+      envTokens?: Record<string, boolean>
+    }
+
+    expect(fetchCalled).toBe(false)
+    expect(data.backends?.map(b => b.name)).toEqual(['netlify', 'vercel'])
+    expect(data.envTokens).toMatchObject({
+      GAKR_ARTIFACTS_URL: true,
+      GAKR_ARTIFACTS_TOKEN: true,
+      GAKR_ARTIFACT_NETLIFY_TOKEN: false,
+      GAKR_ARTIFACT_VERCEL_TOKEN: false,
+    })
+  })
+
+  test('publish reports missing token with complete output fields', async () => {
+    delete process.env.GAKR_ARTIFACTS_TOKEN
+    let fetchCalled = false
+    globalThis.fetch = mock(() => {
+      fetchCalled = true
+      return Promise.resolve(new Response('{}'))
+    }) as unknown as typeof fetch
+
+    const result = await ArtifactTool.call({
+      action: 'publish',
+      file_path: TEST_FILE,
+      backend: 'netlify',
+      ttl: 7,
+    })
+
+    expect(fetchCalled).toBe(false)
+    expect(result.data).toMatchObject({ id: '', url: '', expiresAt: '' })
+    expect((result.data as { error?: string }).error).toContain(
+      'GAKR_ARTIFACT_NETLIFY_TOKEN',
+    )
+  })
+
+  test('publish rejects multi-file input on a non-zip backend', async () => {
+    let fetchCalled = false
+    globalThis.fetch = mock(() => {
+      fetchCalled = true
+      return Promise.resolve(new Response('{}'))
+    }) as unknown as typeof fetch
+
+    const result = await ArtifactTool.call({
+      action: 'publish',
+      backend: 'vercel',
+      files: [{ name: 'index.html', data: '<h1>hi</h1>' }],
+      ttl: 7,
+    })
+
+    expect(fetchCalled).toBe(false)
+    expect((result.data as { error?: string }).error).toContain(
+      'does not support multi-file publish',
     )
   })
 })
