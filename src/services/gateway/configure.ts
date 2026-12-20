@@ -2,12 +2,12 @@ import { statSync } from 'fs'
 import { resolve } from 'path'
 import {
   getPlatformInfo,
+  getPlatformTokenValidator,
   isSupportedPlatform,
   listPlatforms,
   listSupportedPlatforms,
+  type PlatformTokenValidator,
 } from './adapters/index.js'
-import { validateTelegramToken } from './adapters/telegram.js'
-import { validateDiscordToken } from './adapters/discord.js'
 import { setOwners } from './access.js'
 import {
   ensurePlatformStateFiles,
@@ -26,6 +26,7 @@ import type {
 export interface ConfigureInput {
   platform: string
   token: string
+  appToken?: string
   ownerIds: string[]
   cwd: string
   permissionMode: GatewayPermissionMode
@@ -38,7 +39,7 @@ export type AskFn = (
 ) => Promise<string>
 
 export interface InteractiveConfigureOptions {
-  validateToken?: typeof validateTelegramToken
+  validateToken?: PlatformTokenValidator
   onInfo?: (message: string) => void
 }
 
@@ -110,6 +111,7 @@ export function saveGatewayPlatformConfig(
     platform,
     enabled: true,
     token,
+    appToken: input.appToken,
     cwd,
     permissionMode,
     autoApprove: input.autoApprove === true,
@@ -141,7 +143,6 @@ export async function runInteractiveConfigure(
   ask: AskFn,
   options: InteractiveConfigureOptions = {},
 ): Promise<PlatformConfig> {
-  const validateToken = options.validateToken ?? validateTelegramToken
   const info = options.onInfo ?? (() => {})
 
   const configuredPlatforms = listConfiguredPlatforms()
@@ -181,46 +182,44 @@ export async function runInteractiveConfigure(
     )
   }
 
+  const tokenLabel = `${platformInfo.label} bot token`
   let token: string
   if (existing?.token) {
     const tokenInput = (
-      await ask('Bot token from @BotFather (leave empty to keep existing)', {
-        mask: true,
-      })
+      await ask(`${tokenLabel} (leave empty to keep existing)`, { mask: true })
     ).trim()
     token = tokenInput || existing.token
   } else {
-    token = (await ask('Bot token from @BotFather')).trim()
+    token = (await ask(tokenLabel)).trim()
   }
   if (!token) throw new Error('Bot token is required.')
 
-  if (platform === 'telegram') {
-    info('Checking the Telegram token...')
-    const check = await validateToken(token)
-    if (check.ok) {
-      info(
-        `Telegram token OK${check.username ? ` (@${check.username})` : ''}.`,
-      )
+  // Slack Socket Mode also needs an app-level token.
+  let appToken: string | undefined = existing?.appToken
+  if (platform === 'slack') {
+    const appTokenLabel = 'Slack app-level token (xapp-...)'
+    if (existing?.appToken) {
+      const input = (
+        await ask(`${appTokenLabel} (leave empty to keep existing)`, { mask: true })
+      ).trim()
+      appToken = input || existing.appToken
     } else {
-      info(`Telegram rejected the token: ${check.error ?? 'unknown error'}`)
-      const keep = (
-        await ask('Save this token anyway? (y/N)', { defaultValue: 'n' })
-      )
-        .trim()
-        .toLowerCase()
-      if (!['y', 'yes', 'true', '1'].includes(keep)) {
-        throw new Error('Configuration cancelled.')
-      }
+      appToken = (await ask(appTokenLabel)).trim()
     }
-  } else if (platform === 'discord') {
-    info('Checking the Discord token...')
-    const check = await validateDiscordToken(token)
+    if (!appToken) throw new Error('Slack app-level token is required.')
+  }
+
+  const validator = options.validateToken ?? getPlatformTokenValidator(platform)
+  if (validator) {
+    const label = getPlatformInfo(platform)?.label ?? platform
+    info(`Checking the ${label} token...`)
+    const check = await validator(token)
     if (check.ok) {
       info(
-        `Discord token OK${check.username ? ` (@${check.username})` : ''}.`,
+        `${label} token OK${check.username ? ` (@${check.username})` : ''}.`,
       )
     } else {
-      info(`Discord rejected the token: ${check.error ?? 'unknown error'}`)
+      info(`${label} rejected the token: ${check.error ?? 'unknown error'}`)
       const keep = (
         await ask('Save this token anyway? (y/N)', { defaultValue: 'n' })
       )
@@ -270,6 +269,7 @@ export async function runInteractiveConfigure(
   return saveGatewayPlatformConfig({
     platform,
     token,
+    appToken,
     ownerIds,
     cwd,
     permissionMode,

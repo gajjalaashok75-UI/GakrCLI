@@ -199,6 +199,8 @@ export const INTENTIONALLY_BUNDLED: string[] = [
   'tree-kill',
   'undici',
   'ws',
+  // Slack Bolt SDK (large, dynamically imported)
+  '@slack/bolt',
   // React ecosystem (react/react-reconciler are SDK_ONLY_EXTERNALS, bundled in CLI)
   'react',
   'react-compiler-runtime',

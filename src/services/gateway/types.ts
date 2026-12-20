@@ -10,6 +10,8 @@ export interface PlatformConfig {
   platform: GatewayPlatform
   enabled: boolean
   token: string
+  /** Secondary token (e.g. Slack app token for Socket Mode). */
+  appToken?: string
   cwd: string
   permissionMode: GatewayPermissionMode
   autoApprove: boolean

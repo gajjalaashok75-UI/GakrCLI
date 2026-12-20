@@ -133,6 +133,10 @@ export function loadPlatformConfig(platform: string): PlatformConfig | null {
     platform,
     enabled: raw.enabled !== false,
     token: raw.token,
+    appToken:
+      typeof raw.appToken === 'string' && raw.appToken.trim()
+        ? raw.appToken.trim()
+        : undefined,
     cwd: typeof raw.cwd === 'string' && raw.cwd ? raw.cwd : process.cwd(),
     permissionMode: isGatewayPermissionMode(raw.permissionMode)
       ? raw.permissionMode

@@ -12,11 +12,10 @@ import {
 } from '../../services/gateway/config.js'
 import {
   getPlatformInfo,
+  getPlatformTokenValidator,
   isPlatformReady,
   listPlatforms,
 } from '../../services/gateway/adapters/index.js'
-import { validateTelegramToken } from '../../services/gateway/adapters/telegram.js'
-import { validateDiscordToken } from '../../services/gateway/adapters/discord.js'
 import {
   normalizeConfigureMode,
   parseOwnerIds,
@@ -170,16 +169,32 @@ function ConfigView({
     () => [
       {
         key: 'token',
-        label: 'Bot token from @BotFather',
+        label: `${getPlatformInfo(platform)?.label ?? platform} bot token`,
         title: `${getPlatformInfo(platform)?.label ?? platform} setup`,
         subtitleBase: 'Bot token',
         placeholder: existing?.token
           ? 'leave empty to keep existing token'
-          : '123456:ABC...',
+          : getPlatformInfo(platform)?.tokenExample ?? '',
         mask: '*',
         allowEmpty: Boolean(existing?.token),
         initialValue: '',
       },
+      ...(platform === 'slack'
+        ? [
+            {
+              key: 'appToken',
+              label: 'Slack app-level token (xapp-...)',
+              title: `${getPlatformInfo(platform)?.label ?? platform} setup`,
+              subtitleBase: 'App token',
+              placeholder: existing?.appToken
+                ? 'leave empty to keep existing token'
+                : 'xapp-...',
+              mask: '*',
+              allowEmpty: Boolean(existing?.appToken),
+              initialValue: existing?.appToken ?? '',
+            },
+          ]
+        : []),
       {
         key: 'owners',
         label: 'Owner user IDs, comma-separated (optional)',
@@ -228,6 +243,7 @@ function ConfigView({
   const [step, setStep] = useState(0)
   const [draft, setDraft] = useState<Draft>(() => ({
     token: existing?.token ?? '',
+    appToken: existing?.appToken ?? '',
     owners: existingOwners.join(','),
     cwd: existing?.cwd ?? process.cwd(),
     mode: existing?.permissionMode ?? 'interactive',
@@ -265,7 +281,7 @@ function ConfigView({
         title={field.title}
         subtitle={`Step ${step + 1} of ${total}`}
         description={
-          platform === 'telegram' && field.key === 'token' && existing?.token
+          field.key === 'token' && existing?.token
             ? `Platform "${platform}" is already configured; leave token blank to keep the existing one. Enter the ${field.label.toLowerCase()} for ${getPlatformInfo(platform)?.label ?? platform}.`
             : `Enter the ${field.label} for ${getPlatformInfo(platform)?.label ?? platform}. Leave blank to clear it.`
         }
@@ -305,6 +321,7 @@ function ConfigView({
           const config = saveGatewayPlatformConfig({
             platform,
             token: tokenValue,
+            appToken: draft.appToken.trim() || existing?.appToken,
             ownerIds: parseOwnerIds(draft.owners),
             cwd: cwdValue,
             permissionMode: modeValue,
@@ -314,16 +331,13 @@ function ConfigView({
             ),
           })
           let extra = ''
-          if (config.platform === 'telegram') {
-            const check = await validateTelegramToken(config.token)
+          const validator = getPlatformTokenValidator(config.platform)
+          if (validator) {
+            const label = getPlatformInfo(config.platform)?.label ?? config.platform
+            const check = await validator(config.token)
             extra = check.ok
-              ? `\nTelegram token OK${check.username ? ` (@${check.username})` : ''}.`
-              : `\nWarning: Telegram rejected the token: ${check.error ?? 'unknown error'}`
-          } else if (config.platform === 'discord') {
-            const check = await validateDiscordToken(config.token)
-            extra = check.ok
-              ? `\nDiscord token OK${check.username ? ` (@${check.username})` : ''}.`
-              : `\nWarning: Discord rejected the token: ${check.error ?? 'unknown error'}`
+              ? `\n${label} token OK${check.username ? ` (@${check.username})` : ''}.`
+              : `\nWarning: ${label} rejected the token: ${check.error ?? 'unknown error'}`
           }
           onSaved(`${summarizeConfig(config)}${extra}`)
         } catch (err) {

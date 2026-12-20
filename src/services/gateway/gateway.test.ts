@@ -52,6 +52,11 @@ import {
   TelegramAdapter,
   validateTelegramToken,
 } from './adapters/telegram.js'
+import {
+  splitDiscordText,
+  parseDiscordMessage,
+  validateDiscordToken,
+} from './adapters/discord.js'
 
 let tempConfigDir = ''
 
@@ -705,3 +710,69 @@ describe('telegram adapter helpers', () => {
     })
   })
 })
+
+  describe('discord adapter helpers', () => {
+    test('parseDiscordMessage parses DMs and ignores group messages', () => {
+      const dm = {
+        author: { id: '42', username: 'user42', bot: false },
+        content: 'hello',
+        channel_id: '123',
+        guild_id: undefined,
+      }
+      const group = {
+        author: { id: '42', username: 'user42', bot: false },
+        content: 'hello',
+        channel_id: '123',
+        guild_id: '999',
+      }
+      const bot = {
+        author: { id: '42', username: 'bot42', bot: true },
+        content: 'hello',
+        channel_id: '123',
+        guild_id: undefined,
+      }
+      expect(parseDiscordMessage(dm)).toEqual({
+        platform: 'discord',
+        userId: '42',
+        chatId: '123',
+        username: 'user42',
+        displayName: 'user42',
+        text: 'hello',
+        isGroup: false,
+      })
+      expect(parseDiscordMessage(group)).toBeNull()
+      expect(parseDiscordMessage(bot)).toBeNull()
+    })
+
+    test('splitDiscordText splits long text', () => {
+      const text = 'A'.repeat(2000)
+      const chunks = splitDiscordText(text)
+      expect(chunks.length).toBeGreaterThan(1)
+      for (const chunk of chunks) {
+        expect(chunk.length).toBeLessThanOrEqual(2000)
+      }
+      expect(chunks.join('')).toContain('AAAA')
+      expect(splitDiscordText('   ')).toEqual([])
+    })
+
+    test('validateDiscordToken reports ok and errors', async () => {
+      const okFetch = (async () => ({
+        ok: true,
+        status: 200,
+        json: async () => ({ ok: true, username: 'myuser' }),
+      })) as unknown as typeof fetch
+      expect(await validateDiscordToken('token', okFetch)).toEqual({
+        ok: true,
+        username: 'myuser',
+      })
+      const badFetch = (async () => ({
+        ok: false,
+        status: 401,
+        json: async () => ({ ok: false, message: 'Unauthorized' }),
+      })) as unknown as typeof fetch
+      expect(await validateDiscordToken('bad', badFetch)).toEqual({
+        ok: false,
+        error: 'Unauthorized',
+      })
+    })
+  })

@@ -1,6 +1,7 @@
 import type { PlatformConfig } from '../types.js'
-import { TelegramAdapter, type TelegramAdapterOptions } from './telegram.js'
-import { DiscordAdapter, type DiscordAdapterOptions } from './discord.js'
+import { TelegramAdapter, type TelegramAdapterOptions, validateTelegramToken } from './telegram.js'
+import { DiscordAdapter, type DiscordAdapterOptions, validateDiscordToken } from './discord.js'
+import { SlackAdapter, validateSlackToken } from './slack.js'
 import type { PlatformAdapter } from './types.js'
 
 export type PlatformStatus = 'ready' | 'development'
@@ -10,6 +11,28 @@ export interface PlatformInfo {
   label: string
   status: PlatformStatus
   hint: string
+  /** Example/placeholder text for the bot token input. */
+  tokenExample?: string
+}
+
+export type PlatformTokenValidator = (
+  token: string,
+  fetchImpl?: typeof fetch,
+) => Promise<{ ok: boolean; username?: string; error?: string }>
+
+const tokenValidators = new Map<string, PlatformTokenValidator>()
+
+export function registerPlatformValidator(
+  platform: string,
+  validator: PlatformTokenValidator,
+): void {
+  tokenValidators.set(platform.trim().toLowerCase(), validator)
+}
+
+export function getPlatformTokenValidator(
+  platform: string,
+): PlatformTokenValidator | undefined {
+  return tokenValidators.get(platform.trim().toLowerCase())
 }
 
 export type AdapterFactory = (
@@ -28,6 +51,7 @@ const platformRegistry = new Map<string, PlatformInfo>([
       label: 'Telegram',
       status: 'ready',
       hint: 'Telegram bot (Bot API long polling)',
+      tokenExample: '123456:ABC...',
     },
   ],
   [
@@ -46,6 +70,17 @@ const platformRegistry = new Map<string, PlatformInfo>([
       label: 'Discord',
       status: 'ready',
       hint: 'Discord bot (Gateway WebSocket)',
+      tokenExample: 'MTIz...',
+    },
+  ],
+  [
+    'slack',
+    {
+      name: 'slack',
+      label: 'Slack',
+      status: 'ready',
+      hint: 'Slack bot (Socket Mode)',
+      tokenExample: 'xoxb-...',
     },
   ],
 ])
@@ -61,7 +96,17 @@ const adapters = new Map<string, AdapterFactory>([
     (config, options) =>
       new DiscordAdapter(config.token, options as DiscordAdapterOptions),
   ],
+  [
+    'slack',
+    (config, options) =>
+      new SlackAdapter(config.token, config.appToken ?? '', options as any),
+  ],
 ])
+
+// Register token validators so the configure flow stays platform-agnostic.
+registerPlatformValidator('telegram', validateTelegramToken)
+registerPlatformValidator('discord', validateDiscordToken)
+registerPlatformValidator('slack', validateSlackToken)
 
 export function registerPlatformAdapter(
   platform: string,

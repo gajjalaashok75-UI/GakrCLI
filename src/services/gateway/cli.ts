@@ -9,8 +9,16 @@ import {
   stopGateway,
 } from './manager.js'
 import { runGatewayWorker } from './runtime.js'
+import { listPlatforms } from './adapters/index.js'
 
-const HELP_TEXT = `
+function buildPlatformsSection(): string {
+  return listPlatforms()
+    .map(p => `  ${p.name.padEnd(11)}${p.hint}`)
+    .join('\n')
+}
+
+function buildHelpText(): string {
+  return `
 GakrCLI Gateway — messaging platform bridge
 
 USAGE
@@ -24,13 +32,14 @@ SUBCOMMANDS
   help        Show this help
 
 PLATFORMS
-  telegram    Telegram bot (Bot API long polling)
-  whatsapp    WhatsApp (under development)
-  discord     Discord bot (Gateway WebSocket)
+${buildPlatformsSection()}
 
 STATE
   ~/.gakrcli/gateway/<platform>/
 `
+}
+
+const HELP_TEXT = buildHelpText()
 
 function parsePlatformFlag(args: string[]): string | undefined {
   for (let i = 0; i < args.length; i++) {
