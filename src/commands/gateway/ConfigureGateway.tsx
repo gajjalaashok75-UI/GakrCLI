@@ -59,14 +59,19 @@ function MainView({
   onClose: () => void
   notice: string | null
 }): React.ReactNode {
+  const totalItems = platforms.length + 1
   useInput((input, key) => {
     if (key.upArrow) {
       setCursor(c => Math.max(0, c - 1))
     } else if (key.downArrow) {
-      setCursor(c => Math.min(c + 1, Math.max(0, platforms.length - 1)))
+      setCursor(c => Math.min(c + 1, Math.max(0, totalItems - 1)))
     } else if (key.escape) {
       onClose()
     } else if (key.return) {
+      if (cursor === platforms.length) {
+        onClose()
+        return
+      }
       const p = platforms[cursor]
       if (p) onConfigure(p.name)
     }
@@ -87,7 +92,8 @@ function MainView({
         {platforms.length === 0 ? (
           <Text dimColor>No messaging platforms are available.</Text>
         ) : (
-          platforms.map((p, idx) => {
+          <>
+            {platforms.map((p, idx) => {
             const isCursor = idx === cursor
             const isConfigured = configured.has(p.name)
             const isDev = p.status === 'development'
@@ -120,7 +126,19 @@ function MainView({
                 <Text dimColor> — {p.hint}</Text>
               </Box>
             )
-          })
+          })}
+          <Box flexDirection="row">
+            <Text>{cursor === platforms.length ? '›' : ' '} </Text>
+            <Text
+              bold={cursor === platforms.length}
+              backgroundColor={cursor === platforms.length ? 'suggestion' : undefined}
+              color={cursor === platforms.length ? 'inverseText' : undefined}
+            >
+              Done
+            </Text>
+            <Text dimColor> — Close this panel</Text>
+          </Box>
+          </>
         )}
       </Box>
       <Box marginTop={1} flexDirection="column">

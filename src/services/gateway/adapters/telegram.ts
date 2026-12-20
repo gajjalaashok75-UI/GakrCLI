@@ -275,11 +275,21 @@ export class TelegramAdapter implements PlatformAdapter {
 
   private async sendChunks(chatId: string, text: string): Promise<void> {
     for (const chunk of splitTelegramText(text)) {
-      await this.call('sendMessage', {
-        chat_id: chatId,
-        text: chunk,
-        disable_web_page_preview: true,
-      })
+      try {
+        await this.call('sendMessage', {
+          chat_id: chatId,
+          text: chunk,
+          parse_mode: 'Markdown',
+          disable_web_page_preview: true,
+        })
+      } catch {
+        // Fall back to plain text if Telegram cannot parse the markdown.
+        await this.call('sendMessage', {
+          chat_id: chatId,
+          text: chunk,
+          disable_web_page_preview: true,
+        })
+      }
     }
   }
 
