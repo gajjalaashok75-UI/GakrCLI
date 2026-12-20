@@ -16,6 +16,7 @@ import {
   listPlatforms,
 } from '../../services/gateway/adapters/index.js'
 import { validateTelegramToken } from '../../services/gateway/adapters/telegram.js'
+import { validateDiscordToken } from '../../services/gateway/adapters/discord.js'
 import {
   normalizeConfigureMode,
   parseOwnerIds,
@@ -318,6 +319,11 @@ function ConfigView({
             extra = check.ok
               ? `\nTelegram token OK${check.username ? ` (@${check.username})` : ''}.`
               : `\nWarning: Telegram rejected the token: ${check.error ?? 'unknown error'}`
+          } else if (config.platform === 'discord') {
+            const check = await validateDiscordToken(config.token)
+            extra = check.ok
+              ? `\nDiscord token OK${check.username ? ` (@${check.username})` : ''}.`
+              : `\nWarning: Discord rejected the token: ${check.error ?? 'unknown error'}`
           }
           onSaved(`${summarizeConfig(config)}${extra}`)
         } catch (err) {

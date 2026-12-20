@@ -1,5 +1,6 @@
 import type { PlatformConfig } from '../types.js'
 import { TelegramAdapter, type TelegramAdapterOptions } from './telegram.js'
+import { DiscordAdapter, type DiscordAdapterOptions } from './discord.js'
 import type { PlatformAdapter } from './types.js'
 
 export type PlatformStatus = 'ready' | 'development'
@@ -43,8 +44,8 @@ const platformRegistry = new Map<string, PlatformInfo>([
     {
       name: 'discord',
       label: 'Discord',
-      status: 'development',
-      hint: 'Discord (under development)',
+      status: 'ready',
+      hint: 'Discord bot (Gateway WebSocket)',
     },
   ],
 ])
@@ -54,6 +55,11 @@ const adapters = new Map<string, AdapterFactory>([
     'telegram',
     (config, options) =>
       new TelegramAdapter(config.token, options as TelegramAdapterOptions),
+  ],
+  [
+    'discord',
+    (config, options) =>
+      new DiscordAdapter(config.token, options as DiscordAdapterOptions),
   ],
 ])
 

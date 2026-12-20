@@ -7,6 +7,7 @@ import {
   listSupportedPlatforms,
 } from './adapters/index.js'
 import { validateTelegramToken } from './adapters/telegram.js'
+import { validateDiscordToken } from './adapters/discord.js'
 import { setOwners } from './access.js'
 import {
   ensurePlatformStateFiles,
@@ -202,6 +203,24 @@ export async function runInteractiveConfigure(
       )
     } else {
       info(`Telegram rejected the token: ${check.error ?? 'unknown error'}`)
+      const keep = (
+        await ask('Save this token anyway? (y/N)', { defaultValue: 'n' })
+      )
+        .trim()
+        .toLowerCase()
+      if (!['y', 'yes', 'true', '1'].includes(keep)) {
+        throw new Error('Configuration cancelled.')
+      }
+    }
+  } else if (platform === 'discord') {
+    info('Checking the Discord token...')
+    const check = await validateDiscordToken(token)
+    if (check.ok) {
+      info(
+        `Discord token OK${check.username ? ` (@${check.username})` : ''}.`,
+      )
+    } else {
+      info(`Discord rejected the token: ${check.error ?? 'unknown error'}`)
       const keep = (
         await ask('Save this token anyway? (y/N)', { defaultValue: 'n' })
       )
