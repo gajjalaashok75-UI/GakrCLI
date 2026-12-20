@@ -144,6 +144,41 @@ describe('extractArtifacts', () => {
     })
   })
 
+  test('parses published URLs without an .html suffix', () => {
+    const messages: Message[] = [
+      assistantToolUse('tu1', {
+        file_path: '/tmp/report.html',
+        action: 'publish',
+        backend: 'netlify',
+      }),
+      userToolResult(
+        'tu1',
+        'Artifact uploaded: https://my-site.netlify.app (id: deploy-1, expires: 2027-01-01T00:00:00.000Z)',
+      ),
+    ]
+
+    const result = extractArtifacts(messages)
+    expect(result).toHaveLength(1)
+    expect(result[0]).toMatchObject({
+      url: 'https://my-site.netlify.app',
+      hash: 'deploy-1',
+    })
+  })
+
+  test('skips list actions even when their JSON result contains URLs', () => {
+    const messages: Message[] = [
+      assistantToolUse('tu1', { action: 'list_published' }),
+      userToolResult(
+        'tu1',
+        JSON.stringify({
+          artifacts: [{ url: 'https://my-site.netlify.app' }],
+        }),
+      ),
+    ]
+
+    expect(extractArtifacts(messages)).toEqual([])
+  })
+
   test('orders newest first (last in conversation appears at top)', () => {
     const messages: Message[] = [
       assistantToolUse('tu1', { file_path: '/tmp/a.html', ttl: 7 }),

@@ -35,9 +35,11 @@ export function ArtifactsMenu({ artifacts, onExit }: Props): React.ReactElement 
     if (input === 'c') {
       const target = artifacts[selected];
       if (target.url) {
-        void setClipboard(target.url).then(raw => {
-          if (raw) process.stdout.write(raw);
-        });
+        void setClipboard(target.url)
+          .then(raw => {
+            if (raw) process.stdout.write(raw);
+          })
+          .catch(() => undefined);
       }
     }
   });

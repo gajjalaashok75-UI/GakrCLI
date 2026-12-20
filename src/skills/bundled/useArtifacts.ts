@@ -2,7 +2,7 @@ import { registerBundledSkill } from '../bundledSkills.js'
 
 const USE_ARTIFACTS_PROMPT = `# Using Artifacts
 
-Artifacts are public HTML pages you upload to a hosting service. They have stable URLs that you can share with the user or open in a browser. Use them to surface work-in-progress, summaries, and reports.
+Artifacts are public HTML pages you upload or publish to a hosting backend. They have shareable URLs that you can open in a browser. Use them to surface work-in-progress, summaries, and reports.
 
 ## When to use artifacts
 
@@ -50,6 +50,16 @@ Artifacts are public HTML pages you upload to a hosting service. They have stabl
 
 The URL returned on every call is the same when you pass the same \`hash\`. The user can open it at any time to see the latest version.
 
+**Publish to a provider:**
+\`\`\`
+1. Run list_backends to see available providers and which env vars are configured:
+   ExecuteExtraTool({ tool_name: "artifact", params: { action: "list_backends" } })
+2. Publish with a provider token from GAKR_ARTIFACT_<PROVIDER>_TOKEN:
+   ExecuteExtraTool({ tool_name: "artifact", params: { action: "publish", backend: "netlify", file_path: "<absolute-path>.html" } })
+3. List locally recorded publishes with action: "list_published".
+\`\`\`
+Use \`files: [{ name, data }]\` with action "publish" for multi-file sites on zip-capable backends such as netlify. Use \`project\` to deploy to an existing Netlify site or name a Vercel deployment.
+
 ## Minimal HTML skeleton
 
 \`\`\`html
@@ -76,9 +86,12 @@ The hosting service serves the HTML verbatim (including any \`<script>\` you inc
 
 ## Notes
 
-- Artifacts expire (default 7 days; pass \`ttl: 30\` for 30-day retention).
+- Default \`upload\` needs \`GAKR_ARTIFACTS_URL\` and \`GAKR_ARTIFACTS_TOKEN\` for a self-hosted endpoint.
+- \`publish\` uses \`GAKR_ARTIFACT_<PROVIDER>_TOKEN\` (netlify or vercel). The old shipped gakr default endpoint is not live, so configure your own deployment or use Netlify/Vercel.
+- Netlify and Vercel deployments have no TTL. The tool stores a local expiry reminder in \`.artifacts/published.json\` under the current directory.
+- New Vercel projects may enable Deployment Protection (SSO). If the URL asks for a login, disable protection in the project settings.
 - Anyone with the URL can view the artifact — treat the URL as the secret.
-- The \`/artifacts\` slash command (user-invoked) shows all artifacts uploaded in the current session.
+- The \`/artifacts\` slash command (user-invoked) lists artifacts uploaded or published in the current session.
 `
 
 export function registerUseArtifactsSkill(): void {
