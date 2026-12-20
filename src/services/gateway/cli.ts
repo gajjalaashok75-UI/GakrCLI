@@ -25,6 +25,8 @@ SUBCOMMANDS
 
 PLATFORMS
   telegram    Telegram bot (Bot API long polling)
+  whatsapp    WhatsApp (under development)
+  discord     Discord (under development)
 
 STATE
   ~/.gakrcli/gateway/<platform>/

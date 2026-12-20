@@ -1,7 +1,9 @@
 import { statSync } from 'fs'
 import { resolve } from 'path'
 import {
+  getPlatformInfo,
   isSupportedPlatform,
+  listPlatforms,
   listSupportedPlatforms,
 } from './adapters/index.js'
 import { validateTelegramToken } from './adapters/telegram.js'
@@ -10,6 +12,7 @@ import {
   ensurePlatformStateFiles,
   getPlatformConfigPath,
   isGatewayPermissionMode,
+  listConfiguredPlatforms,
   loadAccess,
   loadPlatformConfig,
   savePlatformConfig,
@@ -140,6 +143,15 @@ export async function runInteractiveConfigure(
   const validateToken = options.validateToken ?? validateTelegramToken
   const info = options.onInfo ?? (() => {})
 
+  const configuredPlatforms = listConfiguredPlatforms()
+  if (configuredPlatforms.length > 0) {
+    info(`Already configured platforms: ${configuredPlatforms.join(', ')}`)
+  }
+  info(
+    `Available platforms: ${listPlatforms()
+      .map(p => `${p.name} (${p.status === 'development' ? 'under development' : 'ready'})`)
+      .join(', ')}`,
+  )
   const platformInput = (
     await ask(`Platform (${listSupportedPlatforms().join(', ')})`, {
       defaultValue: 'telegram',
@@ -153,9 +165,20 @@ export async function runInteractiveConfigure(
       `Unsupported platform: ${platform}. Supported: ${listSupportedPlatforms().join(', ')}`,
     )
   }
+  const platformInfo = getPlatformInfo(platform)
+  if (!platformInfo || platformInfo.status !== 'ready') {
+    throw new Error(
+      `Platform "${platform}" is under development and cannot be configured yet.`,
+    )
+  }
 
   const existing = loadPlatformConfig(platform)
   const existingOwners = loadAccess(platform).owners
+  if (existing) {
+    info(
+      `Platform "${platform}" is already configured; leave token blank to keep the existing one.`,
+    )
+  }
 
   let token: string
   if (existing?.token) {

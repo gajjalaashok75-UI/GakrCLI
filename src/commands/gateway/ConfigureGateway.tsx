@@ -1,14 +1,19 @@
 import * as React from 'react'
-import TextInput from '../../components/TextInput.js'
-import { useTerminalSize } from '../../hooks/useTerminalSize.js'
-import { Box, Text } from '../../ink.js'
+import { useCallback, useMemo, useState } from 'react'
+import { Select } from '../../components/CustomSelect/index.js'
+import { Dialog } from '../../components/design-system/Dialog.js'
+import { TextEntryDialog } from '../provider/provider.js'
+import { useExitOnCtrlCDWithKeybindings } from '../../hooks/useExitOnCtrlCDWithKeybindings.js'
+import { Box, Text, useInput } from '../../ink.js'
 import {
   loadAccess,
   loadPlatformConfig,
+  listConfiguredPlatforms,
 } from '../../services/gateway/config.js'
 import {
-  isSupportedPlatform,
-  listSupportedPlatforms,
+  getPlatformInfo,
+  isPlatformReady,
+  listPlatforms,
 } from '../../services/gateway/adapters/index.js'
 import { validateTelegramToken } from '../../services/gateway/adapters/telegram.js'
 import {
@@ -18,196 +23,460 @@ import {
   summarizeConfig,
 } from '../../services/gateway/configure.js'
 import type { LocalJSXCommandOnDone } from '../../types/command.js'
+import { statSync } from 'fs'
 
-type Step =
-  | 'platform'
-  | 'token'
-  | 'owners'
-  | 'cwd'
-  | 'mode'
-  | 'autoApprove'
+type ViewState =
+  | { kind: 'main' }
+  | { kind: 'config'; platform: string }
+  | { kind: 'development'; platform: string }
 
-const NEXT_STEP: Record<Step, Step | null> = {
-  platform: 'token',
-  token: 'owners',
-  owners: 'cwd',
-  cwd: 'mode',
-  mode: 'autoApprove',
-  autoApprove: null,
+type Draft = Record<string, string>
+
+function isDirectory(path: string): boolean {
+  try {
+    return statSync(path).isDirectory()
+  } catch {
+    return false
+  }
 }
+
+// ── Main View ──────────────────────────────────────────────────────────────
+
+function MainView({
+  platforms,
+  configured,
+  cursor,
+  setCursor,
+  onConfigure,
+  onClose,
+  notice,
+}: {
+  platforms: ReturnType<typeof listPlatforms>
+  configured: Set<string>
+  cursor: number
+  setCursor: (updater: (c: number) => number) => void
+  onConfigure: (platform: string) => void
+  onClose: () => void
+  notice: string | null
+}): React.ReactNode {
+  useInput((input, key) => {
+    if (key.upArrow) {
+      setCursor(c => Math.max(0, c - 1))
+    } else if (key.downArrow) {
+      setCursor(c => Math.min(c + 1, Math.max(0, platforms.length - 1)))
+    } else if (key.escape) {
+      onClose()
+    } else if (key.return) {
+      const p = platforms[cursor]
+      if (p) onConfigure(p.name)
+    }
+  })
+
+  return (
+    <Box flexDirection="column" padding={1}>
+      <Text bold>Configure gateway</Text>
+      <Text dimColor>
+        After start, message the bot to see your user ID and pairing code.
+      </Text>
+      {notice ? (
+        <Box marginTop={1}>
+          <Text color="success">{notice}</Text>
+        </Box>
+      ) : null}
+      <Box flexDirection="column" marginTop={1}>
+        {platforms.length === 0 ? (
+          <Text dimColor>No messaging platforms are available.</Text>
+        ) : (
+          platforms.map((p, idx) => {
+            const isCursor = idx === cursor
+            const isConfigured = configured.has(p.name)
+            const isDev = p.status === 'development'
+            const statusText = isDev
+              ? 'Under development'
+              : isConfigured
+                ? 'Configured'
+                : 'Not configured'
+            const bullet = isConfigured ? '●' : '○'
+
+            return (
+              <Box key={p.name} flexDirection="row">
+                <Text>{isCursor ? '›' : ' '} </Text>
+                <Text color={isConfigured ? 'success' : undefined}>{bullet}</Text>
+                <Text> </Text>
+                <Text
+                  bold={isCursor}
+                  backgroundColor={isCursor ? 'suggestion' : undefined}
+                  color={isCursor ? 'inverseText' : undefined}
+                >
+                  {p.label}
+                </Text>
+                <Text> </Text>
+                <Text
+                  color={isConfigured ? 'success' : undefined}
+                  dimColor={!isConfigured}
+                >
+                  {statusText}
+                </Text>
+                <Text dimColor> — {p.hint}</Text>
+              </Box>
+            )
+          })
+        )}
+      </Box>
+      <Box marginTop={1} flexDirection="column">
+        <Text dimColor>↑↓ navigate · Enter configure · Esc close</Text>
+        <Text dimColor>
+          Configured platforms: {listConfiguredPlatforms().join(', ') || '(none)'}
+        </Text>
+      </Box>
+    </Box>
+  )
+}
+
+// ── Config View ────────────────────────────────────────────────────────────
+
+function ConfigView({
+  platform,
+  onBack,
+  onSaved,
+}: {
+  platform: string
+  onBack: () => void
+  onSaved: (msg: string) => void
+}): React.ReactNode {
+  const existing = loadPlatformConfig(platform)
+  const existingOwners = loadAccess(platform).owners
+
+  const fields = useMemo(
+    () => [
+      {
+        key: 'token',
+        label: 'Bot token from @BotFather',
+        title: `${getPlatformInfo(platform)?.label ?? platform} setup`,
+        subtitleBase: 'Bot token',
+        placeholder: existing?.token
+          ? 'leave empty to keep existing token'
+          : '123456:ABC...',
+        mask: '*',
+        allowEmpty: Boolean(existing?.token),
+        initialValue: '',
+      },
+      {
+        key: 'owners',
+        label: 'Owner user IDs, comma-separated (optional)',
+        title: `${getPlatformInfo(platform)?.label ?? platform} setup`,
+        subtitleBase: 'Owner IDs',
+        placeholder: '123456789',
+        mask: undefined,
+        allowEmpty: true,
+        initialValue: existingOwners.join(','),
+      },
+      {
+        key: 'cwd',
+        label: 'Working directory for the agent',
+        title: `${getPlatformInfo(platform)?.label ?? platform} setup`,
+        subtitleBase: 'Working directory',
+        placeholder: existing?.cwd ?? process.cwd(),
+        mask: undefined,
+        allowEmpty: true,
+        initialValue: existing?.cwd ?? process.cwd(),
+      },
+      {
+        key: 'mode',
+        label: 'Permission mode: interactive, acceptEdits, or plan',
+        title: `${getPlatformInfo(platform)?.label ?? platform} setup`,
+        subtitleBase: 'Permission mode',
+        placeholder: existing?.permissionMode ?? 'interactive',
+        mask: undefined,
+        allowEmpty: true,
+        initialValue: existing?.permissionMode ?? 'interactive',
+      },
+      {
+        key: 'autoApprove',
+        label: 'Auto-approve all tool calls? (y/N)',
+        title: `${getPlatformInfo(platform)?.label ?? platform} setup`,
+        subtitleBase: 'Auto-approve',
+        placeholder: existing?.autoApprove ? 'y' : 'n',
+        mask: undefined,
+        allowEmpty: true,
+        initialValue: existing?.autoApprove ? 'y' : 'n',
+      },
+    ],
+    [platform, existing, existingOwners],
+  )
+
+  const total = fields.length
+  const [step, setStep] = useState(0)
+  const [draft, setDraft] = useState<Draft>(() => ({
+    token: existing?.token ?? '',
+    owners: existingOwners.join(','),
+    cwd: existing?.cwd ?? process.cwd(),
+    mode: existing?.permissionMode ?? 'interactive',
+    autoApprove: existing?.autoApprove ? 'y' : 'n',
+  }))
+
+  const advance = (next: number) => setStep(next)
+
+  if (step < total) {
+    const field = fields[step]!
+    const initialValue = draft[field.key] ?? field.initialValue
+
+    const validate = (value: string): string | null => {
+      if (field.key === 'mode') {
+        const normalized = normalizeConfigureMode(value.trim() || (draft.mode || 'interactive'))
+        if (!normalized) return 'Use interactive, acceptEdits, or plan.'
+        return null
+      }
+      if (field.key === 'cwd') {
+        const candidate = value.trim() || draft.cwd || process.cwd()
+        if (!isDirectory(candidate)) return `Working directory does not exist: ${candidate}`
+        return null
+      }
+      if (field.key === 'token' && !field.allowEmpty) {
+        const v = value.trim()
+        if (!v && !draft.token) return 'Bot token is required.'
+        return null
+      }
+      return null
+    }
+
+    return (
+      <TextEntryDialog
+        resetStateKey={`${platform}:${field.key}:${step}`}
+        title={field.title}
+        subtitle={`Step ${step + 1} of ${total}`}
+        description={
+          platform === 'telegram' && field.key === 'token' && existing?.token
+            ? `Platform "${platform}" is already configured; leave token blank to keep the existing one. Enter the ${field.label.toLowerCase()} for ${getPlatformInfo(platform)?.label ?? platform}.`
+            : `Enter the ${field.label} for ${getPlatformInfo(platform)?.label ?? platform}. Leave blank to clear it.`
+        }
+        initialValue={initialValue}
+        placeholder={field.placeholder}
+        mask={field.mask}
+        allowEmpty={field.allowEmpty}
+        validate={validate}
+        onSubmit={value => {
+          setDraft(current => ({ ...current, [field.key]: value }))
+          advance(step + 1)
+        }}
+        onCancel={() => {
+          if (step === 0) {
+            onBack()
+          } else {
+            setStep(s => s - 1)
+          }
+        }}
+      />
+    )
+  }
+
+  // Save step
+  return (
+    <SaveConfigStep
+      platform={platform}
+      draft={draft}
+      onBack={() => setStep(total - 1)}
+      onCancel={onBack}
+      onSave={async () => {
+        try {
+          const tokenValue =
+            draft.token.trim() || existing?.token || ''
+          const modeValue = normalizeConfigureMode(draft.mode) ?? 'interactive'
+          const cwdValue = draft.cwd.trim() || existing?.cwd || process.cwd()
+          const config = saveGatewayPlatformConfig({
+            platform,
+            token: tokenValue,
+            ownerIds: parseOwnerIds(draft.owners),
+            cwd: cwdValue,
+            permissionMode: modeValue,
+            autoApprove: ['y', 'yes', 'true', '1'].includes(
+              (draft.autoApprove || '').trim().toLowerCase() ||
+                (existing?.autoApprove ? 'y' : 'n'),
+            ),
+          })
+          let extra = ''
+          if (config.platform === 'telegram') {
+            const check = await validateTelegramToken(config.token)
+            extra = check.ok
+              ? `\nTelegram token OK${check.username ? ` (@${check.username})` : ''}.`
+              : `\nWarning: Telegram rejected the token: ${check.error ?? 'unknown error'}`
+          }
+          onSaved(`${summarizeConfig(config)}${extra}`)
+        } catch (err) {
+          // Surface error by staying; rethrow not possible; show via onBack? 
+          // Instead, store error in a simple alert by calling onSaved with error text.
+          onSaved(
+            `Failed to save: ${err instanceof Error ? err.message : String(err)}`,
+          )
+        }
+      }}
+    />
+  )
+}
+
+function SaveConfigStep({
+  platform,
+  draft,
+  onBack,
+  onCancel,
+  onSave,
+}: {
+  platform: string
+  draft: Draft
+  onBack: () => void
+  onCancel: () => void
+  onSave: () => void | Promise<void>
+}): React.ReactNode {
+  const label = getPlatformInfo(platform)?.label ?? platform
+  const existing = loadPlatformConfig(platform)
+  const displayToken = draft.token.trim() || existing?.token || ''
+  const maskedToken =
+    displayToken.indexOf(':') > 0
+      ? `${displayToken.slice(0, displayToken.indexOf(':'))}:***`
+      : displayToken
+        ? '***'
+        : '(empty)'
+
+  return (
+    <Dialog title={`${label} setup`} subtitle="Save configuration" onCancel={onCancel}>
+      <Box flexDirection="column" gap={1}>
+        <Text>Review the values below, then save or go back to edit.</Text>
+        <Box flexDirection="column">
+          <Text dimColor>Bot token: {maskedToken}</Text>
+          <Text dimColor>
+            Owners: {draft.owners.trim() || '(none)'}
+          </Text>
+          <Text dimColor>
+            Working directory: {draft.cwd.trim() || existing?.cwd || process.cwd()}
+          </Text>
+          <Text dimColor>
+            Permission mode:{' '}
+            {normalizeConfigureMode(draft.mode) ?? 'interactive'}
+          </Text>
+          <Text dimColor>
+            Auto-approve:{' '}
+            {['y', 'yes', 'true', '1'].includes(
+              (draft.autoApprove || '').trim().toLowerCase(),
+            )
+              ? 'on'
+              : 'off'}
+          </Text>
+        </Box>
+        <Select
+          options={[
+            { label: 'Save configuration', value: 'save' },
+            { label: 'Back', value: 'back' },
+          ]}
+          defaultValue="save"
+          defaultFocusValue="save"
+          visibleOptionCount={2}
+          onChange={(value: string) => {
+            if (value === 'save') {
+              void onSave()
+            } else {
+              onBack()
+            }
+          }}
+          onCancel={onCancel}
+        />
+      </Box>
+    </Dialog>
+  )
+}
+
+// ── Development View ───────────────────────────────────────────────────────
+
+function DevelopmentView({
+  platform,
+  onBack,
+}: {
+  platform: string
+  onBack: () => void
+}): React.ReactNode {
+  const label = getPlatformInfo(platform)?.label ?? platform
+  return (
+    <Dialog title={`${label} setup`} onCancel={onBack}>
+      <Box flexDirection="column" gap={1}>
+        <Text>
+          Platform "{label}" is under development and cannot be configured yet.
+        </Text>
+        <Select
+          options={[{ label: 'Back', value: 'back' }]}
+          defaultValue="back"
+          defaultFocusValue="back"
+          visibleOptionCount={1}
+          onChange={() => onBack()}
+          onCancel={onBack}
+        />
+      </Box>
+    </Dialog>
+  )
+}
+
+// ── Top-level panel ────────────────────────────────────────────────────────
 
 export function ConfigureGateway({
   onDone,
 }: {
   onDone: LocalJSXCommandOnDone
 }): React.ReactNode {
-  const { columns } = useTerminalSize()
-  const [step, setStep] = React.useState<Step>('platform')
-  const [platform, setPlatform] = React.useState('telegram')
-  const [token, setToken] = React.useState('')
-  const [owners, setOwners] = React.useState('')
-  const [cwd, setCwd] = React.useState(process.cwd())
-  const [mode, setMode] = React.useState('interactive')
-  const [autoApprove, setAutoApprove] = React.useState(false)
-  const [input, setInput] = React.useState('')
-  const [cursorOffset, setCursorOffset] = React.useState(0)
-  const [error, setError] = React.useState<string | null>(null)
-  const [saving, setSaving] = React.useState(false)
+  useExitOnCtrlCDWithKeybindings()
 
-  const prompts: Record<Step, { label: string; placeholder: string }> = {
-    platform: {
-      label: `Platform (${listSupportedPlatforms().join(', ')})`,
-      placeholder: 'telegram',
-    },
-    token: {
-      label: 'Bot token from @BotFather',
-      placeholder: token
-        ? 'leave empty to keep existing token'
-        : '123456:ABC...',
-    },
-    owners: {
-      label: 'Owner user IDs, comma-separated (optional)',
-      placeholder: '123456789',
-    },
-    cwd: {
-      label: 'Working directory for the agent',
-      placeholder: cwd,
-    },
-    mode: {
-      label: 'Permission mode: interactive, acceptEdits, or plan',
-      placeholder: mode,
-    },
-    autoApprove: {
-      label: 'Auto-approve all tool calls? (y/N)',
-      placeholder: autoApprove ? 'y' : 'n',
-    },
-  }
+  const platforms = listPlatforms()
+  const [cursor, setCursor] = useState(0)
+  const [view, setView] = useState<ViewState>({ kind: 'main' })
+  const [notice, setNotice] = useState<string | null>(null)
+  const [lastSummary, setLastSummary] = useState<string | null>(null)
 
-  const advance = (next: Step) => {
-    setStep(next)
-    setInput('')
-    setCursorOffset(0)
-    setError(null)
-  }
+  const configured = useMemo(() => new Set(listConfiguredPlatforms()), [view])
 
-  const finish = async (auto: boolean) => {
-    setSaving(true)
-    try {
-      const config = saveGatewayPlatformConfig({
-        platform,
-        token,
-        ownerIds: parseOwnerIds(owners),
-        cwd,
-        permissionMode: normalizeConfigureMode(mode) ?? 'interactive',
-        autoApprove: auto,
-      })
-      let extra = ''
-      if (config.platform === 'telegram') {
-        const check = await validateTelegramToken(config.token)
-        extra = check.ok
-          ? `\nTelegram token OK${check.username ? ` (@${check.username})` : ''}.`
-          : `\nWarning: Telegram rejected the token: ${check.error ?? 'unknown error'}`
-      }
-      onDone(`${summarizeConfig(config)}${extra}`, { display: 'system' })
-    } catch (err) {
-      setSaving(false)
-      setError(err instanceof Error ? err.message : String(err))
+  const handleConfigure = useCallback((name: string) => {
+    const info = getPlatformInfo(name)
+    if (!info || !isPlatformReady(name)) {
+      setView({ kind: 'development', platform: name })
+      return
     }
+    setNotice(null)
+    setView({ kind: 'config', platform: name })
+  }, [])
+
+  const handleBack = useCallback(() => {
+    setView({ kind: 'main' })
+  }, [])
+
+  const handleSaved = useCallback((msg: string) => {
+    setNotice(msg)
+    setLastSummary(msg)
+    setView({ kind: 'main' })
+  }, [])
+
+  const handleClose = useCallback(() => {
+    onDone(lastSummary ?? 'Gateway configuration cancelled.', { display: 'system' })
+  }, [lastSummary, onDone])
+
+  if (view.kind === 'config') {
+    return (
+      <ConfigView
+        platform={view.platform}
+        onBack={handleBack}
+        onSaved={handleSaved}
+      />
+    )
   }
 
-  const submit = (raw: string) => {
-    const value = raw.trim()
-    setError(null)
-    switch (step) {
-      case 'platform': {
-        const next = (value || 'telegram').toLowerCase()
-        if (!isSupportedPlatform(next)) {
-          setError(
-            `Unsupported platform. Supported: ${listSupportedPlatforms().join(', ')}`,
-          )
-          return
-        }
-        setPlatform(next)
-        const existing = loadPlatformConfig(next)
-        if (existing) {
-          setToken(existing.token)
-          setOwners(loadAccess(next).owners.join(','))
-          setCwd(existing.cwd)
-          setMode(existing.permissionMode)
-          setAutoApprove(existing.autoApprove)
-        }
-        advance(NEXT_STEP.platform!)
-        break
-      }
-      case 'token': {
-        if (value) {
-          setToken(value)
-          advance(NEXT_STEP.token!)
-          return
-        }
-        if (token) {
-          advance(NEXT_STEP.token!)
-          return
-        }
-        setError('Bot token is required.')
-        break
-      }
-      case 'owners': {
-        setOwners(parseOwnerIds(value).join(','))
-        advance(NEXT_STEP.owners!)
-        break
-      }
-      case 'cwd': {
-        setCwd(value || cwd)
-        advance(NEXT_STEP.cwd!)
-        break
-      }
-      case 'mode': {
-        const normalized = normalizeConfigureMode(value || mode)
-        if (!normalized) {
-          setError('Use interactive, acceptEdits, or plan.')
-          return
-        }
-        setMode(normalized)
-        advance(NEXT_STEP.mode!)
-        break
-      }
-      case 'autoApprove': {
-        const answer = (
-          value || (autoApprove ? 'y' : 'n')
-        ).toLowerCase()
-        const yes = ['y', 'yes', 'true', '1'].includes(answer)
-        setAutoApprove(yes)
-        void finish(yes)
-        break
-      }
-    }
+  if (view.kind === 'development') {
+    return <DevelopmentView platform={view.platform} onBack={handleBack} />
   }
 
   return (
-    <Box flexDirection="column" paddingX={1}>
-      <Text bold>Configure gateway</Text>
-      <Text dimColor>
-        After start, message the bot to see your user ID and pairing code.
-      </Text>
-      <Box marginTop={1}>
-        <Text>{prompts[step].label}: </Text>
-        <TextInput
-          value={input}
-          onChange={setInput}
-          onSubmit={submit}
-          placeholder={prompts[step].placeholder}
-          mask={step === 'token' ? '*' : undefined}
-          columns={Math.max(20, columns - 6)}
-          cursorOffset={cursorOffset}
-          onChangeCursorOffset={setCursorOffset}
-          focus={!saving}
-          showCursor={!saving}
-          multiline={false}
-        />
-      </Box>
-      {error && <Text color="error">{error}</Text>}
-      {saving && <Text dimColor>Saving and checking token...</Text>}
-    </Box>
+    <MainView
+      platforms={platforms}
+      configured={configured}
+      cursor={cursor}
+      setCursor={setCursor}
+      onConfigure={handleConfigure}
+      onClose={handleClose}
+      notice={notice}
+    />
   )
 }
