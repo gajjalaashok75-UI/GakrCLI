@@ -1,5 +1,6 @@
 import type { IncomingMessage } from '../types.js'
 import type { PlatformAdapter } from './types.js'
+import { markdownToTelegramHtml } from '../telegramFormat.js'
 
 const DEFAULT_API_BASE = 'https://api.telegram.org'
 const TELEGRAM_MESSAGE_LIMIT = 4000
@@ -275,15 +276,16 @@ export class TelegramAdapter implements PlatformAdapter {
 
   private async sendChunks(chatId: string, text: string): Promise<void> {
     for (const chunk of splitTelegramText(text)) {
+      const html = markdownToTelegramHtml(chunk)
       try {
         await this.call('sendMessage', {
           chat_id: chatId,
-          text: chunk,
-          parse_mode: 'Markdown',
+          text: html,
+          parse_mode: 'HTML',
           disable_web_page_preview: true,
         })
       } catch {
-        // Fall back to plain text if Telegram cannot parse the markdown.
+        // Fall back to plain text if Telegram cannot parse the HTML.
         await this.call('sendMessage', {
           chat_id: chatId,
           text: chunk,
