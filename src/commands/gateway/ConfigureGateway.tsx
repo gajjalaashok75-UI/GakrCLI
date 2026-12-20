@@ -366,15 +366,18 @@ function SaveConfigStep({
           options={[
             { label: 'Save configuration', value: 'save' },
             { label: 'Back', value: 'back' },
+            { label: 'Cancel', value: 'cancel' },
           ]}
           defaultValue="save"
           defaultFocusValue="save"
-          visibleOptionCount={2}
+          visibleOptionCount={3}
           onChange={(value: string) => {
             if (value === 'save') {
               void onSave()
-            } else {
+            } else if (value === 'back') {
               onBack()
+            } else {
+              onCancel()
             }
           }}
           onCancel={onCancel}

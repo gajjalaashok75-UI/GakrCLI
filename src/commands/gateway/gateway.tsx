@@ -36,7 +36,7 @@ export async function call(
     } else if (subcommand === 'stop') {
       text = await stopGateway()
     } else if (subcommand === 'status') {
-      text = await getGatewayStatusReport()
+      text = `${await getGatewayStatusReport()}\n\n${USAGE}`
     } else if (
       subcommand === 'help' ||
       subcommand === '-h' ||

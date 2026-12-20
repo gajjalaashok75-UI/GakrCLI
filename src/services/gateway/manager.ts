@@ -155,7 +155,7 @@ export async function startGateway(
 
 export async function stopGateway(): Promise<string> {
   const state = loadGatewayState()
-  if (!state) return 'Gateway is not running.'
+  if (!state) return 'Gateway is not running.\nRun: gakrcli gateway start'
   if (!isProcessAlive(state.pid)) {
     removeGatewayState()
     return `Gateway was not running (removed stale state for PID ${state.pid}).`
@@ -172,7 +172,7 @@ export async function stopGateway(): Promise<string> {
   while (Date.now() < deadline) {
     if (!isProcessAlive(state.pid)) {
       removeGatewayState()
-      return `Gateway stopped (PID: ${state.pid}).`
+      return `Gateway stopped (PID: ${state.pid}).\nRun: gakrcli gateway start`
     }
     await delay(STOP_POLL_MS)
   }
@@ -186,6 +186,6 @@ export async function stopGateway(): Promise<string> {
   const alive = isProcessAlive(state.pid)
   removeGatewayState()
   return alive
-    ? `Gateway did not stop cleanly (PID: ${state.pid}). Removed gateway state.`
-    : `Gateway stopped (PID: ${state.pid}).`
+    ? `Gateway did not stop cleanly (PID: ${state.pid}). Removed gateway state.\nRun: gakrcli gateway start`
+    : `Gateway stopped (PID: ${state.pid}).\nRun: gakrcli gateway start`
 }

@@ -120,16 +120,46 @@ function createStdinAsker(): { ask: AskFn; close: () => void } {
 }
 
 async function configureCli(): Promise<void> {
-  const asker = createStdinAsker()
-  try {
-    const config = await runInteractiveConfigure(asker.ask, {
-      onInfo: message => console.log(message),
-    })
-    console.log('')
-    console.log(summarizeConfig(config))
-  } finally {
-    asker.close()
+  if (!process.stdin.isTTY) {
+    const asker = createStdinAsker()
+    try {
+      const config = await runInteractiveConfigure(asker.ask, {
+        onInfo: message => console.log(message),
+      })
+      console.log('')
+      console.log(summarizeConfig(config))
+    } finally {
+      asker.close()
+    }
+    return
   }
+  const React = (await import('react')).default
+  const { render } = await import('../../ink.js')
+  const { AppStateProvider } = await import('../../state/AppState.js')
+  const { KeybindingSetup } = await import('../../keybindings/KeybindingProviderSetup.js')
+  const { ConfigureGateway } = await import('../../commands/gateway/ConfigureGateway.js')
+  let resolveDone!: () => void
+  const donePromise = new Promise<void>(resolve => {
+    resolveDone = resolve
+  })
+  const { unmount } = await render(
+    React.createElement(
+      AppStateProvider,
+      null,
+      React.createElement(
+        KeybindingSetup,
+        null,
+        React.createElement(ConfigureGateway, {
+          onDone: () => {
+            unmount()
+            resolveDone()
+          },
+        }),
+      ),
+    ),
+    { exitOnCtrlC: true },
+  )
+  await donePromise
 }
 
 export async function gatewayMain(args: string[]): Promise<void> {
@@ -143,7 +173,7 @@ export async function gatewayMain(args: string[]): Promise<void> {
       console.log(await stopGateway())
       break
     case 'status':
-      console.log(await getGatewayStatusReport())
+      console.log(`${await getGatewayStatusReport()}\n\n${HELP_TEXT}`)
       break
     case 'configure':
       await configureCli()
