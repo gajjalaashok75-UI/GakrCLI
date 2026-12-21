@@ -44,7 +44,13 @@ export const VercelProvider: ArtifactProvider = {
   ): Promise<ProviderDeployResult> {
     const base64 = Buffer.from(input.html, 'utf8').toString('base64')
 
-    const name = opts.projectName ?? 'artifact-deployment'
+    // Vercel project names must be lowercase and URL-safe.
+    const rawName = opts.projectName?.trim().toLowerCase() || 'artifact-deployment'
+    const name =
+      rawName
+        .replace(/[^a-z0-9-]+/g, '-')
+        .replace(/^-+|-+$/g, '')
+        .slice(0, 100) || 'artifact-deployment'
     const body = {
       name,
       files: [{ file: 'index.html', data: base64, encoding: 'base64' }],
@@ -68,10 +74,11 @@ export const VercelProvider: ArtifactProvider = {
 
     const data = (await resp.json()) as { id?: string; url?: string; alias?: string[] }
     const alias = data.alias?.[0]
-    const url = data.url
-      ? `https://${data.url}`
-      : alias
-        ? `https://${alias}`
+    // Prefer the stable production alias over the per-deployment preview URL.
+    const url = alias
+      ? `https://${alias}`
+      : data.url
+        ? `https://${data.url}`
         : `https://${name}.vercel.app`
     return {
       id: data.id ?? 'unknown',

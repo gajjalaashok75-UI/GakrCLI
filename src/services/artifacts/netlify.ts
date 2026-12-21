@@ -25,8 +25,10 @@ type NetlifySite = {
 type NetlifyDeploy = {
   id?: string
   ssl_url?: string
+  deploy_ssl_url?: string
   deploy_url?: string
   url?: string
+  state?: string
 }
 
 async function responseError(prefix: string, resp: Response): Promise<Error> {
@@ -116,12 +118,38 @@ export const NetlifyProvider: ArtifactProvider = {
       throw await responseError('Netlify deploy failed', deployResp)
     }
 
-    const deploy = (await deployResp.json()) as NetlifyDeploy
+    let deploy = (await deployResp.json()) as NetlifyDeploy
+
+    // Zip deploys can return before the site finishes processing. Wait for the
+    // deploy to become ready so the returned live URL works right away.
+    if (deploy.state && deploy.state !== 'ready') {
+      const deadline = Date.now() + 60_000
+      while (deploy.state !== 'ready') {
+        if (deploy.state === 'error') {
+          throw new Error('Netlify deploy failed: deploy entered the error state.')
+        }
+        if (Date.now() > deadline) {
+          throw new Error('Netlify deploy did not become ready in time.')
+        }
+        await new Promise(resolve => setTimeout(resolve, 2_000))
+        const pollId = deploy.id ?? siteId
+        const statusResp = await fetch(
+          `${NETLIFY_BASE}deploys/${encodeURIComponent(pollId)}`,
+          { headers: { Authorization: `Bearer ${opts.token}` } },
+        )
+        if (!statusResp.ok) {
+          throw await responseError('Netlify deploy status check failed', statusResp)
+        }
+        deploy = (await statusResp.json()) as NetlifyDeploy
+      }
+    }
+
     const url =
+      siteUrl ??
       deploy.ssl_url ??
+      deploy.deploy_ssl_url ??
       deploy.deploy_url ??
       deploy.url ??
-      siteUrl ??
       `https://${siteId}.netlify.app`
     return {
       id: deploy.id ?? siteId,

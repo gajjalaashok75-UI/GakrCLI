@@ -50,14 +50,16 @@ Artifacts are public HTML pages you upload or publish to a hosting backend. They
 
 The URL returned on every call is the same when you pass the same \`hash\`. The user can open it at any time to see the latest version.
 
-**Publish to a provider:**
+**Publish an HTML frontend to get a live preview link:**
 \`\`\`
-1. Run list_backends to see available providers and which env vars are configured:
+1. Run list_backends to see available providers and which ones are configured:
    ExecuteExtraTool({ tool_name: "artifact", params: { action: "list_backends" } })
-2. Publish with a provider token from GAKR_ARTIFACT_<PROVIDER>_TOKEN:
+2. Publish the HTML file once:
    ExecuteExtraTool({ tool_name: "artifact", params: { action: "publish", backend: "netlify", file_path: "<absolute-path>.html" } })
-3. List locally recorded publishes with action: "list_published".
+3. Read the \`url\` returned by the tool result and give that exact URL to the user as the live preview link. Do not invent a URL.
+4. List locally recorded publishes with action: "list_published".
 \`\`\`
+If no backend is configured, tell the user to run \`/artifacts\` and configure Netlify or Vercel (token or browser sign in), then retry. The tool reads saved tokens from \`/artifacts\` and falls back to \`GAKR_ARTIFACT_<PROVIDER>_TOKEN\`.
 Use \`files: [{ name, data }]\` with action "publish" for multi-file sites on zip-capable backends such as netlify. Use \`project\` to deploy to an existing Netlify site or name a Vercel deployment.
 
 ## Minimal HTML skeleton
@@ -91,7 +93,7 @@ The hosting service serves the HTML verbatim (including any \`<script>\` you inc
 - Netlify and Vercel deployments have no TTL. The tool stores a local expiry reminder in \`.artifacts/published.json\` under the current directory.
 - New Vercel projects may enable Deployment Protection (SSO). If the URL asks for a login, disable protection in the project settings.
 - Anyone with the URL can view the artifact — treat the URL as the secret.
-- The \`/artifacts\` slash command (user-invoked) lists artifacts uploaded or published in the current session.
+- The \`/artifacts\` slash command opens an interactive panel. The Published tab lists artifacts uploaded or published in the current session. The Backends tab configures Netlify and Vercel by manual token entry or browser sign in.
 `
 
 export function registerUseArtifactsSkill(): void {

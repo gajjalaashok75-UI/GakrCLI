@@ -20,6 +20,11 @@ import {
   savePublishedRecord,
 } from '../../services/artifacts/registry.js'
 import {
+  getArtifactProviderProject,
+  getArtifactProviderToken,
+  isArtifactProviderConfigured,
+} from '../../services/artifacts/config.js'
+import {
   ARTIFACT_PROVIDER_NAMES,
   type PublishInput,
 } from '../../services/artifacts/types.js'
@@ -190,6 +195,8 @@ export const ArtifactTool = buildTool({
           backends: listProviders().map(p => ({
             name: p.name,
             capabilities: p.capabilities,
+            configured: isArtifactProviderConfigured(p.name),
+            defaultProject: getArtifactProviderProject(p.name) ?? null,
           })),
           envTokens,
         },
@@ -246,10 +253,13 @@ export const ArtifactTool = buildTool({
     }
 
     if (action === 'publish') {
+      const preferredProvider =
+        getProviderNameList().find(name => isArtifactProviderConfigured(name)) ??
+        'netlify'
       const providerName = (
         backend ??
         process.env.GAKR_ARTIFACT_PROVIDER ??
-        'netlify'
+        preferredProvider
       )
         .trim()
         .toLowerCase()
@@ -279,11 +289,11 @@ export const ArtifactTool = buildTool({
       }
 
       const providerKey = getProviderTokenEnvKey(provider.name)
-      const token = process.env[providerKey] ?? process.env.GAKR_ARTIFACTS_TOKEN
+      const token = getArtifactProviderToken(provider.name)
       if (!token) {
         return {
           data: errorOutput(
-            `No token for backend ${provider.name}. Set ${providerKey} or GAKR_ARTIFACTS_TOKEN.`,
+            `No token for backend ${provider.name}. Run /artifacts to configure ${provider.name}, or set ${providerKey}.`,
           ),
         }
       }
@@ -291,7 +301,7 @@ export const ArtifactTool = buildTool({
       try {
         const result = await provider.publish(publishInput, {
           token,
-          projectName: project,
+          projectName: project ?? getArtifactProviderProject(provider.name),
           ttl,
           hash,
         })

@@ -4,7 +4,7 @@ const artifactsCommand = {
   type: 'local-jsx',
   name: 'artifacts',
   description:
-    'List artifacts uploaded or published in this session',
+    'View session artifacts and configure publish backends',
   isEnabled: () => true,
   load: () => import('./artifacts.js'),
 } satisfies Command

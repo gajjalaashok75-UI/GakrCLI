@@ -7,7 +7,7 @@ export async function describeArtifactTool(): Promise<string> {
 export async function getArtifactToolPrompt(): Promise<string> {
   return `Upload or publish an HTML file to a configured backend and receive a public URL plus an internal \`id\` (the "hash"). Supported actions:
 - upload (default): upload an HTML file to the configured self-hosted endpoint (GAKR_ARTIFACTS_URL / GAKR_ARTIFACTS_TOKEN; the old gakr default worker is not live).
-- publish: set action='publish', backend='netlify'|'vercel', and configure the provider token in GAKR_ARTIFACT_<PROVIDER>_TOKEN.
+- publish: set action='publish', backend='netlify'|'vercel'. The provider token comes from /artifacts saved settings or GAKR_ARTIFACT_<PROVIDER>_TOKEN. Return the tool result's url to the user as the live preview link.
 - list_backends: enumerate providers, capabilities, and which env vars are set (no secrets returned).
 - list_published: list locally recorded published artifacts.
 
