@@ -41,6 +41,7 @@ export const toolGroups: ToolGroup[] = [
       { name: 'WebSearch', description: 'Search the web and return results with snippets the agent can follow up on.' },
       { name: 'ImageSearch', description: 'Search for images matching a query and return them to the conversation.' },
       { name: 'VideoSearch', description: 'Search for videos matching a query and return metadata/results to the conversation.' },
+      { name: 'Artifact', description: 'Publish HTML pages and get a public live preview URL. Actions: publish (Netlify or Vercel, single file or multi-file zip on Netlify), upload (self-hosted endpoint), list_backends, and list_published. Tokens come from /artifacts saved settings or GAKR_ARTIFACT_<PROVIDER>_TOKEN.' },
       { name: 'WebBrowser', description: 'Full browser automation (see the dedicated section below): navigate, click, type, fill forms, take screenshots, read console/network logs, manage tabs and storage, and record sessions.' },
     ],
   },

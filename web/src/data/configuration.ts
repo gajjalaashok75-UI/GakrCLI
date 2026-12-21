@@ -69,6 +69,7 @@ export const settingOptions: SettingOption[] = [
   { key: 'webBrowser', description: 'WebBrowser tool options such as headless/headed mode, window size, and position.' },
   { key: 'fastMode', description: 'Default fast mode for the session, plus whether a per-session opt-in is required.' },
   { key: 'smartRouting', description: 'Experimental auto-routing: classify each turn as simple or strong and use the configured model for that role.' },
+  { key: 'artifactNetlifyToken / artifactNetlifySite / artifactVercelToken / artifactVercelProject', description: 'Saved by /artifacts: backend tokens and optional default site/project for Netlify and Vercel publishing.' },
 ]
 
 export interface EnvVar {
@@ -102,4 +103,7 @@ export const envVars: EnvVar[] = [
   { name: 'HTTP_PROXY / HTTPS_PROXY', description: 'Route API traffic through a proxy.' },
   { name: 'NODE_EXTRA_CA_CERTS', description: 'Extra CA certificates for corporate TLS interception.' },
   { name: 'GAKR_CODE_DISABLE_NONESSENTIAL_TRAFFIC', description: 'Disable non-essential network traffic (telemetry, tips, update checks).' },
+  { name: 'GAKR_ARTIFACT_NETLIFY_TOKEN / GAKR_ARTIFACT_VERCEL_TOKEN', description: 'Fallback tokens for artifact publish backends when none are saved from /artifacts.' },
+  { name: 'GAKR_ARTIFACT_PROVIDER', description: 'Default artifact publish backend when the tool call does not choose one (netlify or vercel).' },
+  { name: 'GAKR_ARTIFACTS_URL / GAKR_ARTIFACTS_TOKEN', description: 'Endpoint and token for the artifact tool upload action to a self-hosted service.' },
 ]

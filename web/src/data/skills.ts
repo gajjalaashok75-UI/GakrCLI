@@ -142,6 +142,6 @@ export const skills: Skill[] = [
     name: 'use-artifacts',
     invocation: '/use-artifacts',
     description:
-      'Teach the agent when and how to use the artifact tool: living progress documents and deliverable HTML reports, including the deferred-tool invocation flow.',
+      'Teach the agent when and how to use the artifact tool: living progress documents and deliverable HTML reports, including the deferred-tool invocation flow and publishing an HTML frontend to get a live preview link.',
   },
 ]
