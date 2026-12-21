@@ -147,6 +147,11 @@ export const subcommands: Subcommand[] = [
     description: 'Start a session server that other clients can connect to, with idle and concurrency limits.',
   },
   {
+    name: 'gateway',
+    usage: 'gakrcli gateway <status|start [platform]|stop|configure|help>',
+    description: 'Configure and run the messaging gateway worker for Telegram, Discord, and Slack.',
+  },
+  {
     name: 'skills',
     usage: 'gakrcli skills <list|show|validate|install|remove>',
     description: 'List, inspect, validate, install, and remove skills.',

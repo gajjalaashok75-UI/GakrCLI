@@ -47,6 +47,7 @@ export default function DocsHome() {
         <li><strong>Per-repo profiles</strong> — Save model, base URL, auth, and runtime defaults so every clone boots the same way</li>
         <li><strong>MCP + plugins</strong> — Extend the agent with MCP servers for web browsing, database queries, and custom toolchains</li>
         <li><strong><a href="/docs/code-mode/">Code Mode</a></strong> — An experimental mode where the model orchestrates tools with JavaScript in a QuickJS sandbox, cutting context cost for many-step work</li>
+        <li><strong>Messaging gateway</strong> — Run GakrCLI as a <a href="/docs/messaging-gateway/">Telegram, Discord, or Slack bot</a> with per-chat sessions, owner pairing, and chat approvals</li>
         <li><strong>Editor integrations</strong> — The <a href="/docs/vscode-extension/">VS Code extension</a> runs this same CLI in a sidebar terminal, and <a href="/docs/gakrcli-in-chrome/">GakrCLI in Chrome</a> drives your signed-in browser</li>
         <li><strong>SSH remote sessions</strong> — Run gakrcli on a remote machine with local API auth tunnelled back over the SSH connection</li>
       </ul>

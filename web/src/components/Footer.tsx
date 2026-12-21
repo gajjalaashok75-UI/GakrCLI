@@ -19,6 +19,7 @@ const columns = [
       { href: '/docs/configuration/', label: 'configuration' },
       { href: '/docs/keybindings/', label: 'keybindings' },
       { href: '/docs/skills/', label: 'skills' },
+      { href: '/docs/messaging-gateway/', label: 'messaging gateway' },
     ],
   },
   {
