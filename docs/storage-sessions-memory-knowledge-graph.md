@@ -19,6 +19,7 @@ identifier.
 ## Scope And Assumptions
 
 - `<configHome>` means `GAKR_CONFIG_DIR` if set, otherwise `~/.gakrcli`.
+- `<memoryBase>` means `GAKR_CODE_REMOTE_MEMORY_DIR` if set, otherwise `<configHome>`.
 - `<workspace>` means `GAKRCLI_WORKSPACE_DIR` or `GAKR_WORKSPACE_DIR` if set,
   otherwise `<configHome>/workspace`.
 - `<projects>` means `<workspace>/projects`.
@@ -129,7 +130,7 @@ Source files: `src/bridge/bridgePointer.ts`,
 
 Source files: `src/history.ts`, `src/utils/pasteStore.ts`,
 `src/utils/imageStore.ts`, `src/utils/plans.ts`,
-`src/utils/permissions/filesystem.ts`, `src/utils/task/outputFile.ts`,
+`src/utils/permissions/filesystem.ts`, `src/utils/task/diskOutput.ts`,
 `src/utils/bash/ShellSnapshot.ts`, `src/utils/filePersistence/*`,
 `src/utils/permissions/yoloClassifier.ts`, `src/services/api/dumpPrompts.ts`.
 
@@ -789,7 +790,7 @@ Memory base:
 
 ```text
 GAKR_CODE_REMOTE_MEMORY_DIR if set
-otherwise <workspace>
+otherwise <configHome>
 ```
 
 Auto-memory path resolution:
@@ -826,8 +827,8 @@ Memory content.
 
 `MEMORY.md` points at topic files with short index entries. It is capped:
 
-- `400` lines
-- `50,000` bytes
+- `200` lines
+- `25,000` bytes
 
 Memory scanning:
 
@@ -837,7 +838,8 @@ Memory scanning:
 - Max files is `200`.
 - Reads the first `30` lines for frontmatter.
 
-Query-time recall selects up to `5` relevant memory files from the manifest.
+Query-time recall (`tengu_moth_copse`) selects up to `5` relevant memory files from
+the manifest; it is off by default in the open build.
 
 ## Auto Memory Update Flow
 
@@ -880,6 +882,27 @@ Stale live-holder protection is `1` hour.
 Auto dream scans session files touched after the last consolidation, excludes
 the current session, and runs a forked consolidation agent with
 `querySource: 'auto_dream'` and `skipTranscript: true`.
+
+### Retrieval And Recall
+
+- `memory.db` (SQLite FTS5 BM25) sits next to `memory/` and indexes `memory/**`
+  markdown plus every project session's `session-memory/summary.md`.
+- Each user prompt (`MEMORY_RETRIEVAL` build flag + `isAutoMemoryEnabled()`) runs
+  `retrieveMemoryBlock()` and injects qualifying hits as a separate system-prompt
+  element inside the DATA-ONLY fence.
+- The `memory_recall` model tool (read-only, gated on `MEMORY_RETRIEVAL` and
+  auto-memory enabled) searches the same index on demand.
+- MEMORY.md itself is loaded through `getMemoryFiles()` / user context, truncated
+  to 200 lines / 25,000 bytes.
+- `/dream` (command + conditional bundled skill) runs consolidation manually;
+  `/summary` extracts session memory; `/recap` gives a one-line away recap;
+  `/remember` (ant-only) proposes memory promotions; `/memory` opens the memory
+  file picker and auto-memory / auto-dream toggles; `/local-memory` and the
+  `LocalMemoryRecall` tool are gated by the disabled `LOCAL_MEMORY` flag;
+  `/memory-stores` exists but is not registered in `commands.ts`.
+
+See [storage/knowledge-store.md](storage/knowledge-store.md) and
+[storage/autoupdate-store.md](storage/autoupdate-store.md) for details.
 
 ## Team Memory
 
@@ -1022,6 +1045,10 @@ Session memory extraction:
 Session-memory compaction can use `summary.md` as the compact summary and keep
 messages after the last summarized message ID. It expands kept messages to
 preserve API invariants such as tool-use/tool-result pairs.
+
+`summary.md` is also indexed into `memory.db` as
+`session-summary/<sessionId>/summary.md`, so per-prompt retrieval and
+`memory_recall` can search prior session summaries.
 
 ## Knowledge Graph (REMOVED — historical record)
 
@@ -1448,9 +1475,7 @@ Append-only or mostly append-only:
 
 Mutable/rewritten:
 
-- `knowledge_graph.json`
-- `knowledge.db`
-- `knowledge.orama`
+- `memory.db` (+ `-wal`, `-shm`) — derived index, rebuilt from markdown
 - memory topic files and `MEMORY.md`
 - team memory files
 - settings JSON

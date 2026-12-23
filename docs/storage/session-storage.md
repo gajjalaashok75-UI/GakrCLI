@@ -107,13 +107,12 @@ Line schema fields (each message entry):
 | `uuid` | string (UUID) | Unique message ID (base for chain, snip, compaction, resume) |
 | `timestamp` | string | ISO 8601 timestamp |
 | `parentUuid` | string (UUID)? | Parent message in conversation chain |
-| `subtype` | string? | `snip_boundary`, `compact_boundary`, `custom-title`, `ai-title`, `tag`, `goal-snapshot` |
+| `subtype` | string? | `snip_boundary`, `compact_boundary`, `custom-title`, `ai-title`, `tag` |
 | `snipMetadata` | object? | `{ removedUuids: string[] }` — which messages were removed by this snip |
 | `cwd` | string? | Working directory at time of message |
 | `isNew` | boolean? | Session boundary marker (first message of resumed session) |
 | `isSidechain` | boolean? | Forked/branched session marker |
 | `isMeta` | boolean? | Meta-messages (boundaries, system messages) |
-| `goalSnapshot` | object? | Serialized goal state at time of message |
 | `sessionId` | string (UUID)? | Source session ID (for cross-session content replacement) |
 | `agentId` | string? | Agent ID for subagent transcripts |
 | `metadata` | object? | Session metadata: agent type, model override, entrypoint, user type |
@@ -148,7 +147,9 @@ Entries written at session boundaries and re-appended at EOF:
 | User-assigned title | `custom-title` | User-set session name (e.g. `/rename my-session`) |
 | AI-generated title | `ai-title` | Auto-generated title from first prompt |
 | Tag | `tag` | User-set tag for organization |
-| Goal snapshot | `goal-snapshot` | Serialized goal state |
+| Goal (auto-continuation) | `goal` | Last-wins `GoalState` written by `saveGoal()` on every goal mutation |
+| Goal cleared | `goal-cleared` | Tombstone written by `clearGoalEntry()` so a cleared goal cannot resurrect |
+| Goal evaluator state | `goal-state` | Goal-evaluator `GoalState` or null (separate from the auto-continuation `goal` entry) |
 | Session boundary | (first message) | `isNew: true` + metadata (agent, model, cwd, entrypoint) |
 
 ### Additional Entry Types
@@ -158,7 +159,9 @@ Beyond message entries, the JSONL contains metadata entries for state persistenc
 | Entry Type | `type` value | Purpose |
 |------------|-------------|---------|
 | Content replacement | `content-replacement` | `ContentReplacementRecord[]` — tool result persistence decisions for prompt cache stability |
-| Goal state | `goal-state` | Serialized goal state (active/paused/completed) |
+| Goal (auto-continuation) | `goal` | Auto-continuation `GoalState` written on every mutation via `saveGoal()` |
+| Goal cleared | `goal-cleared` | Tombstone written by `clearGoalEntry()` |
+| Goal evaluator state | `goal-state` | Goal-evaluator `GoalState` or null |
 | Summary | (summary message) | Compact boundary summaries (snip/compact) |
 | Custom title | `custom-title` | User-assigned session name |
 | AI title | `ai-title` | Auto-generated title from first prompt |
@@ -241,23 +244,22 @@ After loading the transcript, `restoreSessionStateFromLog()` restores:
 | Full message history | `.jsonl` | All messages loaded into app state |
 | File history | Snapshots in log | `fileHistoryRestoreStateFromLog()` — reconstructs file edit history |
 | Attribution state | Snapshots in log | `attributionRestoreStateFromLog()` — reinstates commit attribution context |
-| Context collapse | Commit log + snapshot | `collapseRestoreStateFromLog()` — restored collapsed file view |
-| Goal state | Log metadata | `prepareGoalForSessionResume()` → `hydrateGoalFromTranscript()` — restores active/paused goals |
+| Context collapse | Commit log + snapshot | `restoreFromEntries()` in `services/contextCollapse/persist.ts` (feature `CONTEXT_COLLAPSE`) |
+| Goal state | `goal` / `goal-cleared` entries (auto-continuation); `goal-state` entries (evaluator) | `prepareGoalForSessionResume()` (`services/goal/state.ts`); `hydrateGoalFromTranscript()` (`services/goal/goalStorage.ts`) |
 | Todo list | Last TodoWrite | `extractTodosFromTranscript()` — reconstructs task list from last TodoWrite in transcript |
 | Agent type | Log metadata | `restoreAgentFromSession()` — reapplies agent type + model override |
 | Worktree state | Log metadata | Worktree-aware session restoration |
 | Mode (coordinator/normal) | Log metadata | Mode restored, agent defs refreshed |
 | Content replacement state | Transcript records | `reconstructContentReplacementState()` — freezes `seenIds` + restores `replacements` for prompt cache stability |
 
-### Goal Persistence (`goalStorage.ts`)
+### Goal Persistence (`services/goal/`)
 
-Goals are snapshotted to the JSONL on every mutation via `persistCurrentGoal()`:
-- Goal **set** → serialized to JSONL as `goalSnapshot` on the next message
-- Goal **paused/resumed** → snapshot with updated status
-- Goal **completed** → snapshot with completed status + end time
-- Goal **cleared** → `goal-cleared` tombstone written to prevent stale resurrection
+Two goal representations can appear in a transcript:
 
-`hydrateGoalFromTranscript()` reads these snapshots to restore in-memory goal state during `--resume`.
+- **Auto-continuation goal** — `persistCurrentGoal()` in `services/goal/goalStorage.ts` snapshots the in-memory goal on every mutation by calling `saveGoal()` (`src/utils/sessionStorage.ts`), which writes a `goal` entry (`{ type: 'goal', sessionId, state }`). `persistGoalClear()` calls `clearGoalEntry()`, writing a `goal-cleared` tombstone so a cleared goal is not resurrected on resume. On load the last goal entry wins; `hydrateGoalFromTranscript()` rebuilds the in-memory map from the loaded transcript.
+- **Goal-evaluator state** — written as `goal-state` entries and restored through `prepareGoalForSessionResume()` (`services/goal/state.ts`).
+
+`readLiteMetadata()` and `loadTranscriptFile()` carry the auto-continuation goal back for `--resume`.
 
 ### Search / Discovery
 
@@ -267,9 +269,10 @@ Goals are snapshotted to the JSONL on every mutation via `persistCurrentGoal()`:
 
 ### Cross-Project Resume
 
-`checkCrossProjectResume()` compares session's `originalCwd` with current `cwd`:
+`checkCrossProjectResume()` (`src/utils/crossProjectResume.ts`) compares the log's `projectPath` with `getProjectRoot()` when the user opened the all-projects list:
 - Same project → resume directly
-- Different project → shows user a command to run `/resume /path/to/project`
+- Different project → returns a `cd <path> && gakrcli --resume <sessionId>` command for the user to run
+- For `USER_TYPE === 'ant'`, a log inside a known same-repo worktree returns `isSameRepoWorktree: true` and can be resumed directly
 
 ---
 
@@ -438,13 +441,13 @@ Background command output produced by the task system is stored in a per-project
 Where `<projectTemp>` is `<system-temp>/gakrcli/<sanitized-original-cwd>/` (Unix: `/tmp/gakrcli-<uid>/`; Windows: user temp + `gakrcli`, overridable by `GAKR_CODE_TMPDIR`).
 
 **Behavior**:
-- File-mode commands write stdout/stderr directly to the output file
-- Pipe-mode hooks buffer in memory up to 8MB, then spill to disk
-- Disk cap is 5GB per temp tree
-- Reads use ranges/tails to avoid loading huge files
-- Agent background task output can be a symlink to the subagent transcript
+- File-mode commands (bash) write stdout/stderr directly to the output file fd
+- Pipe-mode hooks stream stdout/stderr through `StreamWrapper` into the same `DiskTaskOutput` write queue/file — there is no in-memory spool
+- Disk cap is 5 GB per task output file (`MAX_TASK_OUTPUT_BYTES`); the pipe-mode writer drops chunks past the cap and file-mode bash has a size watchdog that kills the process
+- Reads (`getTaskOutput` / `getStdout`) read a tail capped at 8 MB (`DEFAULT_MAX_READ_BYTES`) to avoid loading huge files
+- Agent background task output can be a symlink to the subagent transcript (`initTaskOutputAsSymlink`)
 
-Source: `src/utils/task/outputFile.ts`.
+Source: `src/utils/task/diskOutput.ts`; temp-dir helpers in `src/utils/permissions/filesystem.ts` (`getGakrCLITempDir`, `getProjectTempDir`, `getTaskOutputDir`).
 
 ---
 
@@ -460,7 +463,7 @@ A separate system that maintains a **compact markdown summary** of the current c
 | **Gate** | GrowthBook flag `tengu_session_memory` — **default OFF in the open build** but user-enableable via `~/.gakrcli/feature-flags.json`; additionally requires auto-compact enabled and skips remote mode. The `/summary` command has no gate — it is registered as a regular slash command (no longer INTERNAL/ant-only) and updates the file directly |
 | **Extraction** | `runForkedAgent()` with a prompt to summarize key decisions, blockers, and next steps (template customizable at `~/.gakrcli/session-memory/config/{template.md,prompt.md}`) |
 | **Storage** | File is created from the template up front; the forked agent updates it via `FileEditTool` — the **only** tool its `canUseTool` allows (Edit on the exact `summary.md` path) |
-| **Retrieval** | Used as the post-compact summary by session-memory compaction (`tengu_sm_compact`), shown by `/summary`, and used as context by the away-recap |
+| **Retrieval** | Used as the post-compact summary by session-memory compaction (`tengu_sm_compact`), shown by `/summary`, and indexed into `memory.db` as `session-summary/<sessionId>/summary.md` so per-prompt memory retrieval and `memory_recall` search it (last 200 summaries per project). `/recap` does not read it — it forks the main prompt context directly |
 | **Config** | `minimumMessageTokensToInit`, `minimumTokensBetweenUpdate`, `toolCallsBetweenUpdates` (code defaults 10k / 5k / 3; override via `tengu_sm_config` in `~/.gakrcli/feature-flags.json`). Size caps live in `prompts.ts`: `MAX_SECTION_LENGTH` = 2,500 chars per section, `MAX_TOTAL_SESSION_MEMORY_TOKENS` = 15,000 tokens for the whole file — prompt-enforced self-condensing (prioritizing Current State + Errors & Corrections), not a hard disk cap |
 
 The forked agent has severely restricted tool access — its permission hook allows only `FileEditTool` against the exact `summary.md` path; the current file contents are pre-read by the harness and provided in the prompt. This prevents side effects during memory extraction.

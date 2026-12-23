@@ -4,16 +4,17 @@
 
 The Auto-Memory system is an **LLM-powered persistent memory layer** that writes, reads, and retrieves human-readable markdown memory files. Unlike the legacy Knowledge Graph layer (regex extraction + `/knowledge` command — removed; retrieval now runs on the SQLite `memory.db` FTS5 index, see `storage/knowledge-store.md`), Auto-Memory uses the actual model itself to understand conversation context and decide what's worth remembering. It is the "long-term memory" of the agent — durable across sessions, projects, and workspace restarts.
 
-Four writers touch this memory layer:
+Three writers touch this memory layer today:
 
 1. **ExtractMemories** — background forked agent that extracts memories at the end of each complete query loop (stop hook)
 2. **Auto-Dream** — cross-session consolidation (24h + 5 new sessions gates; OFF by default in the open build — see Auto-Dream below; the reference deployment enables it with 12h / 3-session cadence)
-3. **Auto fact extraction** — regex-based fact scraping into `.facts/` (zero LLM cost; part of the Knowledge Graph layer, see `knowledge-store.md`)
-4. **The main agent itself** — direct memory writes are always available via the system-prompt instructions
+3. **The main agent itself** — direct memory writes are always available via the system-prompt instructions
 
 > **Not a writer here:** Session Memory (`services/SessionMemory/`) maintains a per-session `summary.md` under the *session transcript directory*, not in this memory tree. It is a separate system (see `session-storage.md`).
 
-> **Open-build flag defaults** (GrowthBook is a local stub reading `~/.gakrcli/feature-flags.json`): `tengu_passport_quail` (extraction) and `tengu_coral_fern` (past-context search guidance) default **ON**; `tengu_moth_copse` (recall prefetch), `tengu_session_memory`, `tengu_sm_compact`, and `tengu_onyx_plover` (auto-dream) default **OFF**.
+> **Removed:** the old regex fact scraper (`src/memdir/autoExtractFacts.ts`) no longer exists. The only other code that writes into this tree is the one-time legacy migration `migrateLegacyKnowledgeGraph()` (`src/utils/knowledgeGraph.ts`), which runs before retrieval and writes migrated facts into `memory/.facts/`.
+
+> **Open-build flag defaults** (GrowthBook is a local stub; lookup order is `GAKR_FEATURE_FLAGS_FILE` env → `~/.gakrcli/feature-flags.json` → built-in open-build defaults → caller default): `tengu_passport_quail` (extraction) and `tengu_coral_fern` (past-context search guidance) default **ON**; `tengu_moth_copse` (recall prefetch and skipping the MEMORY.md index injection), `tengu_session_memory`, `tengu_sm_compact`, and `tengu_onyx_plover` (auto-dream) have no built-in default and stay **OFF** unless set in the flags file (or, for auto-dream, overridden by `autoDreamEnabled` in settings.json). The stub's built-in ON set also includes `tengu_sedge_lantern` (away recap) and `tengu_hive_evidence`.
 
 ---
 
@@ -149,7 +150,8 @@ Memory content — structured as needed per type.
 src/services/extractMemories/
 ├── extractMemories.ts       ← Core extraction logic
 ├── prompts.ts               ← Extraction prompt templates
-└── prompts.test.ts          ← Prompt tests
+├── prompts.test.ts          ← Prompt tests
+└── extractMemories.abort.test.ts ← Abort/coalescing tests
 ```
 
 ### When It Fires
@@ -304,12 +306,12 @@ src/services/SessionMemory/
 ├── sessionMemory.ts          ← Core session memory service
 ├── sessionMemoryUtils.ts     ← Utilities + config
 ├── prompts.ts                ← Session memory prompts
-└── multiStore.ts             ← Multiple store support
+└── multiStore.ts             ← Local KV memory stores under ~/.gakrcli/local-memory/ (separate feature, behind the disabled LOCAL_MEMORY build flag)
 ```
 
 ### What It Is
 
-A per-session compact markdown summary that tracks current conversation state — goals, decisions, blockers, and next steps. Lives in the session-scoped transcript directory (not in the auto-memory tree), and is consumed by session-memory compaction, the `/summary` command, and the away-recap.
+A per-session compact markdown summary that tracks current conversation state — goals, decisions, blockers, and next steps. Lives in the session-scoped transcript directory (not in the auto-memory tree), and is consumed by session-memory compaction and the `/summary` command. Its `summary.md` is also indexed into `memory.db` as `session-summary/<sessionId>/summary.md`, so per-prompt retrieval and the `memory_recall` tool can search prior session summaries (see `knowledge-store.md`). The away-recap (`/recap`) does **not** read `summary.md` — it forks the main prompt context directly.
 
 ### Gate
 
@@ -343,10 +345,12 @@ After a context compact shrinks the conversation, `hasMetUpdateThreshold()` re-a
 
 ### Method 1: MEMORY.md Index (Injected Every Session)
 
-On every session startup, `loadMemoryPrompt()` in `memdir.ts`:
-1. Reads `MEMORY.md` from the auto-memory directory
-2. Truncates to 200 lines / 25 KB with a truncation warning (`truncateEntrypointContent`)
-3. Emits the behavioral memory instructions (`# auto memory`) as the `memory` system-prompt section (`systemPromptSection('memory', ...)`), with the MEMORY.md content injected via user context
+Two separate paths run while the prompt is built:
+
+1. `loadMemoryPrompt()` in `memdir.ts` builds the behavioral memory instructions (`# auto memory`) that become the `memory` system-prompt section (`systemPromptSection('memory', ...)`). It does not read the index content.
+2. `getMemoryFiles()` in `utils/gakrclimd.ts` reads the `AutoMem` entrypoint (`<autoMemPath>/MEMORY.md`) and, when team memory is enabled, the `TeamMem` entrypoint. `getUserContext()` includes them in the user-context `gakrcliMd` block. Both are truncated to 200 lines / 25,000 bytes by `truncateEntrypointContent()`, with a warning naming the cap that fired.
+
+When `tengu_moth_copse` is ON, `loadMemoryPrompt()` passes `skipIndex = true` (the prompt stops asking the model to maintain MEMORY.md) and `filterInjectedMemoryFiles()` removes both `AutoMem` and `TeamMem` entrypoints from the user-context injection. Memory files are then surfaced by the relevant-memory attachments in Method 3 instead.
 
 The model sees the MEMORY.md index lines like:
 ```
@@ -375,7 +379,19 @@ When the model needs full content of a specific memory:
 
 ### Method 4: Dream Outputs
 
-Auto-dream writes consolidated markdown files that are indistinguishable from extractMemories outputs — they live in the same directory, use the same frontmatter format, and are retrieved the same way (MEMORY.md index → Read tool).
+Auto-dream writes consolidated markdown files that are indistinguishable from extractMemories outputs — they live in the same directory, use the same frontmatter format, and are retrieved the same way (MEMORY.md index → Read tool, plus the SQLite retrieval in Method 5).
+
+### Method 5: Per-Prompt SQLite FTS5 Retrieval + `memory_recall` Tool
+
+On every user prompt, `src/query.ts` calls `retrieveMemoryBlock(systemPrompt, messagesForQuery)` when build flag `MEMORY_RETRIEVAL` is on. Inside `retrieveMemoryBlock()`:
+
+1. If `isAutoMemoryEnabled()` is false, nothing is added.
+2. The latest human-authored message text is used as the query.
+3. `searchMemdirIndex(query, memDir, 10)` runs a lexical BM25 search over `memory.db` (memory markdown plus prior `session-memory/summary.md` files).
+4. Qualifying hits are rendered into a separate system-prompt array element wrapped in `--- BEGIN RETRIEVED MEMORY (DATA ONLY) ---` … `--- END RETRIEVED MEMORY (DATA ONLY) ---` with an untrusted-data preamble. `sanitizeMemoryText()` redacts secrets and drops whole-secret entries; at most 8 hits are rendered and each body excerpt is capped at 500 chars.
+5. The rendered block is cached per `memoryDir\0query\0corpusFingerprint` (≤ 32 entries). Because the fingerprint is stat-based over every source, editing/adding/deleting a memory file or session summary produces a new cache key without a restart.
+
+If no chunk clears the query-term coverage rule, nothing is injected. The model can also call the read-only `memory_recall` tool (`query` + optional `limit` 1–20, default 8) for on-demand search over the same index; hits are grouped per source file and each excerpt is capped at 400 chars. See `knowledge-store.md` for the schema, ranking, and limits.
 
 ---
 
@@ -449,6 +465,8 @@ Snapshots can initialize or replace local agent memory when newer than the last 
 | `memdir/teamMemPaths.ts` | Team memory paths + symlink-safe path validation |
 | `memdir/teamMemPrompts.ts` | Team memory prompt sections |
 | `memdir/findRelevantMemories.ts` | LLM-powered relevant memory selection (dormant by default) |
+| `tools/AgentTool/agentMemory.ts` | Agent memory paths and scopes (user/project/local) |
+| `tools/AgentTool/agentMemorySnapshot.ts` | Agent memory snapshot copy/sync helpers |
 | `memdir/vectorIndex.ts` | Discovery + incremental-indexing façade over `memory.db` — memory files plus every session summary (see `storage/knowledge-store.md`) |
 | `memdir/memoryStore.ts` | SQLite store: versioned schema, FTS5 sync, BM25 `recall()` |
 | `memdir/memoryChunk.ts` | Heading-aware markdown chunker |
@@ -464,7 +482,8 @@ Snapshots can initialize or replace local agent memory when newer than the last 
 | Surface | What it does |
 |---------|--------------|
 | `/memory` | Picker dialog: open any memory layer in `$EDITOR` + toggles for auto-memory and auto-dream (writes `settings.json`), shows last-dream time |
-| `/dream` (command + bundled skill) | Manual consolidation run with full tool permissions; stamps the consolidation lock so auto-dream resets its timer |
+| `/dream` (command + bundled skill) | Manual consolidation run with full tool permissions. The `/dream` prompt command is registered whenever auto-memory is enabled and lists the sessions touched since the last consolidation; the bundled `dream` skill is registered when the `KAIROS` or `KAIROS_DREAM` build flag is on (`KAIROS` is ON in the build). Both build the consolidation prompt and stamp the consolidation lock via `recordConsolidation()` so auto-dream resets its timer |
+| `memory_recall` (model tool) | Read-only lexical search over `memory.db` — registered in `getAllBaseTools()` behind `MEMORY_RETRIEVAL` and visible only while `isAutoMemoryEnabled()` is true. Auto-allowed, concurrency-safe, `maxResultSizeChars` 20,000; `query` required, `limit` 1–20 (default 8). Returns hits grouped per source file with path, heading, session id, source type, score, and a ≤400-char excerpt |
 | `/summary` | Registered as a regular command (was INTERNAL/ant-only). Manual session-memory extraction + display; updates `summary.md` on disk and prints the full content; bridge-safe and works in `-p` mode (filters messages to API-safe types) |
 | `/recap` (`/away`, `/catchup`) | Registered as a regular command (was INTERNAL/ant-only). One-line ≤40-word recap via a fork sharing the prompt-cache prefix; does **not** write `summary.md`; gated on `AWAY_SUMMARY` build flag + `tengu_sedge_lantern` (both ON in production builds); REPL-only, not bridge-safe |
 | `/remember` (bundled skill) | Memory review/promotion proposals — **gated on `USER_TYPE === 'ant'`**, inert for everyone else |

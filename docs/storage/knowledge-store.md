@@ -45,6 +45,11 @@ never the only copy of anything.
 the indexed corpus. With an override directory (Cowork mount or
 `autoMemoryDirectory`) the database is placed beside that directory instead.
 
+The walk covers the whole `memory/` subtree, including `team/`, `.facts/`, and
+`logs/`. Any file named `MEMORY.md` at any depth (private or `team/MEMORY.md`) is
+excluded. Session-summary rows store the display path
+`session-summary/<sessionId>/summary.md`.
+
 > **Do not confuse the two "projects" directories:** session transcripts live
 > under `~/.gakrcli/workspace/projects/<sanitized-cwd>/` (`getProjectsDir()` in
 > `envUtils.ts`, keyed on the cwd), while auto-memory lives under
@@ -93,14 +98,17 @@ supplies none, and it is what the time-range filter reads.
 
 ### Discovery
 
-- `memory/**/*.md`, depth ≤ 4, deterministic (sorted) traversal.
-- `MEMORY.md`, any dot-file, and dot-directories are excluded; `.facts/` is the
-  one dot-directory that is indexed (it holds migrated legacy facts).
+- `memory/**/*.md`, depth ≤ 4, deterministic (sorted) traversal. This includes
+  the `team/`, `.facts/`, and `logs/` subtrees.
+- Any `MEMORY.md` (private or `team/MEMORY.md`), any dot-file, and dot-directories
+  are excluded; `.facts/` is the one dot-directory that is indexed (it holds
+  migrated legacy facts).
 - **Symlinks are skipped** — a symlinked file or directory could point outside
   the memory root and leak content into the prompt.
 - Session summaries come from the authoritative
   `<projectDir>/<sessionId>/session-memory/summary.md` layout; the session id is
-  taken from the directory name, never guessed from file contents. Newest first,
+  taken from the directory name, never guessed from file contents. They are
+  stored with `rel_path` `session-summary/<sessionId>/summary.md`. Newest first,
   capped at 200 summaries.
 
 ### Incremental updates
@@ -303,14 +311,17 @@ The same search used for per-turn injection is exposed to the model as a tool
 `feature('MEMORY_RETRIEVAL')`):
 
 - **Schema** — `query: string` (required), `limit?: number` (1–20, default 8).
-- **Read-only, concurrency-safe**, auto-allow permissions, strict schema.
-- **Behavior** — `call()` runs `searchMemdirIndex(query, memDir, limit)`,
-  groups chunk hits by source path (best score first), sanitizes titles and
-  excerpts, and returns `{ query, totalHits, hits[] }` with path, heading,
-  session id, source type, score, and a bounded excerpt per source. The
-  `tool_result` block renders `# title — heading (path) [session xxxxxxxx]`
-  plus the excerpt; an empty result explains the lexical (non-semantic) nature
-  of the search so the model reformulates rather than giving up.
+- **Read-only, concurrency-safe**, auto-allow permissions, strict schema,
+  `maxResultSizeChars: 20_000`.
+- **Behavior** — `call()` trims the query (blank query returns 0 hits), runs
+  `searchMemdirIndex(query, memDir, limit)`, groups chunk hits by source path
+  (best score first), sanitizes titles and excerpts (excerpt capped at 400
+  chars), and returns `{ query, totalHits, hits[] }` with path, title, heading,
+  session id, source type, score, and a bounded excerpt per source. `limit` is
+  clamped to 1–20. The `tool_result` block renders
+  `# title — heading (path) [session xxxxxxxx]` plus the excerpt; an empty result
+  explains the lexical (non-semantic) nature of the search so the model
+  reformulates rather than giving up.
 - **Gating** — visible only when the build flag is on **and** auto-memory is
   enabled, so the tool never appears while the injection pipeline itself is off.
 - **Tests** — `src/tools/MemoryRecallTool/MemoryRecallTool.test.ts` covers
