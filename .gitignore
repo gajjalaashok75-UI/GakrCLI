@@ -36,7 +36,7 @@ log.md
 .gakrcli
 .gakrcli/
 .gakrcli-profile.json
-.opengakrcli/
+gakrcli-demo/
 .gakrcli-profile.json
 # IDE and editor files
 .vscode/
