@@ -212,7 +212,7 @@ export function buildComputerUseTools(
           save_to_disk: {
             type: 'boolean',
             description:
-              "Save the image to disk so it can be attached to a message for the user. Returns the saved path in the tool result. Only set this when you intend to share the image — screenshots you're just looking at don't need saving.",
+              'Every capture is already saved to .agent_tmp/.computer-use-tmp/ and the path is returned in the tool result. Kept for compatibility; it changes nothing.',
           },
         },
         required: [],

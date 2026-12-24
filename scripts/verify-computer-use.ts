@@ -495,7 +495,7 @@ const NOTEPAD_EXE = 'C:/Windows/System32/notepad.exe'
   check(
     'batch sub-action on ungranted bound window failed',
     body.includes('not in the allowed applications') && body.includes('remaining'),
-    body.slice(0, 110),
+    body.slice(0, 400),
   )
   check('batch did not reach executor virtualKeyboard', !calls.includes('virtualKeyboard'))
   check('batch did not reach executor virtualMouse', !calls.includes('virtualMouse'))

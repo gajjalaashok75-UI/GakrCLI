@@ -1347,6 +1347,63 @@ if ($wt -and (Test-Path -LiteralPath $wt)) {
           fallback()
         }
 
+        // A modal dialog is a separate top-level window over the bound one,
+        // and a click sent to the (disabled) bound window does nothing. Say so
+        // instead of reporting a click that had no effect.
+        const ensureVisibleAt = async (tx: number, ty: number) => {
+          try {
+            const r = await call<{ x: number; y: number } | null>(
+              'get_window_rect',
+              { hwnd },
+            )
+            if (!r) return
+            const at = await call<{ hwnd: string; title?: string } | null>(
+              'window_at_point',
+              { x: r.x + tx, y: r.y + ty },
+            )
+            if (at && at.hwnd !== String(hwnd) && at.hwnd !== target.hwnd) {
+              throw new Error(
+                `The bound window is covered at (${tx},${ty}) by "${at.title || 'another window'}". ` +
+                  'That window is not the bound one, so a coordinate click cannot reach it — ' +
+                  'use click_element with its id or n to act on it.',
+              )
+            }
+          } catch (e) {
+            if (e instanceof Error && e.message.startsWith('The bound window is covered'))
+              throw e
+            // Probing is best-effort: a failed probe must not block input.
+          }
+        }
+
+        // A control that XAML owns (a content dialog's buttons) ignores
+        // posted WM_*BUTTON* messages — the click lands on a disabled control
+        // and nothing happens. InvokePattern through UIA does work, so try
+        // that first and fall back to a posted click.
+        const invokeAtPoint = async (tx: number, ty: number) => {
+          try {
+            const r = await call<{ x: number; y: number } | null>(
+              'get_window_rect',
+              { hwnd },
+            )
+            if (!r) return false
+            const el = await call<{
+              rid?: number[]
+              patterns?: string[]
+              role?: string
+            } | null>('element_at_point', { x: r.x + tx, y: r.y + ty })
+            if (!el?.rid?.length || !el.patterns?.includes('invoke'))
+              return false
+            // The editor itself is never a click target for this path.
+            if (el.role === 'Document' || el.role === 'Edit') return false
+            return (await call<boolean>('uia_invoke_id', {
+              hwnd,
+              rid: el.rid,
+            })) === true
+          } catch {
+            return false
+          }
+        }
+
         // Move the overlay pointer to the target and let it become visible
         // BEFORE the press. Writing position + click in one go makes the
         // cursor appear already clicking, with no visible travel.
@@ -1357,8 +1414,13 @@ if ($wt -and (Test-Path -LiteralPath $wt)) {
 
         switch (opts.action) {
           case 'click':
+            await ensureVisibleAt(sx, sy)
             await approach()
             setVirtualCursor(sx, sy, true)
+            if (await invokeAtPoint(sx, sy)) {
+              setVirtualCursor(sx, sy, true)
+              return true
+            }
             await send(
               'send_click',
               { hwnd: target.hwnd, x, y, button: 'left' },
@@ -1366,6 +1428,7 @@ if ($wt -and (Test-Path -LiteralPath $wt)) {
             )
             break
           case 'double_click':
+            await ensureVisibleAt(sx, sy)
             await approach()
             setVirtualCursor(sx, sy, true)
             await send(
@@ -1375,6 +1438,7 @@ if ($wt -and (Test-Path -LiteralPath $wt)) {
             )
             break
           case 'right_click':
+            await ensureVisibleAt(sx, sy)
             await approach()
             setVirtualCursor(sx, sy, true)
             await send(
@@ -1398,6 +1462,8 @@ if ($wt -and (Test-Path -LiteralPath $wt)) {
               opts.startY !== undefined ? Math.round(opts.startY) : sy
             const x0 = sx0 - nc.dx - target.dx
             const y0 = sy0 - nc.dy - target.dy
+            await ensureVisibleAt(sx0, sy0)
+            await ensureVisibleAt(sx, sy)
             setVirtualCursor(sx0, sy0)
             await sleep(120)
             setVirtualCursor(sx0, sy0, true)
@@ -1422,6 +1488,7 @@ if ($wt -and (Test-Path -LiteralPath $wt)) {
             break
           }
           case 'down':
+            await ensureVisibleAt(sx, sy)
             await approach()
             setVirtualCursor(sx, sy, true)
             await send(

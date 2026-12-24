@@ -515,10 +515,11 @@ async function requireBoundWindowGrant(
     )
   }
 
-  // No executable identity: the bound HWND is gone, hidden, or owned by a
-  // process we cannot describe. Say that instead of claiming the app is not
-  // allowed — the two need different fixes.
-  if (!status.exePath) {
+  // No executable identity AND the window is not even in the window list:
+  // the bound HWND is gone or hidden. Say that instead of claiming the app is
+  // not allowed — the two need different fixes. A window that is still there
+  // but has no readable image path keeps the fail-closed allowlist error.
+  if (!status.exePath && status.title === undefined) {
     return errorResult(
       `The bound window (hwnd=${status.hwnd}` +
         (status.title ? `, "${status.title}"` : '') +
@@ -2321,18 +2322,23 @@ async function buildMonitorNote(
 }
 
 /**
- * Honour `save_to_disk` on a screenshot result. Applied at dispatch rather
- * than inside handleScreenshot so both of its return paths are covered once.
- * A write failure degrades to a warning — the pixels are already in the
- * result, so the model still gets its image.
+ * Save every screenshot to `.agent_tmp/.computer-use-tmp/` and report the
+ * path. Applied at dispatch rather than inside handleScreenshot so both of
+ * its return paths are covered once. A capture the client cannot display (or
+ * a text-only model) can still be inspected on disk. A write failure
+ * degrades to a warning — the pixels are already in the result.
  */
-function persistScreenshot(
-  result: CuCallToolResult,
-  save: boolean,
-): CuCallToolResult {
-  if (!save || !result.screenshot?.base64) return result
+function persistScreenshot(result: CuCallToolResult): CuCallToolResult {
+  // Screenshot handlers piggyback their pixels in `screenshot`; batch and zoom
+  // return the same pixels as an image content block and no piggyback. Read
+  // whichever is present so every result that carries an image also reports a
+  // path on disk.
+  const base64 =
+    result.screenshot?.base64 ?? firstImageBase64(result.content)
+  if (!base64) return result
+  if (result.content.some(isSavedText)) return result
   try {
-    const filePath = saveScreenshotArtifact(result.screenshot.base64)
+    const filePath = saveScreenshotArtifact(base64)
     return {
       ...result,
       content: [
@@ -2352,6 +2358,25 @@ function persistScreenshot(
       ],
     }
   }
+}
+
+const SAVED_SCREENSHOT_PREFIX = 'Saved screenshot to '
+
+function isSavedText(block: { type: string; text?: string }): boolean {
+  return (
+    block.type === 'text' &&
+    typeof block.text === 'string' &&
+    block.text.startsWith(SAVED_SCREENSHOT_PREFIX)
+  )
+}
+
+function firstImageBase64(
+  content: CuCallToolResult['content'],
+): string | undefined {
+  const block = content.find(item => item.type === 'image')
+  return block && block.type === 'image' && typeof block.data === 'string'
+    ? block.data
+    : undefined
 }
 
 async function handleScreenshot(
@@ -4378,6 +4403,10 @@ async function handleComputerBatch(
   }
 
   const results: BatchActionResult[] = []
+  // Image + saved-path blocks from the last successful in-batch screenshot.
+  // The batch result is a text summary, so without this the pixels and the
+  // artifact path are lost and the model has to re-capture in a second call.
+  let lastShotBlocks: CuCallToolResult['content'] = []
   for (const [i, act] of actions.entries()) {
     // Overlay Stop → host's stopSession → lifecycleState leaves "running"
     // synchronously before query.interrupt(). The SDK abort tears down the
@@ -4411,6 +4440,11 @@ async function handleComputerBatch(
     const text = firstTextContent(inner)
     const result = { action, ok: !inner.isError, output: text }
     results.push(result)
+    if (action === 'screenshot' && !inner.isError) {
+      lastShotBlocks = inner.content.filter(
+        item => item.type === 'image' || isSavedText(item),
+      )
+    }
 
     if (inner.isError) {
       // Stop-on-first-error. Return everything so far + the error.
@@ -4421,7 +4455,7 @@ async function handleComputerBatch(
       // handleType, or a frontmost gate, landing between mouse_down and
       // mouse_up.
       await releaseHeldMouse(adapter)
-      return okJson(
+      const failedOut = okJson(
         {
           completed: results.slice(0, -1),
           failed: result,
@@ -4429,10 +4463,17 @@ async function handleComputerBatch(
         },
         inner.telemetry,
       )
+      // An earlier in-batch screenshot still counts: keep its pixels + path.
+      return lastShotBlocks.length > 0
+        ? { ...failedOut, content: [...failedOut.content, ...lastShotBlocks] }
+        : failedOut
     }
   }
 
-  return okJson({ completed: results })
+  const out = okJson({ completed: results })
+  return lastShotBlocks.length > 0
+    ? { ...out, content: [...out.content, ...lastShotBlocks] }
+    : out
 }
 
 function firstTextContent(r: CuCallToolResult): string {
@@ -4643,11 +4684,14 @@ async function dispatchAction(
     case 'screenshot':
       return persistScreenshot(
         await handleScreenshot(adapter, overrides, subGates),
-        a.save_to_disk === true,
       )
 
     case 'zoom':
-      return handleZoom(adapter, a, overrides)
+      // Only persist when asked — zoom is used to re-read a region, not to
+      // share a picture. The schema already promises a path for that case.
+      return a.save_to_disk === true
+        ? persistScreenshot(await handleZoom(adapter, a, overrides))
+        : handleZoom(adapter, a, overrides)
 
     case 'left_click':
       return handleClickVariant(adapter, a, overrides, subGates, 'left', 1)

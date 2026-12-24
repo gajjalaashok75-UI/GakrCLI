@@ -76,10 +76,32 @@ class RECT(ctypes.Structure):
 class POINT(ctypes.Structure):
     _fields_ = [("x", ctypes.c_long), ("y", ctypes.c_long)]
 
-# SendMessageW
-SendMessageW = user32.SendMessageW
-SendMessageW.argtypes = [ctypes.c_void_p, ctypes.c_uint, ctypes.c_void_p, ctypes.c_void_p]
-SendMessageW.restype = ctypes.c_void_p
+# SendMessageTimeoutW — every window-targeted send uses this.
+#
+# Plain SendMessageW blocks until the target thread processes the message.
+# A modal dialog (the "Do you want to save changes?" prompt) disables its owner
+# window and keeps that thread in its own loop, so a send to the owner never
+# returns: the bridge call hangs and the tool call never answers. Bounding the
+# call turns that into a False result the caller can report.
+SMTO_BLOCK = 0x0001
+SMTO_ABORTIFHUNG = 0x0002
+SEND_TIMEOUT_MS = 1000
+
+_SendMessageTimeoutW = user32.SendMessageTimeoutW
+_SendMessageTimeoutW.argtypes = [ctypes.c_void_p, ctypes.c_uint,
+                                 ctypes.c_void_p, ctypes.c_void_p,
+                                 ctypes.c_uint, ctypes.c_uint,
+                                 ctypes.POINTER(ctypes.c_size_t)]
+_SendMessageTimeoutW.restype = ctypes.c_void_p
+
+
+def send_message(hwnd, msg, wparam, lparam):
+    """Bounded SendMessageW. False when the target did not answer in time."""
+    result = ctypes.c_size_t(0)
+    ok = _SendMessageTimeoutW(hwnd, msg, wparam, lparam,
+                              SMTO_ABORTIFHUNG | SMTO_BLOCK,
+                              SEND_TIMEOUT_MS, ctypes.byref(result))
+    return bool(ok)
 
 # PostMessageW
 PostMessageW = user32.PostMessageW
@@ -271,39 +293,36 @@ def get_window_state(hwnd_str):
     """Read-only window state — for bind-time diagnostics dump."""
     return _window_diagnostics(int(hwnd_str))
 
-def screenshot_window(hwnd_str):
-    """Window screenshot via PrintWindow. Captures PrintWindow return value
-    and GetLastError() into a _diagnostics field. The TS bridge strips that
-    field before the result is exposed to the model — operators see it via
-    console.error logs."""
-    from PIL import Image
-    hwnd = int(hwnd_str)
-    if not user32.IsWindow(hwnd):
-        return None
+_BITMAPINFOHEADER_FIELDS = [
+    ('biSize', ctypes.c_uint32), ('biWidth', ctypes.c_int32),
+    ('biHeight', ctypes.c_int32), ('biPlanes', ctypes.c_uint16),
+    ('biBitCount', ctypes.c_uint16), ('biCompression', ctypes.c_uint32),
+    ('biSizeImage', ctypes.c_uint32), ('biXPelsPerMeter', ctypes.c_int32),
+    ('biYPelsPerMeter', ctypes.c_int32), ('biClrUsed', ctypes.c_uint32),
+    ('biClrImportant', ctypes.c_uint32),
+]
 
-    # Get window rect
+
+class _BITMAPINFOHEADER(ctypes.Structure):
+    _fields_ = _BITMAPINFOHEADER_FIELDS
+
+
+def _capture_window_image(hwnd):
+    """PrintWindow(hwnd) as a PIL image. Returns (img, pw_result, pw_err)."""
+    from PIL import Image
     rect = RECT()
     user32.GetWindowRect(hwnd, ctypes.byref(rect))
     w = rect.right - rect.left
     h = rect.bottom - rect.top
     if w <= 0 or h <= 0:
-        return None
-
-    # Handle minimized windows
-    was_minimized = user32.IsIconic(hwnd)
-    if was_minimized:
-        user32.ShowWindow(hwnd, 4)  # SW_SHOWNOACTIVATE
-        time.sleep(0.1)
-        user32.GetWindowRect(hwnd, ctypes.byref(rect))
-        w = rect.right - rect.left
-        h = rect.bottom - rect.top
+        return None, False, 0
 
     # Ask the window to repaint synchronously before capturing. A window
     # that was just restored has no paint scheduled yet, and PrintWindow
     # reads the last painted GDI surface — which can be a stale initial
-    # frame. RDW_UPDATENOW
-    # forces the WndProc to paint now; combined with PW_RENDERFULLCONTENT
-    # (flag 2 below) even DWM-composited content comes through current.
+    # frame. RDW_UPDATENOW forces the WndProc to paint now; combined with
+    # PW_RENDERFULLCONTENT (flag 2 below) even DWM-composited content comes
+    # through current.
     try:
         RDW_INVALIDATE = 0x0001
         RDW_ALLCHILDREN = 0x0080
@@ -314,13 +333,11 @@ def screenshot_window(hwnd_str):
     except Exception:
         pass
 
-    # Create DC and bitmap
     hdc_window = user32.GetDC(hwnd)
     hdc_mem = gdi32.CreateCompatibleDC(hdc_window)
     hbm = gdi32.CreateCompatibleBitmap(hdc_window, w, h)
     gdi32.SelectObject(hdc_mem, hbm)
 
-    # PrintWindow with PW_RENDERFULLCONTENT
     pw_result = ctypes.windll.user32.PrintWindow(hwnd, hdc_mem, 2)
     # GetLastError right after — the only place to read it before another
     # Win32 call clobbers the thread-local slot.
@@ -330,40 +347,104 @@ def screenshot_window(hwnd_str):
         # Fallback to BitBlt
         gdi32.BitBlt(hdc_mem, 0, 0, w, h, hdc_window, 0, 0, 0x00CC0020)  # SRCCOPY
 
-    # Extract bitmap bits
-    class BITMAPINFOHEADER(ctypes.Structure):
-        _fields_ = [
-            ('biSize', ctypes.c_uint32), ('biWidth', ctypes.c_int32),
-            ('biHeight', ctypes.c_int32), ('biPlanes', ctypes.c_uint16),
-            ('biBitCount', ctypes.c_uint16), ('biCompression', ctypes.c_uint32),
-            ('biSizeImage', ctypes.c_uint32), ('biXPelsPerMeter', ctypes.c_int32),
-            ('biYPelsPerMeter', ctypes.c_int32), ('biClrUsed', ctypes.c_uint32),
-            ('biClrImportant', ctypes.c_uint32),
-        ]
-
-    bmi = BITMAPINFOHEADER()
-    bmi.biSize = ctypes.sizeof(BITMAPINFOHEADER)
+    bmi = _BITMAPINFOHEADER()
+    bmi.biSize = ctypes.sizeof(_BITMAPINFOHEADER)
     bmi.biWidth = w
     bmi.biHeight = -h  # top-down
     bmi.biPlanes = 1
     bmi.biBitCount = 32
     bmi.biCompression = 0  # BI_RGB
 
-    buf_size = w * h * 4
-    pixel_buf = ctypes.create_string_buffer(buf_size)
+    pixel_buf = ctypes.create_string_buffer(w * h * 4)
     gdi32.GetDIBits(hdc_mem, hbm, 0, h, pixel_buf, ctypes.byref(bmi), 0)
 
-    # Cleanup GDI
     gdi32.DeleteObject(hbm)
     gdi32.DeleteDC(hdc_mem)
     user32.ReleaseDC(hwnd, hdc_window)
 
+    img = Image.frombuffer('RGBA', (w, h), pixel_buf, 'raw', 'BGRA', 0, 1)
+    return img.convert('RGB'), bool(pw_result), int(pw_err)
+
+
+def _overlay_related_windows(base, hwnd, rect):
+    """Paste visible related popup windows (modal dialogs, menus, tooltips)
+    onto the bound window's capture.
+
+    Those windows are separate HWNDs, so PrintWindow of the bound window does
+    not show them — the model saw a clean document while UIA listed a modal
+    dialog that was physically covering it. Drawing them at their offset makes
+    the pixels match the accessibility tree and the screen. Returns the titles
+    that were drawn."""
+    drawn = []
+    try:
+        popups = _related_popup_windows(hwnd)
+    except Exception:
+        return drawn
+    bw = rect.right - rect.left
+    bh = rect.bottom - rect.top
+    # EnumWindows lists top-level windows top-first; paste bottom-first so the
+    # front-most popup ends up on top.
+    for r_hwnd in reversed(popups):
+        try:
+            rr = RECT()
+            if not user32.GetWindowRect(r_hwnd, ctypes.byref(rr)):
+                continue
+            px = rr.left - rect.left
+            py = rr.top - rect.top
+            pw = rr.right - rr.left
+            ph = rr.bottom - rr.top
+            if pw <= 0 or ph <= 0:
+                continue
+            # Clip to the bound window: the model's coordinates stop at it.
+            x0 = max(0, px)
+            y0 = max(0, py)
+            x1 = min(bw, px + pw)
+            y1 = min(bh, py + ph)
+            if x1 <= x0 or y1 <= y0:
+                continue
+            img, _ok, _err = _capture_window_image(r_hwnd)
+            if img is None:
+                continue
+            crop = img.crop((x0 - px, y0 - py, x1 - px, y1 - py))
+            base.paste(crop, (x0, y0))
+            drawn.append(_title_for_hwnd(r_hwnd))
+        except Exception:
+            continue
+    return drawn
+
+
+def screenshot_window(hwnd_str):
+    """Window screenshot via PrintWindow, with related popup/dialog windows
+    composited on top. Captures PrintWindow return value and GetLastError()
+    into a _diagnostics field. The TS bridge strips that field before the
+    result is exposed to the model — operators see it via console.error logs."""
+    hwnd = int(hwnd_str)
+    if not user32.IsWindow(hwnd):
+        return None
+
+    # Handle minimized windows
+    was_minimized = user32.IsIconic(hwnd)
+    if was_minimized:
+        user32.ShowWindow(hwnd, 4)  # SW_SHOWNOACTIVATE
+        time.sleep(0.1)
+
+    rect = RECT()
+    user32.GetWindowRect(hwnd, ctypes.byref(rect))
+    w = rect.right - rect.left
+    h = rect.bottom - rect.top
+    if w <= 0 or h <= 0:
+        if was_minimized:
+            user32.ShowWindow(hwnd, SW_SHOWMINNOACTIVE)
+        return None
+
+    img, pw_result, pw_err = _capture_window_image(hwnd)
     if was_minimized:
         user32.ShowWindow(hwnd, SW_SHOWMINNOACTIVE)
+    if img is None:
+        return None
 
-    # Convert to JPEG
-    img = Image.frombuffer('RGBA', (w, h), pixel_buf, 'raw', 'BGRA', 0, 1)
-    img = img.convert('RGB')
+    overlays = _overlay_related_windows(img, hwnd, rect)
+
     out = io.BytesIO()
     img.save(out, format='JPEG', quality=75)
 
@@ -379,6 +460,7 @@ def screenshot_window(hwnd_str):
             'print_window_error': int(pw_err),
             'was_minimized_restored': was_minimized,
             'cloaked': _cloaked(hwnd),
+            'overlay_windows': overlays,
             'rect': {
                 'x': int(rect.left), 'y': int(rect.top),
                 'width': int(rect.right - rect.left),
@@ -510,7 +592,7 @@ def manage_window(hwnd_str, action):
     elif action == 'restore':
         return user32.ShowWindow(hwnd, SW_RESTORE)
     elif action == 'close':
-        SendMessageW(hwnd, WM_CLOSE, 0, 0)
+        send_message(hwnd, WM_CLOSE, 0, 0)
         return True
     elif action == 'focus':
         # Bring the window to the front. The success result reflects the real
@@ -548,8 +630,9 @@ def send_click(hwnd_str, x, y, button='left', modifiers=None):
     lp = make_lparam(x, y)
     down, up, _dbl, mk = _CLICK_MSGS.get(button, _CLICK_MSGS['left'])
     wp = _mk_flags(modifiers) | mk
-    SendMessageW(hwnd, down, wp, lp)
-    SendMessageW(hwnd, up, wp, lp)
+    if not send_message(hwnd, down, wp, lp):
+        return False
+    send_message(hwnd, up, wp, lp)
     return True
 
 def send_multi_click(hwnd_str, x, y, button='left', count=1, modifiers=None):
@@ -572,10 +655,10 @@ def send_multi_click(hwnd_str, x, y, button='left', count=1, modifiers=None):
     wp = _mk_flags(modifiers) | mk
     for i in range(int(count)):
         if i == 0:
-            SendMessageW(hwnd, down, wp, lp)
+            send_message(hwnd, down, wp, lp)
         else:
-            SendMessageW(hwnd, dbl, wp, lp)
-        SendMessageW(hwnd, up, wp, lp)
+            send_message(hwnd, dbl, wp, lp)
+        send_message(hwnd, up, wp, lp)
         time.sleep(0.03)
     return True
 
@@ -664,24 +747,27 @@ def send_text(hwnd_str, text):
         if ch == '\n':
             # RichEditD2DPT ignores WM_CHAR '\r'; a real VK_RETURN
             # keydown/keyup inserts the line break.
-            SendMessageW(hwnd, WM_KEYDOWN, 0x0D, 0)
-            SendMessageW(hwnd, WM_KEYUP, 0x0D, 0)
+            if not send_message(hwnd, WM_KEYDOWN, 0x0D, 0):
+                return False
+            send_message(hwnd, WM_KEYUP, 0x0D, 0)
             continue
         cp = ord(ch)
         if cp <= 0xFFFF:
-            SendMessageW(hwnd, WM_CHAR, cp, 0)
+            if not send_message(hwnd, WM_CHAR, cp, 0):
+                return False
         else:
             # Surrogate pair
             hi = ((cp - 0x10000) >> 10) + 0xD800
             lo = ((cp - 0x10000) & 0x3FF) + 0xDC00
-            SendMessageW(hwnd, WM_CHAR, hi, 0)
-            SendMessageW(hwnd, WM_CHAR, lo, 0)
+            if not send_message(hwnd, WM_CHAR, hi, 0):
+                return False
+            send_message(hwnd, WM_CHAR, lo, 0)
     return True
 
 def send_key(hwnd_str, vk, action='down'):
     hwnd = int(hwnd_str)
     msg = WM_KEYDOWN if action == 'down' else WM_KEYUP
-    SendMessageW(hwnd, msg, vk, 0)
+    send_message(hwnd, msg, vk, 0)
     return True
 
 def send_keys_combo(hwnd_str, keys):
@@ -711,26 +797,26 @@ def send_keys_combo(hwnd_str, keys):
     if main_key is None:
         return False
     for m in mods:
-        SendMessageW(hwnd, WM_KEYDOWN, m, 0)
-    SendMessageW(hwnd, WM_KEYDOWN, main_key, 0)
-    SendMessageW(hwnd, WM_KEYUP, main_key, 0)
+        send_message(hwnd, WM_KEYDOWN, m, 0)
+    if not send_message(hwnd, WM_KEYDOWN, main_key, 0):
+        return False
+    send_message(hwnd, WM_KEYUP, main_key, 0)
     for m in reversed(mods):
-        SendMessageW(hwnd, WM_KEYUP, m, 0)
+        send_message(hwnd, WM_KEYUP, m, 0)
     return True
 
 def send_mouse_down(hwnd_str, x, y):
     hwnd = int(hwnd_str)
-    SendMessageW(hwnd, WM_LBUTTONDOWN, MK_LBUTTON, make_lparam(x, y))
-    return True
+    return send_message(hwnd, WM_LBUTTONDOWN, MK_LBUTTON, make_lparam(x, y))
 
 def send_mouse_up(hwnd_str, x, y):
     hwnd = int(hwnd_str)
-    SendMessageW(hwnd, WM_LBUTTONUP, 0, make_lparam(x, y))
+    send_message(hwnd, WM_LBUTTONUP, 0, make_lparam(x, y))
     return True
 
 def send_mouse_move(hwnd_str, x, y):
     hwnd = int(hwnd_str)
-    SendMessageW(hwnd, WM_MOUSEMOVE, 0, make_lparam(x, y))
+    send_message(hwnd, WM_MOUSEMOVE, 0, make_lparam(x, y))
     return True
 
 
@@ -1041,6 +1127,103 @@ _INPUT_CHILD_CLASSES = [
     'RichTextBox',
     'Windows.UI.Core.CoreWindow',
 ]
+
+
+def window_at_point(x, y):
+    """Top-level window under a SCREEN point.
+
+    Used before a bound-window click: a modal dialog is a separate top-level
+    window over the bound one, and a click sent to the (disabled) bound window
+    silently does nothing. Reporting the covering window lets the caller tell
+    the model to act on the dialog instead of guessing.
+    """
+    try:
+        user32.WindowFromPoint.argtypes = [POINT]
+        user32.WindowFromPoint.restype = ctypes.c_void_p
+        user32.GetAncestor.argtypes = [ctypes.c_void_p, ctypes.c_uint]
+        user32.GetAncestor.restype = ctypes.c_void_p
+        child = user32.WindowFromPoint(POINT(int(x), int(y)))
+        if not child:
+            return None
+        GA_ROOT = 2
+        root = user32.GetAncestor(child, GA_ROOT) or child
+        # The child is the window that actually receives the click. A dialog
+        # drawn inside the bound window (WinUI content dialog) is a different
+        # child HWND than the edit control, so sending the click to the edit
+        # control would drop it on a disabled control.
+        pt = POINT(0, 0)
+        user32.ClientToScreen(child, ctypes.byref(pt))
+        return {
+            'hwnd': str(int(root)),
+            'child': str(int(child)),
+            'child_origin': {'x': pt.x, 'y': pt.y},
+            'title': _title_for_hwnd(root),
+            'pid': _pid_for_hwnd(root),
+        }
+    except Exception:
+        return None
+
+
+def element_at_point(x, y):
+    """UIA element at a SCREEN point plus whether it can be invoked directly.
+
+    Synthetic WM_*BUTTON* messages do not reach every control: a WinUI content
+    dialog (the Notepad save prompt) draws inside the window but is driven by
+    XAML, so a posted click lands on a disabled control and nothing happens.
+    InvokePattern through UIA does work, so the click path uses this to invoke
+    the element under the cursor when it supports a pattern, and falls back to
+    a posted click when it does not.
+    """
+    try:
+        from pywinauto import Desktop
+
+        el = Desktop(backend='uia').from_point(int(x), int(y))
+        if el is None:
+            return None
+
+        def patterns_of(elem):
+            found = []
+            for attr, label in (('iface_invoke', 'invoke'),
+                                ('iface_selection_item', 'select'),
+                                ('iface_toggle', 'toggle'),
+                                ('iface_expand_collapse', 'expand')):
+                try:
+                    if getattr(elem, attr) is not None:
+                        found.append(label)
+                except Exception:
+                    pass
+            return found
+
+        # The point usually lands on inner content (a Text inside the button),
+        # so walk up until an element exposes an actionable pattern.
+        supported = patterns_of(el)
+        hops = 0
+        while not supported and hops < 6:
+            try:
+                parent = el.parent()
+            except Exception:
+                parent = None
+            if parent is None:
+                break
+            el = parent
+            supported = patterns_of(el)
+            hops += 1
+
+        info = el.element_info
+        try:
+            rid = [int(v) for v in (info.runtime_id or [])]
+        except Exception:
+            rid = None
+        return {
+            'name': info.name or '',
+            'role': info.control_type or '',
+            'id': info.automation_id or '',
+            'rid': rid,
+            'patterns': supported,
+            'hops': hops,
+        }
+    except Exception:
+        return None
 
 
 def resolve_input_child(hwnd_str):
@@ -1936,8 +2119,9 @@ def click_element_center(hwnd_str, x, y):
     dx = pt.x - wr.left
     dy = pt.y - wr.top
     lp = make_lparam(int(x) - dx, int(y) - dy)
-    SendMessageW(hwnd, WM_LBUTTONDOWN, MK_LBUTTON, lp)
-    SendMessageW(hwnd, WM_LBUTTONUP, MK_LBUTTON, lp)
+    if not send_message(hwnd, WM_LBUTTONDOWN, MK_LBUTTON, lp):
+        return False
+    send_message(hwnd, WM_LBUTTONUP, MK_LBUTTON, lp)
     return True
 
 
@@ -2078,7 +2262,7 @@ def send_mouse_wheel(hwnd_str, x=None, y=None, delta=0, horizontal=False):
     wparam = ctypes.c_void_p(wheel_delta << 16)
     # lParam: screen coords
     lparam = ctypes.c_void_p((pt.y << 16) | (pt.x & 0xFFFF))
-    SendMessageW(hwnd, msg, wparam, lparam)
+    send_message(hwnd, msg, wparam, lparam)
     return True
 
 # ---------------------------------------------------------------------------
@@ -2692,6 +2876,8 @@ METHODS = {
     'screenshot_window': lambda p: screenshot_window(p['hwnd']),
     'list_windows': lambda p: list_windows(),
     'get_window_rect': lambda p: get_window_rect(p['hwnd']),
+    'window_at_point': lambda p: window_at_point(p['x'], p['y']),
+    'element_at_point': lambda p: element_at_point(p['x'], p['y']),
     'get_window_state': lambda p: get_window_state(p['hwnd']),
     'get_client_offset': lambda p: get_client_offset(p['hwnd']),
     'manage_window': lambda p: manage_window(p['hwnd'], p['action']),
