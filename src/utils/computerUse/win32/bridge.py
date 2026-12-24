@@ -1636,6 +1636,10 @@ def accessibility_snapshot(hwnd_str, max_depth=10):
                         'x': rr.get('x', 0), 'y': rr.get('y', 0),
                         'w': rr.get('width', 0), 'h': rr.get('height', 0),
                         'on': True,
+                        # Separate HWND: its pixels are not in the bound
+                        # window's screenshot, so its nodes carry no usable
+                        # click coordinates. TS renders it without bounds.
+                        'popup': True,
                     }
                     root['c'] = rtree
                     result.append(root)
@@ -1776,6 +1780,18 @@ def _resolve_by_rid(hwnd_str, rid):
     _nudge_suspended_uwp(hwnd, win)
     el = _find_by_runtime_id(win, rid)
     if el is None:
+        # Elements shown by the snapshot from related popup windows (modal
+        # dialogs, menus) live in separate HWNDs — invisible to the bound
+        # window's child walk. Search those too, otherwise the model is shown
+        # ids that no action can resolve.
+        for r_hwnd in _related_popup_windows(hwnd):
+            rwin = resolve_top_window(r_hwnd)
+            if rwin is None:
+                continue
+            el = _find_by_runtime_id(rwin, rid)
+            if el is not None:
+                return el, None
+    if el is None:
         return None, ('element with RuntimeId %s not found — the UI changed since '
                       'the last snapshot; re-capture accessibility_snapshot' % (rid,))
     return el, None
@@ -1859,6 +1875,22 @@ def _pattern_set_range(hwnd_str, rid, value):
                                         (float(value),)))
 
 
+def _uia_find_element_anywhere(hwnd, win, automation_id):
+    """Find a descendant by automation_id in the bound window, then in the
+    related popup windows the accessibility snapshot also exposes."""
+    el = _uia_find_element(win, automation_id)
+    if el is not None:
+        return el
+    for r_hwnd in _related_popup_windows(hwnd):
+        rwin = resolve_top_window(r_hwnd)
+        if rwin is None:
+            continue
+        el = _uia_find_element(rwin, automation_id)
+        if el is not None:
+            return el
+    return None
+
+
 def uia_invoke(hwnd_str, automation_id):
     """InvokePattern.Invoke on the descendant with the given automation_id.
 
@@ -1873,7 +1905,7 @@ def uia_invoke(hwnd_str, automation_id):
         if win is None:
             return False
         _nudge_suspended_uwp(hwnd, win)
-        el = _uia_find_element(win, automation_id)
+        el = _uia_find_element_anywhere(hwnd, win, automation_id)
         if el is None:
             return False
         el.iface_invoke.Invoke()
@@ -1922,7 +1954,7 @@ def uia_set_value(hwnd_str, automation_id, value):
         if win is None:
             return False
         _nudge_suspended_uwp(hwnd, win)
-        el = _uia_find_element(win, automation_id)
+        el = _uia_find_element_anywhere(hwnd, win, automation_id)
         if el is None:
             return False
         el.iface_value.SetValue(str(value))
@@ -2585,6 +2617,23 @@ def get_current_state(hwnd_str):
 
         scan = _scan_elements(win)
         _parse_status_fields(scan)
+
+        # Element rects/centers are physical screen coords; click coordinates
+        # are relative to the bound window's top-left. Rebase so everything
+        # the model reads is in the same space it must click in.
+        wx = out.get('rect', {}).get('left', 0)
+        wy = out.get('rect', {}).get('top', 0)
+        for item in scan['actionable']:
+            r = item.get('rect')
+            if r:
+                r['x'] -= wx
+                r['y'] -= wy
+            c = item.get('center')
+            if c:
+                item['center'] = [c[0] - wx, c[1] - wy]
+        if scan['actionable']:
+            out['coordinateSpace'] = ('window-relative: 0,0 is this window\'s '
+                                      'top-left, same as click coordinates')
 
         for key, val in (
             ('tabs', extract_tabs(scan)),

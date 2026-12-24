@@ -49,9 +49,6 @@ public class VCursor {
     public static extern int GetWindowLong(IntPtr hWnd, int nIndex);
 
     [DllImport("user32.dll")]
-    public static extern bool SetWindowPos(IntPtr hWnd, IntPtr hAfter, int X, int Y, int cx, int cy, uint f);
-
-    [DllImport("user32.dll")]
     public static extern bool GetWindowRect(IntPtr h, out RECT r);
 
     [StructLayout(LayoutKind.Sequential)]
@@ -62,10 +59,6 @@ public class VCursor {
     public const int WS_EX_TRANSPARENT = 0x20;
     public const int WS_EX_TOOLWINDOW = 0x80;
     public const int WS_EX_NOACTIVATE = 0x08000000;
-    public static readonly IntPtr HWND_TOPMOST = new IntPtr(-1);
-    public const uint SWP_NOACTIVATE = 0x0010;
-    public const uint SWP_SHOWWINDOW = 0x0040;
-    public const uint SWP_NOSIZE = 0x0001;
 
     public static void MakeOverlay(IntPtr h) {
         int ex = GetWindowLong(h, GWL_EXSTYLE);
@@ -86,7 +79,6 @@ $hot = 15
 $canopy  = [System.Drawing.Color]::FromArgb(255, 98, 51)    # #FF6233 freefall pointer
 $glass   = [System.Drawing.Color]::FromArgb(125, 211, 252)  # #7DD3FC DeskDive glass glow
 $coal    = [System.Drawing.Color]::FromArgb(32, 34, 38)     # #202226 DeskDive outline
-$white   = [System.Drawing.Color]::White
 $magenta = [System.Drawing.Color]::Magenta
 
 $cursor = New-Object System.Windows.Forms.Form
@@ -111,37 +103,32 @@ $pointer.AddLine(19.34, 30.43, 15.0, 15.0)
 $pointer.CloseFigure()
 
 $canopyBrush = New-Object System.Drawing.SolidBrush($canopy)
-$whitePen = New-Object System.Drawing.Pen($white, 1.6)
-$coalPen  = New-Object System.Drawing.Pen($coal, 2.2)
-$glassPen = New-Object System.Drawing.Pen($glass, 2.0)
+$coalPen  = New-Object System.Drawing.Pen($coal, 1.6)
+$glassPen = New-Object System.Drawing.Pen($glass, 1.4)
 
 $script:style = 'pointer'
 $script:clickFrames = 0
 
+# One shape per frame, one stroke each. Drawing the pointer three times
+# (fill + dark outline + white outline) and the click ring twice made a
+# single cursor look like several overlapping copies.
 function Draw-Frame {
     $g.Clear($magenta)
     if ($script:style -eq 'text') {
         # I-beam caret at hotspot
-        $g.DrawLine($coalPen, $hot, 5, $hot, 25)
-        $g.DrawLine($coalPen, 10, 5, 20, 5)
-        $g.DrawLine($coalPen, 10, 25, 20, 25)
         $g.DrawLine($glassPen, $hot, 5, $hot, 25)
         $g.DrawLine($glassPen, 10, 5, 20, 5)
         $g.DrawLine($glassPen, 10, 25, 20, 25)
     } else {
         $g.FillPath($canopyBrush, $pointer)
         $g.DrawPath($coalPen, $pointer)
-        $g.DrawPath($whitePen, $pointer)
     }
     if ($script:clickFrames -gt 0) {
         $t = 1.0 - ($script:clickFrames / 10.0)
         $r = 4.0 + 14.0 * $t
-        $g.DrawEllipse($coalPen, $hot - $r, $hot - $r, 2 * $r, 2 * $r)
         $g.DrawEllipse($glassPen, $hot - $r, $hot - $r, 2 * $r, 2 * $r)
     }
     $cursor.BackgroundImage = $bmp
-    $cursor.Invalidate()
-    $cursor.Update()
     $cursor.Refresh()
 }
 
@@ -156,6 +143,8 @@ $script:curY = -32000.0
 $script:targetX = -32000.0
 $script:targetY = -32000.0
 $script:hasTarget = $false
+$script:winX = [int]::MinValue
+$script:winY = [int]::MinValue
 
 $timer = New-Object System.Windows.Forms.Timer
 $timer.Interval = 16  # ~60fps
@@ -230,9 +219,15 @@ $timer.Add_Tick({
         [VCursor]::GetWindowRect($targetHwnd, [ref]$wr) | Out-Null
         $screenX = $wr.L + [int][Math]::Round($script:curX) - $hot
         $screenY = $wr.T + [int][Math]::Round($script:curY) - $hot
-        [VCursor]::SetWindowPos($cursor.Handle, [VCursor]::HWND_TOPMOST,
-            $screenX, $screenY, 0, 0,
-            [VCursor]::SWP_NOSIZE -bor [VCursor]::SWP_NOACTIVATE -bor [VCursor]::SWP_SHOWWINDOW) | Out-Null
+        if ($screenX -ne $script:winX -or $screenY -ne $script:winY) {
+            $script:winX = $screenX
+            $script:winY = $screenY
+            # Move through WinForms instead of SetWindowPos: a raw move of a
+            # transparency-keyed layered form leaves the previous copy on
+            # screen, so the cursor appeared several times at once.
+            $cursor.Location = New-Object System.Drawing.Point($screenX, $screenY)
+            $cursor.Refresh()
+        }
     }
     $cursor.Visible = $true
 })

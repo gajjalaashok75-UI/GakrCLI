@@ -15,10 +15,10 @@ afterAll(() => {
 })
 
 describe('computer-use screenshot artifacts', () => {
-  it('writes a decodable PNG under .agent_tmp/computer_use', () => {
+  it('writes a decodable PNG under .agent_tmp/.computer-use-tmp', () => {
     const filePath = saveScreenshotArtifact(PNG_B64, 'unit-test-shot')
 
-    expect(filePath).toContain(path.join('.agent_tmp', 'computer_use'))
+    expect(filePath).toContain(path.join('.agent_tmp', '.computer-use-tmp'))
     expect(filePath.endsWith('.png')).toBe(true)
     expect(existsSync(filePath)).toBe(true)
 
@@ -27,12 +27,22 @@ describe('computer-use screenshot artifacts', () => {
     expect(written.equals(Buffer.from(PNG_B64, 'base64'))).toBe(true)
   })
 
-  it('sanitizes a caller-supplied name and forces .png', () => {
+  it('sanitizes a caller-supplied name and keeps the image extension', () => {
     // Path traversal and shell metacharacters must not reach the filesystem.
     const filePath = saveScreenshotArtifact(PNG_B64, '../../evil name?.png')
 
     expect(path.basename(filePath)).toBe('evil_name_.png')
     expect(filePath).not.toContain('..')
+    expect(existsSync(filePath)).toBe(true)
+  })
+
+  it('names a JPEG capture .jpg instead of a wrong .png', () => {
+    // 1x1 JPEG — the Windows bridge encodes JPEG, not PNG.
+    const jpeg =
+      '/9j/4AAQSkZJRgABAQEAYABgAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/wAALCAABAAEBAREA/8QAFAABAAAAAAAAAAAAAAAAAAAACf/EABQQAQAAAAAAAAAAAAAAAAAAAAD/2gAIAQEAAD8AKp//2Q=='
+    const filePath = saveScreenshotArtifact(jpeg, 'jpeg-shot')
+
+    expect(path.basename(filePath)).toBe('jpeg-shot.jpg')
     expect(existsSync(filePath)).toBe(true)
   })
 

@@ -345,7 +345,14 @@ async function getAccessibilityText(): Promise<string | undefined> {
     })) as BridgeUiaNode[] | null
     if (!raw || !Array.isArray(raw)) return undefined
     const nodes = bridgeToAccessibilityNodes(raw)
-    const text = formatForModel(nodes)
+    // The snapshot reports physical screen coords. Click coordinates are
+    // relative to the bound window's top-left (its screenshot space), so
+    // rebase before the model sees them — otherwise a click at a printed
+    // element position lands off by the window origin.
+    const rect = await call<{ x: number; y: number } | null>('get_window_rect', {
+      hwnd,
+    })
+    const text = formatForModel(nodes, rect ? { x: rect.x, y: rect.y } : null)
     lastAccessibilityFetch = now
     lastAccessibilityText = text
     return text
@@ -1340,8 +1347,17 @@ if ($wt -and (Test-Path -LiteralPath $wt)) {
           fallback()
         }
 
+        // Move the overlay pointer to the target and let it become visible
+        // BEFORE the press. Writing position + click in one go makes the
+        // cursor appear already clicking, with no visible travel.
+        const approach = async () => {
+          setVirtualCursor(sx, sy)
+          await sleep(120)
+        }
+
         switch (opts.action) {
           case 'click':
+            await approach()
             setVirtualCursor(sx, sy, true)
             await send(
               'send_click',
@@ -1350,6 +1366,7 @@ if ($wt -and (Test-Path -LiteralPath $wt)) {
             )
             break
           case 'double_click':
+            await approach()
             setVirtualCursor(sx, sy, true)
             await send(
               'send_multi_click',
@@ -1358,6 +1375,7 @@ if ($wt -and (Test-Path -LiteralPath $wt)) {
             )
             break
           case 'right_click':
+            await approach()
             setVirtualCursor(sx, sy, true)
             await send(
               'send_click',
@@ -1380,6 +1398,8 @@ if ($wt -and (Test-Path -LiteralPath $wt)) {
               opts.startY !== undefined ? Math.round(opts.startY) : sy
             const x0 = sx0 - nc.dx - target.dx
             const y0 = sy0 - nc.dy - target.dy
+            setVirtualCursor(sx0, sy0)
+            await sleep(120)
             setVirtualCursor(sx0, sy0, true)
             await send(
               'send_mouse_down',
@@ -1402,6 +1422,7 @@ if ($wt -and (Test-Path -LiteralPath $wt)) {
             break
           }
           case 'down':
+            await approach()
             setVirtualCursor(sx, sy, true)
             await send(
               'send_mouse_down',

@@ -515,6 +515,19 @@ async function requireBoundWindowGrant(
     )
   }
 
+  // No executable identity: the bound HWND is gone, hidden, or owned by a
+  // process we cannot describe. Say that instead of claiming the app is not
+  // allowed — the two need different fixes.
+  if (!status.exePath) {
+    return errorResult(
+      `The bound window (hwnd=${status.hwnd}` +
+        (status.title ? `, "${status.title}"` : '') +
+        ') can no longer be identified — it may have been closed or hidden. ' +
+        "Bind to a window again with bind_window(action='bind').",
+      'state_conflict',
+    )
+  }
+
   const grant = matchBoundWindowToGrant(status, overrides.allowedApps)
   if (!grant) {
     return errorResult(
