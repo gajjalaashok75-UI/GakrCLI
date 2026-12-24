@@ -1,12 +1,15 @@
 /**
  * Virtual Cursor — visible overlay cursor for the bound window.
  *
- * Follows the reference implementations (freefall drop pointer + DeskDive
- * pointer/caret/click-ring, glass-glow palette):
+ * Rendered in the Cyber Blade design language: cyan->blue gradient
+ * arrow over a dark blue core, soft cyan glow halo and offset shadow.
+ * The window is WPF AllowsTransparency, so per-pixel alpha composites
+ * correctly (the previous WinForms + UpdateLayeredWindow pipeline kept
+ * falling back to an opaque black surface on 64-bit PowerShell).
  * - Pointer shape snaps to each target (no easing delay)
  * - Text style (I-beam caret) while typing into the bound window
  * - Click ring flashes on click actions
- * - Is click-through (WS_EX_TRANSPARENT) — doesn't intercept real mouse
+ * - Click-through (WS_EX_TRANSPARENT) — doesn't intercept real mouse
  * - Tracks the bound window position via the window rect
  * - Disappears when the window is unbound
  */
@@ -15,7 +18,7 @@ import { bunSpawn } from '../bunCompat.js'
 
 import * as fs from 'fs'
 import * as path from 'path'
-import { validateHwnd, getTmpDir } from './shared.js'
+import { validateHwnd, getTmpDir, runPs } from './shared.js'
 
 export type VirtualCursorStyle = 'pointer' | 'text'
 
@@ -29,11 +32,14 @@ let virtualY = 0
 let virtualStyle: VirtualCursorStyle = 'pointer'
 let posSeq = 0
 
-function buildCursorScript(hwnd: string, stopFile: string): string {
+function buildCursorScript(
+  hwnd: string,
+  stopFile: string,
+  ownerPid: number,
+): string {
   const stopFileEscaped = stopFile.replace(/\\/g, '\\\\')
   return `
-Add-Type -AssemblyName System.Windows.Forms
-Add-Type -AssemblyName System.Drawing
+Add-Type -AssemblyName PresentationFramework, PresentationCore, WindowsBase, System.Drawing, System.Windows.Forms
 Add-Type @'
 using System;
 using System.Runtime.InteropServices;
@@ -42,14 +48,28 @@ public class VCursor {
     [DllImport("user32.dll")]
     public static extern bool IsWindow(IntPtr hWnd);
 
-    [DllImport("user32.dll", SetLastError = true)]
-    public static extern int SetWindowLong(IntPtr hWnd, int nIndex, int dwNewLong);
+    [DllImport("user32.dll", SetLastError = true, EntryPoint = "GetWindowLongPtrW")]
+    public static extern IntPtr GetWindowLongPtr(IntPtr hWnd, int nIndex);
 
-    [DllImport("user32.dll", SetLastError = true)]
-    public static extern int GetWindowLong(IntPtr hWnd, int nIndex);
+    [DllImport("user32.dll", SetLastError = true, EntryPoint = "SetWindowLongPtrW")]
+    public static extern IntPtr SetWindowLongPtr(IntPtr hWnd, int nIndex, IntPtr dwNewLong);
 
     [DllImport("user32.dll")]
     public static extern bool GetWindowRect(IntPtr h, out RECT r);
+
+    [DllImport("kernel32.dll")]
+    public static extern IntPtr OpenProcess(int access, bool inherit, int pid);
+
+    [DllImport("kernel32.dll")]
+    public static extern bool CloseHandle(IntPtr h);
+
+    public static bool IsOwnerAlive(int pid) {
+        IntPtr h = IntPtr.Zero;
+        try {
+            h = OpenProcess(0x0400, false, pid); // PROCESS_QUERY_INFORMATION
+            return h != IntPtr.Zero;
+        } finally { CloseHandle(h); }
+    }
 
     [StructLayout(LayoutKind.Sequential)]
     public struct RECT { public int L, T, R, B; }
@@ -60,10 +80,10 @@ public class VCursor {
     public const int WS_EX_TOOLWINDOW = 0x80;
     public const int WS_EX_NOACTIVATE = 0x08000000;
 
-    public static void MakeOverlay(IntPtr h) {
-        int ex = GetWindowLong(h, GWL_EXSTYLE);
-        ex |= WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE;
-        SetWindowLong(h, GWL_EXSTYLE, ex);
+    public static void MakeClickThrough(IntPtr h) {
+        long ex = GetWindowLongPtr(h, GWL_EXSTYLE).ToInt64();
+        ex |= WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE;
+        SetWindowLongPtr(h, GWL_EXSTYLE, (IntPtr)ex);
     }
 }
 '@
@@ -71,71 +91,148 @@ public class VCursor {
 $targetHwnd = [IntPtr]::new([long]${hwnd})
 $stopFile = '${stopFileEscaped}'
 $posFile = $stopFile + '.pos'
+$ownerPid = ${ownerPid}
 
-# Canvas 48x48, hotspot (cursor point) at (15,15)
+# Watchdog: if the host process dies, this overlay would otherwise linger
+# on screen forever as a frozen ghost cursor (the "several cursors" bug).
+# Checked every 125th tick (~2s).
+$script:tickCount = 0
+
+# Neon "quantum dot" palette on a 48x48 canvas: slightly smaller than the
+# old 64px Cyber Blade cursor and recolored lime->teal per the UI refresh.
 $canvas = 48
-$hot = 15
 
-$canopy  = [System.Drawing.Color]::FromArgb(255, 98, 51)    # #FF6233 freefall pointer
-$glass   = [System.Drawing.Color]::FromArgb(125, 211, 252)  # #7DD3FC DeskDive glass glow
-$coal    = [System.Drawing.Color]::FromArgb(32, 34, 38)     # #202226 DeskDive outline
-$magenta = [System.Drawing.Color]::Magenta
+$shadowC = [System.Drawing.Color]::FromArgb(56, 0, 0, 0)        # 0.22 black shadow
+$glowA   = [System.Drawing.Color]::FromArgb(46, 25, 240, 255)   # 0.18 cyan halo (#19F0FF)
+$glowB   = [System.Drawing.Color]::FromArgb(77, 25, 240, 255)   # 0.30 cyan glow (#19F0FF)
+$coreC   = [System.Drawing.Color]::FromArgb(255, 2, 11, 31)     # dark blue core (#020B1F)
+$ringC   = [System.Drawing.Color]::FromArgb(255, 25, 240, 255) # ring cyan (#19F0FF)
 
-$cursor = New-Object System.Windows.Forms.Form
-$cursor.FormBorderStyle = [System.Windows.Forms.FormBorderStyle]::None
-$cursor.ShowInTaskbar = $false
-$cursor.TopMost = $true
-$cursor.StartPosition = [System.Windows.Forms.FormStartPosition]::Manual
-$cursor.Size = New-Object System.Drawing.Size($canvas, $canvas)
-$cursor.Location = New-Object System.Drawing.Point(-32000, -32000)
-$cursor.BackColor = $magenta
-$cursor.TransparencyKey = $magenta
+$window = New-Object System.Windows.Window
+$window.AllowsTransparency = $true
+$window.WindowStyle = [System.Windows.WindowStyle]::None
+$window.Background = [System.Windows.Media.Brushes]::Transparent
+$window.ShowInTaskbar = $false
+$window.Topmost = $true
+$window.ShowActivated = $false
+$window.Width = $canvas
+$window.Height = $canvas
+$window.Left = -32000
+$window.Top = -32000
 
-$bmp = New-Object System.Drawing.Bitmap($canvas, $canvas)
-$g = [System.Drawing.Graphics]::FromImage($bmp)
+# Per-pixel-alpha frame drawn on a WriteableBitmap (Pbgra32) inside an Image.
+$bmpSrc = New-Object System.Windows.Media.Imaging.WriteableBitmap(
+    $canvas, $canvas, 96, 96, [System.Windows.Media.PixelFormats]::Pbgra32, $null)
+$image = New-Object System.Windows.Controls.Image
+$image.Source = $bmpSrc
+$window.Content = $image
+
+$gContext = New-Object System.Drawing.Bitmap($canvas, $canvas, [System.Drawing.Imaging.PixelFormat]::Format32bppPArgb)
+$g = [System.Drawing.Graphics]::FromImage($gContext)
 $g.SmoothingMode = [System.Drawing.Drawing2D.SmoothingMode]::AntiAlias
+$g.CompositingQuality = [System.Drawing.Drawing2D.CompositingQuality]::HighQuality
 
-# Freefall drop pointer: tip at hotspot, circle r=9 centred (28,28)
+# Arrow: tip/hotspot at (8,8) on the 48-grid
 $pointer = New-Object System.Drawing.Drawing2D.GraphicsPath
-$pointer.AddLine(15.0, 15.0, 30.43, 19.34)
-$pointer.AddArc(19.0, 19.0, 18.0, 18.0, -74.3, 238.6)
-$pointer.AddLine(19.34, 30.43, 15.0, 15.0)
-$pointer.CloseFigure()
+$pointer.AddPolygon(@(
+    (New-Object System.Drawing.PointF(8, 8)),
+    (New-Object System.Drawing.PointF(39, 17)),
+    (New-Object System.Drawing.PointF(27, 21)),
+    (New-Object System.Drawing.PointF(33, 28)),
+    (New-Object System.Drawing.PointF(24, 26)),
+    (New-Object System.Drawing.PointF(17, 39)),
+    (New-Object System.Drawing.PointF(15, 21))
+))
 
-$canopyBrush = New-Object System.Drawing.SolidBrush($canopy)
-$coalPen  = New-Object System.Drawing.Pen($coal, 1.6)
-$glassPen = New-Object System.Drawing.Pen($glass, 1.4)
+# I-beam: hotspot at (24,8) on the 48-grid
+$ibeam = New-Object System.Drawing.Drawing2D.GraphicsPath
+$ibeam.AddLine(17, 8, 24, 14)
+$ibeam.AddLine(24, 14, 24, 34)
+$ibeam.AddLine(24, 34, 17, 40)
+$ibeam.StartFigure()
+$ibeam.AddLine(31, 8, 24, 14)
+$ibeam.StartFigure()
+$ibeam.AddLine(24, 34, 31, 40)
+$ibeam.StartFigure()
+$ibeam.AddLine(20, 24, 28, 24)
+
+# Click ring: r=5 around hotspot
+$ring = New-Object System.Drawing.Drawing2D.GraphicsPath
+$ring.AddEllipse(3, 3, 10, 10)
+
+$shadowPen = New-Object System.Drawing.Pen($shadowC, 4.0)
+$shadowPen2 = New-Object System.Drawing.Pen($shadowC, 6.0)
+$glowAPen = New-Object System.Drawing.Pen($glowA, 8.5)
+$glowAPen2 = New-Object System.Drawing.Pen($glowA, 10.5)
+$glowBPen = New-Object System.Drawing.Pen($glowB, 6.0)
+$glowBPen2 = New-Object System.Drawing.Pen($glowB, 8.0)
+$corePen = New-Object System.Drawing.Pen($coreC, 4.0)
+$corePen2 = New-Object System.Drawing.Pen($coreC, 6.0)
+$ringPen = New-Object System.Drawing.Pen($ringC, 2.0)
+
+# Gradient fill: lime -> teal
+$gradBrush = New-Object System.Drawing.Drawing2D.LinearGradientBrush(
+    (New-Object System.Drawing.PointF(8, 8)),
+    (New-Object System.Drawing.PointF(42, 42)),
+    [System.Drawing.Color]::FromArgb(255, 25, 240, 255),
+    [System.Drawing.Color]::FromArgb(255, 21, 87, 255))
+$gradBrush.WrapMode = [System.Drawing.Drawing2D.WrapMode]::TileFlipXY
+
+function Draw-Layered-Fill {
+    param($path)
+    $g.DrawPath($shadowPen, $path)
+    $g.DrawPath($glowAPen, $path)
+    $g.DrawPath($glowBPen, $path)
+    $g.DrawPath($corePen, $path)
+    $g.FillPath($gradBrush, $path)
+}
+
+function Draw-Layered-Stroke {
+    param($path, $sPen, $aPen, $bPen, $cPen)
+    $g.DrawPath($sPen, $path)
+    $g.DrawPath($aPen, $path)
+    $g.DrawPath($bPen, $path)
+    $g.DrawPath($cPen, $path)
+}
 
 $script:style = 'pointer'
 $script:clickFrames = 0
+$rect = New-Object System.Drawing.Rectangle(0, 0, $canvas, $canvas)
 
-# One shape per frame, one stroke each. Drawing the pointer three times
-# (fill + dark outline + white outline) and the click ring twice made a
-# single cursor look like several overlapping copies.
+# Blit the GDI+ frame into the WPF WriteableBitmap and move the window.
+function Push-Frame {
+    param([int]$x, [int]$y)
+    $data = $gContext.LockBits($rect, [System.Drawing.Imaging.ImageLockMode]::ReadOnly, [System.Drawing.Imaging.PixelFormat]::Format32bppPArgb)
+    $rowBytes = $canvas * 4
+    $full = New-Object byte[] ($rowBytes * $canvas)
+    for ($yy = 0; $yy -lt $canvas; $yy++) {
+        [System.Runtime.InteropServices.Marshal]::Copy([IntPtr]::Add($data.Scan0, $yy * $data.Stride), $full, $yy * $rowBytes, $rowBytes)
+    }
+    $gContext.UnlockBits($data)
+    $pixRect = New-Object System.Windows.Int32Rect(0, 0, $canvas, $canvas)
+    $bmpSrc.WritePixels($pixRect, $full, $rowBytes, 0)
+    $window.Left = $x
+    $window.Top = $y
+}
+
 function Draw-Frame {
-    $g.Clear($magenta)
+    $g.Clear([System.Drawing.Color]::Transparent)
     if ($script:style -eq 'text') {
-        # I-beam caret at hotspot
-        $g.DrawLine($glassPen, $hot, 5, $hot, 25)
-        $g.DrawLine($glassPen, 10, 5, 20, 5)
-        $g.DrawLine($glassPen, 10, 25, 20, 25)
+        Draw-Layered-Stroke $ibeam $shadowPen2 $glowAPen2 $glowBPen2 $corePen2
     } else {
-        $g.FillPath($canopyBrush, $pointer)
-        $g.DrawPath($coalPen, $pointer)
+        Draw-Layered-Fill $pointer
     }
     if ($script:clickFrames -gt 0) {
-        $t = 1.0 - ($script:clickFrames / 10.0)
-        $r = 4.0 + 14.0 * $t
-        $g.DrawEllipse($glassPen, $hot - $r, $hot - $r, 2 * $r, 2 * $r)
+        Draw-Layered-Stroke $ring $shadowPen2 $glowAPen2 $glowBPen2 $ringPen
     }
-    $cursor.BackgroundImage = $bmp
-    $cursor.Refresh()
 }
 
 Draw-Frame
-$cursor.BackgroundImage = $bmp
-$cursor.Show()
-[VCursor]::MakeOverlay($cursor.Handle)
+# Force handle creation, then make the window click-through.
+$window.Show()
+$helper = New-Object System.Windows.Interop.WindowInteropHelper($window)
+[VCursor]::MakeClickThrough($helper.Handle)
+Push-Frame -32000 -32000
 
 $script:lastData = ''
 $script:curX = -32000.0
@@ -146,20 +243,28 @@ $script:hasTarget = $false
 $script:winX = [int]::MinValue
 $script:winY = [int]::MinValue
 
-$timer = New-Object System.Windows.Forms.Timer
-$timer.Interval = 16  # ~60fps
+$timer = New-Object System.Windows.Threading.DispatcherTimer
+$timer.Interval = [TimeSpan]::FromMilliseconds(16)  # ~60fps
 
 $timer.Add_Tick({
+    $script:tickCount++
+    if ($script:tickCount % 125 -eq 0 -and -not [VCursor]::IsOwnerAlive($ownerPid)) {
+        $timer.Stop(); $window.Close()
+        try { Remove-Item $stopFile -ErrorAction SilentlyContinue } catch {}
+        try { Remove-Item $posFile -ErrorAction SilentlyContinue } catch {}
+        [System.Windows.Threading.Dispatcher]::CurrentDispatcher.InvokeShutdown()
+        return
+    }
     if (-not [VCursor]::IsWindow($targetHwnd)) {
-        $timer.Stop(); $cursor.Close()
-        [System.Windows.Forms.Application]::ExitThread()
+        $timer.Stop(); $window.Close()
+        [System.Windows.Threading.Dispatcher]::CurrentDispatcher.InvokeShutdown()
         return
     }
     if (Test-Path $stopFile) {
-        $timer.Stop(); $cursor.Close()
+        $timer.Stop(); $window.Close()
         try { Remove-Item $stopFile -ErrorAction SilentlyContinue } catch {}
         try { Remove-Item $posFile -ErrorAction SilentlyContinue } catch {}
-        [System.Windows.Forms.Application]::ExitThread()
+        [System.Windows.Threading.Dispatcher]::CurrentDispatcher.InvokeShutdown()
         return
     }
 
@@ -217,24 +322,48 @@ $timer.Add_Tick({
     if ($script:hasTarget) {
         $wr = New-Object VCursor+RECT
         [VCursor]::GetWindowRect($targetHwnd, [ref]$wr) | Out-Null
-        $screenX = $wr.L + [int][Math]::Round($script:curX) - $hot
-        $screenY = $wr.T + [int][Math]::Round($script:curY) - $hot
-        if ($screenX -ne $script:winX -or $screenY -ne $script:winY) {
-            $script:winX = $screenX
-            $script:winY = $screenY
-            # Move through WinForms instead of SetWindowPos: a raw move of a
-            # transparency-keyed layered form leaves the previous copy on
-            # screen, so the cursor appeared several times at once.
-            $cursor.Location = New-Object System.Drawing.Point($screenX, $screenY)
-            $cursor.Refresh()
+        # Hotspot: arrow tip (8,8) / I-beam top (24,8) on the 48 canvas
+        if ($script:style -eq 'text') {
+            $hotX = 24
+        } else {
+            $hotX = 8
         }
+        $screenX = $wr.L + [int][Math]::Round($script:curX) - $hotX
+        $screenY = $wr.T + [int][Math]::Round($script:curY) - 8
+        Push-Frame $screenX $screenY
     }
-    $cursor.Visible = $true
 })
 
+Draw-Frame
 $timer.Start()
-[System.Windows.Forms.Application]::Run()
+[System.Windows.Threading.Dispatcher]::Run()
 `
+}
+
+/**
+ * Kill leftover cursor overlay processes from previous sessions. Their host
+ * may have died without cleanup, leaving frozen ghost cursors on screen.
+ * Run before every spawn so at most one cursor is ever visible. Also
+ * removes the stale script/stop/pos files those sessions left in TEMP.
+ */
+function sweepStaleCursorProcesses(): void {
+  try {
+    runPs(
+      `Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" | ` +
+        `Where-Object { $_.CommandLine -match 'cu_vcursor_' -and $_.ProcessId -ne $PID } | ` +
+        `ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }`,
+    )
+  } catch {}
+  try {
+    const tmpDir = getTmpDir()
+    for (const f of fs.readdirSync(tmpDir)) {
+      if (f.startsWith('cu_vcursor_')) {
+        try {
+          fs.unlinkSync(path.join(tmpDir, f))
+        } catch {}
+      }
+    }
+  } catch {}
 }
 
 /**
@@ -243,107 +372,84 @@ $timer.Start()
 export function showVirtualCursor(hwnd: string): boolean {
   hwnd = validateHwnd(hwnd)
   hideVirtualCursor()
-  virtualX = 0
-  virtualY = 0
-  virtualStyle = 'pointer'
-  try {
-    const tmpDir = getTmpDir()
-    const ts = Date.now()
-    const stopFile = path.join(tmpDir, `cu_vcursor_stop_${ts}`)
-    const scriptFile = path.join(tmpDir, `cu_vcursor_${ts}.ps1`)
-    const script = buildCursorScript(hwnd, stopFile)
-    fs.writeFileSync(scriptFile, script, 'utf-8')
+  sweepStaleCursorProcesses()
 
-    cursorProc = bunSpawn(
-      [
-        'powershell',
-        '-NoProfile',
-        '-ExecutionPolicy',
-        'Bypass',
-        '-File',
-        scriptFile,
-      ],
-      { stdout: 'ignore', stderr: 'ignore' },
-    )
-    cursorStopFile = stopFile
-    cursorScriptFile = scriptFile
-    return true
-  } catch {
-    return false
+  const tmpDir = getTmpDir()
+  const ts = Date.now()
+  const stopFile = path.join(tmpDir, `cu_vcursor_stop_${ts}`)
+  const scriptFile = path.join(tmpDir, `cu_vcursor_${ts}.ps1`)
+  const script = buildCursorScript(hwnd, stopFile, process.pid)
+  fs.writeFileSync(scriptFile, script, 'utf-8')
+
+  cursorProc = bunSpawn(
+    [
+      'powershell',
+      '-NoProfile',
+      '-ExecutionPolicy',
+      'Bypass',
+      '-sta',
+      '-File',
+      scriptFile,
+    ],
+    { stdout: 'ignore', stderr: 'ignore' },
+  )
+  cursorStopFile = stopFile
+  cursorScriptFile = scriptFile
+
+  return cursorProc.pid > 0
+}
+
+export function hideVirtualCursor(): void {
+  if (cursorStopFile) {
+    try {
+      fs.writeFileSync(cursorStopFile, 'stop', 'utf-8')
+    } catch {}
+  }
+  if (cursorProc) {
+    try {
+      cursorProc.kill()
+    } catch {}
+  }
+  cursorProc = null
+  cursorStopFile = null
+  if (cursorScriptFile) {
+    try {
+      fs.unlinkSync(cursorScriptFile)
+    } catch {}
+    cursorScriptFile = null
   }
 }
 
 function writePosition(isClick: boolean): void {
   if (!cursorStopFile) return
   const posFile = cursorStopFile + '.pos'
+  posSeq++
   try {
-    posSeq++
-    const ev = isClick ? 'click' : ''
-    const data = `${posSeq},${virtualX},${virtualY},${ev},${virtualStyle}`
-    fs.writeFileSync(posFile, data, 'utf-8')
+    fs.writeFileSync(
+      posFile,
+      `${posSeq},${virtualX},${virtualY},${isClick ? 'click' : 'move'},${virtualStyle}`,
+      'utf-8',
+    )
   } catch {}
 }
 
-/**
- * Move the virtual cursor to client-area coordinates.
- */
 export function moveVirtualCursor(
   x: number,
   y: number,
   isClick: boolean = false,
-  style: VirtualCursorStyle = 'pointer',
+  style?: VirtualCursorStyle,
 ): void {
-  // Track the position even before the overlay finishes starting so
-  // cursor_position and mouse-down reflect it immediately.
   virtualX = Math.round(x)
   virtualY = Math.round(y)
-  virtualStyle = style
-  writePosition(isClick)
+  if (style) virtualStyle = style
+  writePosition(isClick === true)
 }
 
-/**
- * Change the cursor style without moving it (e.g. I-beam while typing).
- */
 export function setVirtualCursorStyle(style: VirtualCursorStyle): void {
-  if (style === virtualStyle) return
   virtualStyle = style
   writePosition(false)
 }
 
-/**
- * Last virtual-cursor position in bound-window screenshot coordinates.
- */
 export function getVirtualCursorPosition(): { x: number; y: number } {
   return { x: virtualX, y: virtualY }
-}
-
-/**
- * Hide and destroy the virtual cursor.
- */
-export function hideVirtualCursor(): void {
-  if (cursorStopFile) {
-    try {
-      fs.writeFileSync(cursorStopFile, 'STOP', 'utf-8')
-    } catch {}
-    // Kill immediately so a re-bind doesn't leave a ghost overlay.
-    try {
-      cursorProc?.kill()
-    } catch {}
-    try {
-      if (cursorScriptFile) fs.unlinkSync(cursorScriptFile)
-    } catch {}
-    try {
-      if (cursorStopFile) fs.unlinkSync(cursorStopFile)
-    } catch {}
-  }
-  cursorProc = null
-  cursorStopFile = null
-  cursorScriptFile = null
-}
-
-/**
- * Check if virtual cursor is active.
- */
-export function isVirtualCursorActive(): boolean {
-  return cursorProc !== null
 }
