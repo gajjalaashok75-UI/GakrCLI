@@ -428,7 +428,7 @@ export function buildComputerUseTools(
               'All operations target the bound HWND directly — NO global shortcuts (Win+Down, Alt+F4, etc.). ' +
               'The window must have been opened via open_application first. ' +
               'Actions: minimize (hide to taskbar), maximize (fill screen), restore (undo min/max), ' +
-              'close (graceful WM_CLOSE), focus (bring to front), move_offscreen (move to -32000,-32000 for background operation). ' +
+              'close (graceful WM_CLOSE), focus (bring to front). ' +
               'Use move_resize to reposition or resize the window to specific coordinates.',
             inputSchema: {
               type: 'object' as const,
@@ -441,7 +441,6 @@ export function buildComputerUseTools(
                     'restore',
                     'close',
                     'focus',
-                    'move_offscreen',
                     'move_resize',
                     'get_rect',
                   ],
@@ -451,7 +450,6 @@ export function buildComputerUseTools(
                     'restore: ShowWindow(SW_RESTORE) — undo minimize or maximize. ' +
                     'close: SendMessage(WM_CLOSE) — graceful close. ' +
                     'focus: SetForegroundWindow + BringWindowToTop. ' +
-                    'move_offscreen: SetWindowPos(-32000,-32000) — keeps window usable by SendMessage/PrintWindow but invisible. ' +
                     'move_resize: SetWindowPos to specific x,y,width,height. ' +
                     'get_rect: GetWindowRect — returns current position and size.',
                 },

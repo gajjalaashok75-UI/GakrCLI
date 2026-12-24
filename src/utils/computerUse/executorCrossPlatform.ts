@@ -555,7 +555,7 @@ export function createCrossPlatformExecutor(opts: {
       // key state that TranslateAccelerator consults, so ctrl+t /
       // ctrl+shift+tab etc. were silently treated as the plain key. The
       // bridge briefly foregrounds the bound window, injects the chord, and
-      // restores the user's foreground. Works on-screen and off-screen alike.
+      // restores the user's foreground.
       // Failure or an old bridge asset falls through to the legacy
       // PostMessage path.
       if (process.platform === 'win32' && isBound() && parts.length > 1) {
@@ -1479,7 +1479,7 @@ if ($wt -and (Test-Path -LiteralPath $wt)) {
           require('./platforms/win32.js') as typeof import('./platforms/win32.js')
         const hwnd = getBoundHwnd()
         if (!hwnd) return false
-        // Focus: restore if minimized/offscreen, bring to foreground. A
+        // Focus: restore if minimized, bring to foreground. A
         // refused SetForegroundWindow must not read as success.
         if (platform.windowManagement) {
           const focused = platform.windowManagement.manageWindow('focus')

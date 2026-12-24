@@ -260,7 +260,7 @@ if ($prev -ne [IntPtr]::Zero -and $prev -ne $target) {
   // 3. Operator-only bind-time diagnostic dump. Read-only on the bridge
   //    side (no SetForegroundWindow/ShowWindow calls). Logs a single line
   //    to stderr with hwnd/pid/title/visible/iconic/cloaked/rect so a
-  //    failure mode like a cloaked or offscreen window is observable in
+  //    failure mode like a cloaked or hidden window is observable in
   //    the GakrCLI log without the model seeing the data.
   logBoundWindowState(hwnd)
 }
@@ -1239,7 +1239,7 @@ $apps | Select-Object -Unique | Select-Object -First 300
       return
     }
 
-    // Text/Browser/Generic → exe launch + HWND bind (offscreen)
+    // Text/Browser/Generic → exe launch + HWND bind (visible window)
     // If name is a UWP PackageFamilyName (e.g. Microsoft.WindowsNotepad_8wekyb3d8bbwe),
     // extract the app name and try as exe. This avoids launching through UWP shell.
     let launchName = name
@@ -1434,20 +1434,8 @@ for ($i = 0; $i -lt 50; $i++) {
     }
 }
 if ($hwnd -eq 0) { Write-Host "HWND_NOT_FOUND|$pidHint"; exit }
-# Move offscreen instead of minimizing — keeps window restored so
-# PrintWindow and SendMessage work without needing restore/re-minimize.
-# User cannot see the window at -32000,-32000.
-Add-Type @'
-using System;
-using System.Runtime.InteropServices;
-public class CuPos {
-    [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr h, IntPtr a, int x, int y, int w, int h2, uint f);
-    public const uint SWP_NOSIZE = 0x0001;
-    public const uint SWP_NOZORDER = 0x0004;
-    public const uint SWP_NOACTIVATE = 0x0010;
-}
-'@
-[CuPos]::SetWindowPos([IntPtr]::new([long]$hwnd), [IntPtr]::Zero, -32000, -32000, 0, 0, [CuPos]::SWP_NOSIZE -bor [CuPos]::SWP_NOZORDER -bor [CuPos]::SWP_NOACTIVATE) | Out-Null
+# Leave the window where Windows put it: it stays visible on screen and is
+# usable by PrintWindow and SendMessage.
 Write-Host "$hwnd|$([CuLaunch]::GetPidForHwnd($hwnd))"
 
 `)
@@ -1650,13 +1638,6 @@ if ([CuWinMgmt]::IsIconic($h)) {
 [CuWinMgmt]::SetForegroundWindow($h) | Out-Null
 [CuWinMgmt]::BringWindowToTop($h) | Out-Null
 `)
-        return true
-      }
-      case 'move_offscreen': {
-        // Move to -32000,-32000 — keeps window in restored state for SendMessage/PrintWindow
-        ps(
-          `${WINDOW_MGMT_TYPES}; [CuWinMgmt]::SetWindowPos([IntPtr]::new([long]${hwnd}), [IntPtr]::Zero, -32000, -32000, 0, 0, [CuWinMgmt]::SWP_NOSIZE -bor [CuWinMgmt]::SWP_NOZORDER -bor [CuWinMgmt]::SWP_NOACTIVATE)`,
-        )
         return true
       }
       case 'get_rect': {

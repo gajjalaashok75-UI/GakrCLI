@@ -14,7 +14,7 @@
  * 3. Unbound win32 key/keys/typeText have global fallbacks (they used to
  *    throw "requires a bound window").
  * 4. screenshot_window forces a repaint before PrintWindow (stale GDI
- *    surface on offscreen-parked windows).
+ *    surface on a just-restored window).
  * 5. get_current_state tab selection runs an exact pass first and elects
  *    at most one containment winner (multi-selected:true quirk).
  */

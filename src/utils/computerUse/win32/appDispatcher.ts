@@ -4,8 +4,8 @@
  * Routes operations to the appropriate controller based on file type:
  * - .xlsx/.xls/.csv → Excel COM (headless, no window)
  * - .docx/.doc      → Word COM (headless, no window)
- * - .txt/.log/.md   → notepad + SendMessage + HWND bind (offscreen)
- * - Others          → generic exe + HWND bind (offscreen)
+ * - .txt/.log/.md   → notepad + SendMessage + HWND bind (visible window)
+ * - Others          → generic exe + HWND bind (visible window)
  */
 
 import { extname } from 'path'
@@ -74,7 +74,7 @@ export interface OpenResult {
  * Open a file or app with the appropriate controller.
  *
  * - Excel/Word: COM automation (no window, no HWND needed)
- * - Text/Browser/Generic: exe launch + offscreen HWND bind
+ * - Text/Browser/Generic: exe launch + HWND bind to the visible window
  *
  * Returns the app type and either HWND or file path for subsequent operations.
  */

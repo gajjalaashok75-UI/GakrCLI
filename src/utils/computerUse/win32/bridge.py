@@ -298,10 +298,10 @@ def screenshot_window(hwnd_str):
         w = rect.right - rect.left
         h = rect.bottom - rect.top
 
-    # Ask the window to repaint synchronously before capturing. An
-    # offscreen-parked window receives no OS-triggered repaints (nothing is
-    # visible, so nothing schedules a paint), and PrintWindow reads the last
-    # painted GDI surface — which can be a stale initial frame. RDW_UPDATENOW
+    # Ask the window to repaint synchronously before capturing. A window
+    # that was just restored has no paint scheduled yet, and PrintWindow
+    # reads the last painted GDI surface — which can be a stale initial
+    # frame. RDW_UPDATENOW
     # forces the WndProc to paint now; combined with PW_RENDERFULLCONTENT
     # (flag 2 below) even DWM-composited content comes through current.
     try:
@@ -423,34 +423,6 @@ def get_client_offset(hwnd_str):
     user32.ClientToScreen(hwnd, ctypes.byref(pt))
     return {'dx': pt.x - wr.left, 'dy': pt.y - wr.top}
 
-def _restore_if_offscreen(hwnd):
-    """Undo move_offscreen / off-monitor placement so the window is visible.
-
-    move_offscreen parks a window at (-32000, -32000). SetForegroundWindow
-    on a parked window does not bring it back on screen, so focus reported a
-    success the user could never see. Move it to the primary monitor's
-    top-left (keeping its size) before focusing.
-    """
-    rect = RECT()
-    if not user32.GetWindowRect(hwnd, ctypes.byref(rect)):
-        return
-    w = rect.right - rect.left
-    h = rect.bottom - rect.top
-    fully_offscreen = (
-        rect.left <= -10000 or rect.top <= -10000
-        or rect.right <= 0 or rect.bottom <= 0
-    )
-    if not fully_offscreen:
-        return
-    sx = user32.GetSystemMetrics(0)  # SM_CXSCREEN
-    sy = user32.GetSystemMetrics(1)  # SM_CYSCREEN
-    x = 100 if w < sx - 100 else 0
-    y = 100 if h < sy - 100 else 0
-    user32.SetWindowPos(hwnd, 0, x, y, 0, 0,
-                        SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE)
-    time.sleep(0.05)
-
-
 def move_resize_window(hwnd_str, x, y, width=None, height=None):
     """SetWindowPos in physical pixels (the bridge is per-monitor-v2 DPI
     aware, unlike the PowerShell window-management path it replaces)."""
@@ -463,7 +435,7 @@ def move_resize_window(hwnd_str, x, y, width=None, height=None):
                                     SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE))
 
 
-def _activate_window(hwnd, restore_offscreen=True):
+def _activate_window(hwnd):
     """Bring hwnd to the foreground reliably (AttachThreadInput + retries).
 
     Bare SetForegroundWindow is refused for background processes; attaching
@@ -476,8 +448,6 @@ def _activate_window(hwnd, restore_offscreen=True):
     if user32.IsIconic(hwnd):
         user32.ShowWindow(hwnd, SW_RESTORE)
         time.sleep(0.05)
-    elif restore_offscreen:
-        _restore_if_offscreen(hwnd)
     if int(user32.GetForegroundWindow() or 0) == hwnd:
         return True
     cur_tid = int(kernel32.GetCurrentThreadId())
@@ -543,13 +513,9 @@ def manage_window(hwnd_str, action):
         SendMessageW(hwnd, WM_CLOSE, 0, 0)
         return True
     elif action == 'focus':
-        # Restore an offscreen-parked window and bring it to the front. The
-        # success result reflects the real foreground window.
-        return _activate_window(hwnd, restore_offscreen=True)
-    elif action == 'move_offscreen':
-        user32.SetWindowPos(hwnd, 0, -32000, -32000, 0, 0,
-                           SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE)
-        return True
+        # Bring the window to the front. The success result reflects the real
+        # foreground window.
+        return _activate_window(hwnd)
     return False
 
 # ---------------------------------------------------------------------------
@@ -593,8 +559,8 @@ def send_multi_click(hwnd_str, x, y, button='left', count=1, modifiers=None):
     the target decides via GetDoubleClickTime, and synthesised pairs carry
     identical message timestamps. WM_*DBLCLK is what the WndProc actually
     switches on (word-select / line-select in editors), so double and
-    triple clicks must be sent explicitly. Works identically for onscreen
-    and offscreen-parked windows — everything is window-targeted.
+    triple clicks must be sent explicitly. Everything is window-targeted,
+    so the window does not need to be foreground.
     """
     if count <= 1:
         return send_click(hwnd_str, x, y, button, modifiers)
@@ -621,8 +587,7 @@ def send_key_chord(hwnd_str, keys):
     modifier chords (ctrl+t, ctrl+shift+tab, ...) are silently treated as
     the plain key. This path briefly brings the bound window to the
     foreground, injects the full chord via keybd_event (which updates that
-    state), then restores the user's previous foreground window. Works the
-    same for onscreen and offscreen-parked bound windows.
+    state), then restores the user's previous foreground window.
     """
     VK = {
         'ctrl': 0x11, 'control': 0x11, 'shift': 0x10, 'alt': 0x12, 'menu': 0x12,
@@ -664,12 +629,10 @@ def send_key_chord(hwnd_str, keys):
         return False
     prev_fg = user32.GetForegroundWindow()
     try:
-        # Do not restore an offscreen-parked window here: a chord must work
-        # while the bound window stays in the background. If activation
-        # fails, return False instead of injecting global keys into whatever
-        # window is actually foreground (the caller falls back to
-        # window-targeted PostMessage input).
-        if not _activate_window(hwnd, restore_offscreen=False):
+        # If activation fails, return False instead of injecting global keys
+        # into whatever window is actually foreground (the caller falls back
+        # to window-targeted PostMessage input).
+        if not _activate_window(hwnd):
             return False
         KEYEVENTF_KEYUP = 0x0002
         for m in mods:
@@ -1307,14 +1270,14 @@ def _nudge_suspended_uwp(hwnd, win):
     their UIA tree (descendants() -> 0). A brief SetForegroundWindow nudge
     resumes the process and the tree repopulates. Guarded so it can never
     steal focus from the user: only fires for windows that are visible and
-    onscreen — never for offscreen-parked (bound) windows.
+    on a monitor — never for a hidden or minimized window.
     """
     try:
         wr = get_window_rect(str(hwnd))
         if not wr:
             return False
         x, y, w, h = wr['x'], wr['y'], wr['width'], wr['height']
-        # Offscreen-parked (-32000) or fully out of any monitor: leave it.
+        # Off-monitor or zero-size: leave it.
         if x <= -30000 or y <= -30000 or w <= 0 or h <= 0:
             return False
         if user32.IsIconic(hwnd):
@@ -1488,13 +1451,9 @@ def accessibility_snapshot(hwnd_str, max_depth=10):
                     w = rect.right - rect.left
                     h = rect.bottom - rect.top
                     # Skip zero-size elements (minimized, hidden, never-rendered).
-                    # The previous < -10000 filter was also dropping legitimate
-                    # elements of the bound window because the bound window
-                    # itself is placed at (-32000, -32000), so every direct
-                    # child inherited an offscreen left. Filter only on size
-                    # here; per-node visibility is read via IsOffscreen below
-                    # and MARKED (never filtered) so the agent can scroll to
-                    # content that exists out of view.
+                    # Filter only on size here; per-node visibility is read via
+                    # IsOffscreen below and MARKED (never filtered) so the
+                    # agent can scroll to content that exists out of view.
                     if w <= 0 or h <= 0:
                         continue
                     if element_budget[0] <= 0:
@@ -2617,15 +2576,12 @@ def get_current_state(hwnd_str):
         except Exception:
             pass
         if 'rect' not in out:
-            # Offscreen-bound windows (parked at -32000) report a zero-size
-            # UIA rect; Win32 GetWindowRect still knows the real geometry.
+            # A minimized window reports a zero-size UIA rect; Win32
+            # GetWindowRect still knows the real geometry.
             wr = get_window_rect(hwnd_str)
             if wr:
                 out['rect'] = {'left': wr['x'], 'top': wr['y'],
                                'width': wr['width'], 'height': wr['height']}
-        if 'rect' in out and (out['rect'].get('left', 0) <= -30000
-                              or out['rect'].get('top', 0) <= -30000):
-            out['offscreen'] = True
 
         scan = _scan_elements(win)
         _parse_status_fields(scan)
@@ -2661,7 +2617,7 @@ def get_current_state(hwnd_str):
 
         # Logical focus (G-UIA-4): derived from selection state, never from
         # UIA.GetFocusedElement (which reports the user's foreground app and
-        # is wrong for a bound offscreen window).
+        # is wrong for a bound background window).
         focus = {}
         tabs = out.get('tabs')
         if tabs and tabs.get('selectedTabIndex') is not None:

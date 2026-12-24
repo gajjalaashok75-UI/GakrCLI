@@ -3792,7 +3792,6 @@ async function handleWindowManagement(
     'restore',
     'close',
     'focus',
-    'move_offscreen',
     'move_resize',
     'get_rect',
   ])
@@ -3855,7 +3854,7 @@ async function handleWindowManagement(
     )
   }
 
-  // All other actions: minimize, maximize, restore, close, focus, move_offscreen
+  // All other actions: minimize, maximize, restore, close, focus
   const ok = await adapter.executor.manageWindow(action)
   if (!ok) {
     return errorResult(
@@ -3873,8 +3872,6 @@ async function handleWindowManagement(
     close:
       'Window closed (SendMessage WM_CLOSE). The window binding has been released.',
     focus: 'Window brought to front (SetForegroundWindow).',
-    move_offscreen:
-      'Window moved offscreen (-32000,-32000). Still usable via SendMessage/PrintWindow.',
   }
 
   return okText(descriptions[action] ?? `Action "${action}" completed.`)
@@ -4496,7 +4493,7 @@ function boundWindowActionKind(
       // Equivalent to arbitrary command execution — needs a full-tier grant.
       return 'keyboard'
     case 'window_management':
-      // Not input injection, but close/move_offscreen on an ungranted window
+      // Not input injection, but close on an ungranted window
       // is still interference. Require at least click-tier.
       return 'mouse'
     case 'get_current_state':

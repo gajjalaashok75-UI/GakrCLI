@@ -162,7 +162,6 @@ export type WindowAction =
   | 'restore'
   | 'close'
   | 'focus'
-  | 'move_offscreen'
   | 'move_resize'
   | 'get_rect'
 

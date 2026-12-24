@@ -8,8 +8,8 @@
  *
  * ⚠ NOT THE LIVE WINDOWS INPUT PATH — see hostAdapter.ts: Windows uses
  * createCrossPlatformExecutor (bridge.py + windowMessage.ts), which is
- * window-targeted (SendMessageW to a bound HWND, offscreen-safe, restores
- * foreground after chords). THIS backend is global-input by design:
+ * window-targeted (SendMessageW to a bound HWND, restores foreground after
+ * chords). THIS backend is global-input by design:
  * keybd_event/SendInput with no HWND targeting means every keystroke lands
  * in whatever window the user has foreground. Do not wire it into the
  * executor without porting the window-bound semantics first.
