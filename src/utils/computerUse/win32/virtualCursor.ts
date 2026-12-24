@@ -6,7 +6,7 @@
  * The window is WPF AllowsTransparency, so per-pixel alpha composites
  * correctly (the previous WinForms + UpdateLayeredWindow pipeline kept
  * falling back to an opaque black surface on 64-bit PowerShell).
- * - Pointer shape snaps to each target (no easing delay)
+ * - Smooth travel between positions (no teleport / disappear-reappear)
  * - Text style (I-beam caret) while typing into the bound window
  * - Click ring flashes on click actions
  * - Click-through (WS_EX_TRANSPARENT) — doesn't intercept real mouse
@@ -293,23 +293,33 @@ $timer.Add_Tick({
                     } else {
                         $script:targetX = $nx; $script:targetY = $ny
                     }
-                    if ($ev -eq 'click') { $script:clickFrames = 10; $dirty = $true }
+                    if ($ev -eq 'click') {
+                        # Snap on click so the ring lands on the click point.
+                        $script:curX = $nx; $script:curY = $ny
+                        $script:targetX = $nx; $script:targetY = $ny
+                        $script:clickFrames = 10
+                        $dirty = $true
+                    }
                 }
             }
         } catch {}
     }
 
-    # Smooth real-time motion toward the target.
+    # Smooth travel toward the target (lerp) so the cursor glides instead
+    # of teleporting / disappearing and reappearing.
     if ($script:hasTarget) {
         $dx = $script:targetX - $script:curX
         $dy = $script:targetY - $script:curY
-        if ([Math]::Abs($dx) -gt 0.5 -or [Math]::Abs($dy) -gt 0.5) {
-            $script:curX = $script:targetX
-            $script:curY = $script:targetY
-            $dirty = $true
-        } elseif ($dx -ne 0 -or $dy -ne 0) {
-            $script:curX = $script:targetX
-            $script:curY = $script:targetY
+        if ([Math]::Abs($dx) -gt 0.1 -or [Math]::Abs($dy) -gt 0.1) {
+            $stepX = $dx * 0.25
+            $stepY = $dy * 0.25
+            # Keep a minimum step so tiny remainders still close.
+            if ([Math]::Abs($stepX) -lt 0.5 -and [Math]::Abs($dx) -ge 0.5) { $stepX = [Math]::Sign($dx) * 0.5 }
+            if ([Math]::Abs($stepY) -lt 0.5 -and [Math]::Abs($dy) -ge 0.5) { $stepY = [Math]::Sign($dy) * 0.5 }
+            $script:curX = $script:curX + $stepX
+            $script:curY = $script:curY + $stepY
+            if ([Math]::Abs($script:targetX - $script:curX) -lt 0.5) { $script:curX = $script:targetX }
+            if ([Math]::Abs($script:targetY - $script:curY) -lt 0.5) { $script:curY = $script:targetY }
             $dirty = $true
         }
     }
