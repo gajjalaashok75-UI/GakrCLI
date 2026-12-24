@@ -3,6 +3,8 @@ import mapValues from 'lodash-es/mapValues.js'
 import memoize from 'lodash-es/memoize.js'
 import { dirname, join, parse } from 'path'
 import { getPlatform } from 'src/utils/platform.js'
+import { isComputerUseMcpSessionLocked } from 'src/utils/computerUse/common.js'
+import { normalizeNameForMCP } from './normalization.js'
 import type { PluginError } from '../../types/plugin.js'
 import { getPluginErrorMessage } from '../../types/plugin.js'
 import { isGakrCLIInChromeMCPServer } from '../../utils/gakrcliInChrome/common.js'
@@ -1725,6 +1727,12 @@ export function isMcpServerDisabled(
   name: string,
   projectDirectory?: string,
 ): boolean {
+  // Computer Use MCP only activates in sessions started with --computer-use.
+  // In any other session it stays disabled (and shown as disabled in /mcp)
+  // regardless of persisted enabledMcpServers state.
+  if (isComputerUseMcpSessionLocked(name)) {
+    return true
+  }
   const projectConfig = getCurrentProjectConfig(projectDirectory)
   if (isDefaultDisabledBuiltin(name)) {
     const enabledServers = projectConfig.enabledMcpServers || []
@@ -1756,6 +1764,10 @@ function toggleMembership(
  * @param enabled Whether the server should be enabled
  */
 export function setMcpServerEnabled(name: string, enabled: boolean): void {
+  // Computer Use MCP cannot be enabled outside a --computer-use session.
+  if (isComputerUseMcpSessionLocked(name)) {
+    return
+  }
   const isBuiltinStateChange =
     isDefaultDisabledBuiltin(name) && isMcpServerDisabled(name) === enabled
 

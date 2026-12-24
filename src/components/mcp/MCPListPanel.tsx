@@ -6,6 +6,7 @@ import { useKeybindings } from '../../keybindings/useKeybinding.js';
 import type { ConfigScope } from '../../services/mcp/types.js';
 import { describeMcpConfigFilePath } from '../../services/mcp/utils.js';
 import { isDebugMode } from '../../utils/debug.js';
+import { isComputerUseMcpSessionLocked } from '../../utils/computerUse/common.js';
 import { plural } from '../../utils/stringUtils.js';
 import { ConfigurableShortcutHint } from '../ConfigurableShortcutHint.js';
 import { Byline } from '../design-system/Byline.js';
@@ -169,7 +170,11 @@ export function MCPListPanel({
 
     if (server.client.type === 'disabled') {
       statusIcon = color('inactive', theme)(figures.radioOff);
-      statusText = 'disabled';
+      if (isComputerUseMcpSessionLocked(server.name)) {
+        statusText = 'disabled · run gakrcli --computer-use to activate and use';
+      } else {
+        statusText = 'disabled';
+      }
     } else if (server.client.type === 'connected') {
       statusIcon = color('success', theme)(figures.tick);
       statusText = 'connected';

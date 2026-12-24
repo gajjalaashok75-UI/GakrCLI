@@ -257,6 +257,7 @@ import {
   ElicitationCompleteNotificationSchema,
 } from '@modelcontextprotocol/sdk/types.js'
 import { getMcpPrefix } from 'src/services/mcp/mcpStringUtils.js'
+import { isComputerUseMcpSessionLocked } from 'src/utils/computerUse/common.js'
 import {
   commandBelongsToServer,
   filterToolsByServer,
@@ -3589,6 +3590,14 @@ function runHeadlessStreaming(
             }))
             sendControlResponseSuccess(msg)
           } else {
+            // Computer-use MCP is locked to --computer-use sessions.
+            if (isComputerUseMcpSessionLocked(serverName)) {
+              sendControlResponseError(
+                msg,
+                'Computer-use MCP is only available in sessions started with --computer-use',
+              )
+              return
+            }
             // Enabling: persist + reconnect
             setMcpServerEnabled(serverName, true)
             const result = await reconnectMcpServerImpl(serverName, config)

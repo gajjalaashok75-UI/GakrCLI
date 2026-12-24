@@ -45,6 +45,7 @@ process.env.COREPACK_ENABLE_AUTO_PIN = '0';
 
 const SKILLS_LEADING_BOOLEAN_FLAGS = new Set([
   '--bare',
+  '--computer-use',
   '--debug',
   '--debug-to-stderr',
   '--yolo', // alias for --dangerously-skip-permissions
@@ -508,6 +509,9 @@ export async function main(
   // flag survives the slice, correctly returns none.
   if (args.includes('--bare')) {
     process.env.GAKR_CODE_SIMPLE = '1';
+  }
+  if (args.includes('--computer-use')) {
+    process.env.GAKR_COMPUTER_USE = '1';
   }
 
   // Local skills management must stay available even when provider startup

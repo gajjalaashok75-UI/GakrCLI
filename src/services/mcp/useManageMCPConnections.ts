@@ -17,6 +17,7 @@ import {
   reconnectMcpServerImpl,
   releaseAdoptedMcpClient,
 } from './client.js'
+import { isComputerUseMcpSessionLocked } from '../../utils/computerUse/common.js'
 import type {
   ConnectedMCPServer,
   MCPServerConnection,
@@ -1268,6 +1269,13 @@ export function useManageMCPConnections(
         throw new Error(`MCP server ${serverName} not found`)
       }
 
+      // Computer-use MCP is locked to sessions started with --computer-use.
+      if (isComputerUseMcpSessionLocked(serverName)) {
+        throw new Error(
+          'Computer-use MCP is only available in sessions started with --computer-use',
+        )
+      }
+
       // Cancel any pending automatic reconnection attempt
       const existingTimer = reconnectTimersRef.current.get(serverName)
       if (existingTimer) {
@@ -1297,6 +1305,13 @@ export function useManageMCPConnections(
       }
 
       const isCurrentlyDisabled = client.type === 'disabled'
+
+      // Computer-use MCP is locked to sessions started with --computer-use.
+      if (isComputerUseMcpSessionLocked(serverName)) {
+        throw new Error(
+          'Computer-use MCP is only available in sessions started with --computer-use',
+        )
+      }
 
       if (!isCurrentlyDisabled) {
         // Cancel any pending automatic reconnection attempt

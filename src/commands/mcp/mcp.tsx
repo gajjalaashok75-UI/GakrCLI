@@ -3,6 +3,7 @@ import React, { useEffect, useRef } from 'react';
 import { MCPSettings } from '../../components/mcp/index.js';
 import { MCPReconnect } from '../../components/mcp/MCPReconnect.js';
 import { useMcpToggleEnabled } from '../../services/mcp/MCPConnectionManager.js';
+import { isComputerUseMcpSessionLocked } from '../../utils/computerUse/common.js';
 import { useAppState } from '../../state/AppState.js';
 import type { LocalJSXCommandOnDone } from '../../types/command.js';
 
@@ -28,7 +29,21 @@ function MCPToggle(t0) {
       didRun.current = true;
       const isEnabling = action === "enable";
       const clients = mcpClients.filter(_temp2);
-      const toToggle = target === "all" ? clients.filter(c_0 => isEnabling ? c_0.type === "disabled" : c_0.type !== "disabled") : clients.filter(c_1 => c_1.name === target);
+      // Computer-use MCP is locked to --computer-use sessions.
+      if (
+        isEnabling &&
+        target !== 'all' &&
+        isComputerUseMcpSessionLocked(target)
+      ) {
+        onComplete('Computer-use MCP is only available in sessions started with --computer-use');
+        return;
+      }
+      const toToggle = target === "all"
+        ? clients.filter(c_0 => {
+            if (isEnabling && isComputerUseMcpSessionLocked(c_0.name)) return false
+            return isEnabling ? c_0.type === 'disabled' : c_0.type !== 'disabled'
+          })
+        : clients.filter(c_1 => c_1.name === target);
       if (toToggle.length === 0) {
         onComplete(target === "all" ? `All MCP servers are already ${isEnabling ? "enabled" : "disabled"}` : `MCP server "${target}" not found`);
         return;

@@ -4,6 +4,7 @@ import type { CommandResultDisplay } from '../../commands.js';
 import { useExitOnCtrlCDWithKeybindings } from '../../hooks/useExitOnCtrlCDWithKeybindings.js';
 import { Box, color, Text, useTheme } from '../../ink.js';
 import { getMcpConfigByName } from '../../services/mcp/config.js';
+import { isComputerUseMcpSessionLocked } from '../../utils/computerUse/common.js';
 import { useMcpReconnect, useMcpToggleEnabled } from '../../services/mcp/MCPConnectionManager.js';
 import { describeMcpConfigFilePath, filterMcpPromptsByServer } from '../../services/mcp/utils.js';
 import { useAppState } from '../../state/AppState.js';
@@ -78,10 +79,15 @@ export function MCPStdioServerMenu({
     });
   }
 
-  menuOptions.push({
-    label: server.client.type !== 'disabled' ? 'Disable' : 'Enable',
-    value: 'toggle-enabled',
-  });
+  // Computer-use MCP cannot be activated outside a --computer-use session;
+  // hide the Enable action there so it is not activatable from the UI.
+  const isForcedDisabledComputerUse = isComputerUseMcpSessionLocked(server.name)
+  if (!isForcedDisabledComputerUse) {
+    menuOptions.push({
+      label: server.client.type !== 'disabled' ? 'Disable' : 'Enable',
+      value: 'toggle-enabled',
+    });
+  }
 
   // If there are no other options, add a back option so Select handles escape
   if (menuOptions.length === 0) {

@@ -73,3 +73,14 @@ export const CLI_CU_CAPABILITIES = {
 export function isComputerUseMCPServer(name: string): boolean {
   return normalizeNameForMCP(name) === COMPUTER_USE_MCP_SERVER_NAME
 }
+
+/**
+ * Computer-use MCP is only activatable in sessions started with --computer-use.
+ * Returns true when the named server is computer-use MCP and this process was
+ * not started with --computer-use (so it must stay disabled).
+ */
+export function isComputerUseMcpSessionLocked(name: string): boolean {
+  return (
+    isComputerUseMCPServer(name) && process.env.GAKR_COMPUTER_USE !== '1'
+  )
+}

@@ -121,6 +121,12 @@ export const defaultGatewayDeps: GatewayDeps = {
     if (!(name in servers)) {
       return `MCP server not found: ${name}`
     }
+    const { isComputerUseMcpSessionLocked } = await import(
+      '../../../utils/computerUse/common.js'
+    )
+    if (enabled && isComputerUseMcpSessionLocked(name)) {
+      return 'Computer-use MCP is only available in sessions started with --computer-use'
+    }
     setMcpServerEnabled(name, enabled)
     return `MCP server "${name}" ${enabled ? 'enabled' : 'disabled'}.`
   },
