@@ -857,7 +857,7 @@ export function buildComputerUseTools(
                   minItems: 2,
                   maxItems: 2,
                   description:
-                    '(x, y) client-area coordinate on the bound window.',
+                    '(x, y) coordinate in the bound window screenshot (same space as left_click).',
                 },
                 start_coordinate: {
                   type: 'array',
@@ -889,7 +889,7 @@ export function buildComputerUseTools(
                   minItems: 2,
                   maxItems: 2,
                   description:
-                    '(x, y) client-area coordinate where the scroll should occur. Determines which element receives the scroll.',
+                    '(x, y) coordinate in the bound window screenshot where the scroll should occur. Determines which element receives the scroll.',
                 },
                 delta: {
                   type: 'integer',

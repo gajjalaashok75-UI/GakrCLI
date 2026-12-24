@@ -459,6 +459,26 @@ function matchBoundWindowToGrant(
 }
 
 /**
+ * Resolve the grant for the foreground app, or undefined when it is not in
+ * the allowlist. macOS reports a real bundle id, so the direct lookup hits.
+ * Windows reports the foreground process image path as `bundleId` (see
+ * platforms/win32.ts getFrontmostApp), which no grant's bundleId equals —
+ * match it against each grant's exePath with the same normalization the
+ * bound-window gate uses. Without this fallback a granted app in the
+ * foreground always read as "not in the allowed applications".
+ */
+function resolveFrontmostTier(
+  frontmost: { bundleId: string; displayName: string } | null,
+  allowedApps: readonly AppGrant[],
+): CuAppPermTier | undefined {
+  if (!frontmost) return undefined
+  const direct = allowedApps.find(a => a.bundleId === frontmost.bundleId)
+  if (direct) return direct.tier
+  return matchBoundWindowToGrant({ exePath: frontmost.bundleId }, allowedApps)
+    ?.tier
+}
+
+/**
  * Gate for Win32 bound-window tools. Returns an error result when the bound
  * window is not an allowlisted app at a sufficient tier, else null (pass).
  *
@@ -645,15 +665,9 @@ async function runInputActionGates(
   // Frontmost gate. Check FRESH on every call.
   const frontmost = await adapter.executor.getFrontmostApp()
 
-  const tierByBundleId = new Map(
-    overrides.allowedApps.map(a => [a.bundleId, a.tier] as const),
-  )
-
   // After handleToolCall's tier backfill, every grant has a concrete tier —
-  // .get() returning undefined means the app is not in the allowlist at all.
-  const frontmostTier = frontmost
-    ? tierByBundleId.get(frontmost.bundleId)
-    : undefined
+  // undefined means the app is not in the allowlist at all.
+  const frontmostTier = resolveFrontmostTier(frontmost, overrides.allowedApps)
 
   // Clipboard guard. Per-action, not per-tool-call — runs for every sub-action
   // inside computer_batch and teach_step/teach_batch, so clicking into a
@@ -3845,7 +3859,9 @@ async function handleWindowManagement(
   const ok = await adapter.executor.manageWindow(action)
   if (!ok) {
     return errorResult(
-      'No window is currently bound. Call open_application first.',
+      action === 'focus'
+        ? 'Could not bring the bound window to the front. No window is bound, or the focus change was refused.'
+        : 'No window is currently bound. Call open_application first.',
       'bad_args',
     )
   }
@@ -3952,12 +3968,7 @@ async function handleReadClipboard(
   // (same as what the app's own Paste would see).
   if (subGates.clipboardGuard) {
     const frontmost = await adapter.executor.getFrontmostApp()
-    const tierByBundleId = new Map(
-      overrides.allowedApps.map(a => [a.bundleId, a.tier] as const),
-    )
-    const frontmostTier = frontmost
-      ? tierByBundleId.get(frontmost.bundleId)
-      : undefined
+    const frontmostTier = resolveFrontmostTier(frontmost, overrides.allowedApps)
     await syncClipboardStash(adapter, overrides, frontmostTier === 'click')
   }
 
@@ -3984,12 +3995,7 @@ async function handleWriteClipboard(
 
   if (subGates.clipboardGuard) {
     const frontmost = await adapter.executor.getFrontmostApp()
-    const tierByBundleId = new Map(
-      overrides.allowedApps.map(a => [a.bundleId, a.tier] as const),
-    )
-    const frontmostTier = frontmost
-      ? tierByBundleId.get(frontmost.bundleId)
-      : undefined
+    const frontmostTier = resolveFrontmostTier(frontmost, overrides.allowedApps)
 
     // Defense-in-depth for the clipboardGuard bypass: write_clipboard +
     // left_click on a click-tier app's UI Paste button. The re-clear in
@@ -4805,6 +4811,7 @@ export async function verifyActionOutcome(
       allowedBundleIds: overrides.allowedApps.map(g => g.bundleId),
       displayId:
         overrides.lastScreenshot?.displayId ?? overrides.selectedDisplayId,
+      skipAccessibility: true,
     })
   } catch {
     return result

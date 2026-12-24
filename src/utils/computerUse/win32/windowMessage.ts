@@ -131,6 +131,9 @@ public class WinMsg {
     [DllImport("user32.dll")]
     public static extern bool IsWindow(IntPtr hWnd);
 
+    [DllImport("user32.dll")]
+    public static extern bool IsWindowVisible(IntPtr hWnd);
+
     // Batch liveness probe: "<hwnd>|1" for live, "<hwnd>|0" for destroyed.
     public static List<string> CheckAlive(List<IntPtr> hwnds) {
         var res = new List<string>();
@@ -145,7 +148,7 @@ public class WinMsg {
         EnumChildWindows(parent, delegate(IntPtr hWnd, IntPtr lParam) {
             StringBuilder sb = new StringBuilder(256);
             GetClassName(hWnd, sb, sb.Capacity);
-            childResults.Add(hWnd.ToInt64() + "|" + sb.ToString());
+            childResults.Add(hWnd.ToInt64() + "|" + sb.ToString() + "|" + (IsWindowVisible(hWnd) ? "1" : "0"));
             return true;
         }, IntPtr.Zero);
     }
@@ -197,20 +200,25 @@ export function findEditChild(parentHwnd: string): string | null {
       .filter(Boolean)
       .map(line => {
         const trimmed = line.trim()
-        const pipe = trimmed.indexOf('|')
-        if (pipe === -1) return null
+        const parts = trimmed.split('|')
+        if (parts.length < 2) return null
         return {
-          hwnd: trimmed.slice(0, pipe),
-          className: trimmed.slice(pipe + 1),
+          hwnd: parts[0],
+          className: parts[1],
+          visible: parts[2] !== '0',
         }
       })
       .filter(
-        (item): item is { hwnd: string; className: string } => item !== null,
+        (item): item is { hwnd: string; className: string; visible: boolean } =>
+          item !== null,
       )
 
-    // Search in priority order
+    // Search in priority order, preferring the visible child (tabbed apps
+    // keep hidden edit controls for inactive tabs).
     for (const editClass of EDIT_CLASSES) {
-      const match = children.find(c => c.className === editClass)
+      const match =
+        children.find(c => c.className === editClass && c.visible) ??
+        children.find(c => c.className === editClass)
       if (match) {
         editChildCache.set(parentHwnd, match.hwnd)
         return match.hwnd
@@ -306,9 +314,19 @@ export function sendChar(hwnd: string, char: string): boolean {
 function buildWmCharLines(hwnd: string, text: string): string[] {
   const hwndExpr = `[IntPtr]::new([long]${hwnd})`
   const lines: string[] = []
-  for (const ch of text) {
+  // RichEditD2DPT ignores WM_CHAR '\r'; send a real VK_RETURN keydown/keyup
+  // for each line break so the edit control inserts '\r\n'.
+  const normalized = text.replace(/\r\n/g, '\n').replace(/\r/g, '\n')
+  for (const ch of normalized) {
     const cp = ch.codePointAt(0)!
-    if (cp <= 0xffff) {
+    if (cp === 0x0a) {
+      lines.push(
+        `[WinMsg]::SendMessage(${hwndExpr}, [WinMsg]::WM_KEYDOWN, [IntPtr]13, [IntPtr]0)`,
+      )
+      lines.push(
+        `[WinMsg]::SendMessage(${hwndExpr}, [WinMsg]::WM_KEYUP, [IntPtr]13, [IntPtr]0)`,
+      )
+    } else if (cp <= 0xffff) {
       lines.push(
         `[WinMsg]::SendMessage(${hwndExpr}, [WinMsg]::WM_CHAR, [IntPtr]${cp}, [IntPtr]0)`,
       )

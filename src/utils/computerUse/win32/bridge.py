@@ -81,6 +81,119 @@ SendMessageW = user32.SendMessageW
 SendMessageW.argtypes = [ctypes.c_void_p, ctypes.c_uint, ctypes.c_void_p, ctypes.c_void_p]
 SendMessageW.restype = ctypes.c_void_p
 
+# PostMessageW
+PostMessageW = user32.PostMessageW
+PostMessageW.argtypes = [ctypes.c_void_p, ctypes.c_uint, ctypes.c_void_p, ctypes.c_void_p]
+PostMessageW.restype = ctypes.c_bool
+
+# Handle / thread signatures (64-bit safe handles)
+DWORD = ctypes.wintypes.DWORD
+user32.GetForegroundWindow.restype = ctypes.c_void_p
+user32.IsWindow.argtypes = [ctypes.c_void_p]
+user32.IsWindow.restype = ctypes.c_bool
+user32.ShowWindow.argtypes = [ctypes.c_void_p, ctypes.c_int]
+user32.ShowWindow.restype = ctypes.c_bool
+user32.SetWindowPos.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_int,
+                                ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_uint]
+user32.SetWindowPos.restype = ctypes.c_bool
+user32.SetForegroundWindow.argtypes = [ctypes.c_void_p]
+user32.SetForegroundWindow.restype = ctypes.c_bool
+user32.BringWindowToTop.argtypes = [ctypes.c_void_p]
+user32.BringWindowToTop.restype = ctypes.c_bool
+user32.SetFocus.argtypes = [ctypes.c_void_p]
+user32.SetFocus.restype = ctypes.c_void_p
+user32.AttachThreadInput.argtypes = [DWORD, DWORD, ctypes.c_bool]
+user32.AttachThreadInput.restype = ctypes.c_bool
+user32.GetWindowThreadProcessId.argtypes = [ctypes.c_void_p, ctypes.POINTER(DWORD)]
+user32.GetWindowThreadProcessId.restype = DWORD
+kernel32.GetCurrentThreadId.restype = DWORD
+user32.SetCursorPos.argtypes = [ctypes.c_int, ctypes.c_int]
+user32.SetCursorPos.restype = ctypes.c_bool
+user32.GetCursorPos.argtypes = [ctypes.POINTER(POINT)]
+user32.GetCursorPos.restype = ctypes.c_bool
+user32.VkKeyScanW.argtypes = [ctypes.c_wchar]
+user32.VkKeyScanW.restype = ctypes.c_short
+user32.MapVirtualKeyW.argtypes = [ctypes.c_uint, ctypes.c_uint]
+user32.MapVirtualKeyW.restype = ctypes.c_uint
+
+# SendInput structures (global input — unbound mode).
+ULONG_PTR = ctypes.c_size_t
+
+class MOUSEINPUT(ctypes.Structure):
+    _fields_ = [("dx", ctypes.c_long), ("dy", ctypes.c_long),
+                ("mouseData", ctypes.c_ulong), ("dwFlags", ctypes.c_ulong),
+                ("time", ctypes.c_ulong), ("dwExtraInfo", ULONG_PTR)]
+
+class KEYBDINPUT(ctypes.Structure):
+    _fields_ = [("wVk", ctypes.c_ushort), ("wScan", ctypes.c_ushort),
+                ("dwFlags", ctypes.c_ulong), ("time", ctypes.c_ulong),
+                ("dwExtraInfo", ULONG_PTR)]
+
+class HARDWAREINPUT(ctypes.Structure):
+    _fields_ = [("uMsg", ctypes.c_ulong), ("wParamL", ctypes.c_ushort),
+                ("wParamH", ctypes.c_ushort)]
+
+class _INPUT_UNION(ctypes.Union):
+    _fields_ = [("mi", MOUSEINPUT), ("ki", KEYBDINPUT), ("hi", HARDWAREINPUT)]
+
+class INPUT(ctypes.Structure):
+    _fields_ = [("type", ctypes.c_ulong), ("u", _INPUT_UNION)]
+
+user32.SendInput.argtypes = [ctypes.c_uint, ctypes.POINTER(INPUT), ctypes.c_int]
+user32.SendInput.restype = ctypes.c_uint
+
+VK_NAMES = {
+    'ctrl': 0x11, 'control': 0x11, 'shift': 0x10, 'alt': 0x12, 'menu': 0x12,
+    'enter': 0x0D, 'return': 0x0D, 'tab': 0x09, 'escape': 0x1B, 'esc': 0x1B,
+    'backspace': 0x08, 'delete': 0x2E, 'del': 0x2E, 'insert': 0x2D,
+    'ins': 0x2D, 'space': 0x20,
+    'left': 0x25, 'up': 0x26, 'right': 0x27, 'down': 0x28,
+    'home': 0x24, 'end': 0x23, 'pageup': 0x21, 'pagedown': 0x22,
+    'f1': 0x70, 'f2': 0x71, 'f3': 0x72, 'f4': 0x73, 'f5': 0x74,
+    'f6': 0x75, 'f7': 0x76, 'f8': 0x77, 'f9': 0x78, 'f10': 0x79,
+    'f11': 0x7A, 'f12': 0x7B,
+}
+MODIFIER_VKS = {0x11, 0x10, 0x12}
+
+
+def _char_vk(ch):
+    """VK + required shift state for a single character (VkKeyScanW)."""
+    r = user32.VkKeyScanW(ch)
+    if r < 0:
+        return None, 0
+    return r & 0xFF, (0x10 if (r & 0x100) else 0)
+
+
+def _key_event(vk, scan, flags):
+    inp = INPUT()
+    inp.type = 1
+    inp.u.ki.wVk = vk
+    inp.u.ki.wScan = scan
+    inp.u.ki.dwFlags = flags
+    inp.u.ki.time = 0
+    inp.u.ki.dwExtraInfo = 0
+    return inp
+
+
+def _mouse_event(mouse_data, flags):
+    inp = INPUT()
+    inp.type = 0
+    inp.u.mi.dx = 0
+    inp.u.mi.dy = 0
+    inp.u.mi.mouseData = mouse_data
+    inp.u.mi.dwFlags = flags
+    inp.u.mi.time = 0
+    inp.u.mi.dwExtraInfo = 0
+    return inp
+
+
+def _send_inputs(inputs):
+    n = len(inputs)
+    if n == 0:
+        return True
+    arr = (INPUT * n)(*inputs)
+    return int(user32.SendInput(n, arr, ctypes.sizeof(INPUT))) == n
+
 # ---------------------------------------------------------------------------
 # Screenshot
 # ---------------------------------------------------------------------------
@@ -310,6 +423,114 @@ def get_client_offset(hwnd_str):
     user32.ClientToScreen(hwnd, ctypes.byref(pt))
     return {'dx': pt.x - wr.left, 'dy': pt.y - wr.top}
 
+def _restore_if_offscreen(hwnd):
+    """Undo move_offscreen / off-monitor placement so the window is visible.
+
+    move_offscreen parks a window at (-32000, -32000). SetForegroundWindow
+    on a parked window does not bring it back on screen, so focus reported a
+    success the user could never see. Move it to the primary monitor's
+    top-left (keeping its size) before focusing.
+    """
+    rect = RECT()
+    if not user32.GetWindowRect(hwnd, ctypes.byref(rect)):
+        return
+    w = rect.right - rect.left
+    h = rect.bottom - rect.top
+    fully_offscreen = (
+        rect.left <= -10000 or rect.top <= -10000
+        or rect.right <= 0 or rect.bottom <= 0
+    )
+    if not fully_offscreen:
+        return
+    sx = user32.GetSystemMetrics(0)  # SM_CXSCREEN
+    sy = user32.GetSystemMetrics(1)  # SM_CYSCREEN
+    x = 100 if w < sx - 100 else 0
+    y = 100 if h < sy - 100 else 0
+    user32.SetWindowPos(hwnd, 0, x, y, 0, 0,
+                        SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE)
+    time.sleep(0.05)
+
+
+def move_resize_window(hwnd_str, x, y, width=None, height=None):
+    """SetWindowPos in physical pixels (the bridge is per-monitor-v2 DPI
+    aware, unlike the PowerShell window-management path it replaces)."""
+    hwnd = int(hwnd_str)
+    if width is not None and height is not None:
+        return bool(user32.SetWindowPos(hwnd, 0, int(x), int(y),
+                                        int(width), int(height),
+                                        SWP_NOZORDER | SWP_NOACTIVATE))
+    return bool(user32.SetWindowPos(hwnd, 0, int(x), int(y), 0, 0,
+                                    SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE))
+
+
+def _activate_window(hwnd, restore_offscreen=True):
+    """Bring hwnd to the foreground reliably (AttachThreadInput + retries).
+
+    Bare SetForegroundWindow is refused for background processes; attaching
+    the current, target and foreground thread input queues plus retries with
+    Alt/Escape taps is the pattern working references use. Returns True only
+    when the OS reports the target as the real foreground window.
+    """
+    if not user32.IsWindow(hwnd):
+        return False
+    if user32.IsIconic(hwnd):
+        user32.ShowWindow(hwnd, SW_RESTORE)
+        time.sleep(0.05)
+    elif restore_offscreen:
+        _restore_if_offscreen(hwnd)
+    if int(user32.GetForegroundWindow() or 0) == hwnd:
+        return True
+    cur_tid = int(kernel32.GetCurrentThreadId())
+    fg = int(user32.GetForegroundWindow() or 0)
+    fg_pid = DWORD(0)
+    fg_tid = int(user32.GetWindowThreadProcessId(fg, ctypes.byref(fg_pid))) if fg else 0
+    tgt_pid = DWORD(0)
+    tgt_tid = int(user32.GetWindowThreadProcessId(hwnd, ctypes.byref(tgt_pid)))
+    attached = []
+    for tid in (tgt_tid, fg_tid):
+        if tid and tid != cur_tid and tid not in attached:
+            try:
+                if user32.AttachThreadInput(cur_tid, tid, True):
+                    attached.append(tid)
+            except Exception:
+                pass
+    try:
+        for attempt in range(20):
+            if int(user32.GetForegroundWindow() or 0) == hwnd:
+                return True
+            try:
+                user32.BringWindowToTop(hwnd)
+                user32.SetForegroundWindow(hwnd)
+                user32.SetFocus(hwnd)
+            except Exception:
+                pass
+            time.sleep(0.05)
+            if int(user32.GetForegroundWindow() or 0) == hwnd:
+                return True
+            try:
+                if attempt % 2 == 0:
+                    user32.keybd_event(0x12, 0, 0, 0)
+                    user32.keybd_event(0x12, 0, 0x0002, 0)
+                else:
+                    user32.keybd_event(0x1B, 0, 0, 0)
+                    user32.keybd_event(0x1B, 0, 0x0002, 0)
+            except Exception:
+                pass
+            try:
+                user32.SetForegroundWindow(hwnd)
+                user32.SetFocus(hwnd)
+            except Exception:
+                pass
+            time.sleep(0.05)
+        return int(user32.GetForegroundWindow() or 0) == hwnd
+    finally:
+        for tid in reversed(attached):
+            try:
+                user32.AttachThreadInput(cur_tid, tid, False)
+            except Exception:
+                pass
+
+
 def manage_window(hwnd_str, action):
     hwnd = int(hwnd_str)
     if action == 'minimize':
@@ -322,10 +543,9 @@ def manage_window(hwnd_str, action):
         SendMessageW(hwnd, WM_CLOSE, 0, 0)
         return True
     elif action == 'focus':
-        if user32.IsIconic(hwnd):
-            user32.ShowWindow(hwnd, SW_RESTORE)
-        user32.SetForegroundWindow(hwnd)
-        return True
+        # Restore an offscreen-parked window and bring it to the front. The
+        # success result reflects the real foreground window.
+        return _activate_window(hwnd, restore_offscreen=True)
     elif action == 'move_offscreen':
         user32.SetWindowPos(hwnd, 0, -32000, -32000, 0, 0,
                            SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE)
@@ -444,19 +664,13 @@ def send_key_chord(hwnd_str, keys):
         return False
     prev_fg = user32.GetForegroundWindow()
     try:
-        if user32.IsIconic(hwnd):
-            user32.ShowWindow(hwnd, SW_RESTORE)
-        user32.SetForegroundWindow(hwnd)
-        time.sleep(0.05)
-        # ALT tap: makes this thread eligible for SetForegroundWindow even
-        # when the caller has no foreground rights.
-        try:
-            user32.keybd_event(0x12, 0, 0, 0)       # ALT down
-            user32.keybd_event(0x12, 0, 0x0002, 0)  # ALT up
-        except Exception:
-            pass
-        user32.SetForegroundWindow(hwnd)
-        time.sleep(0.05)
+        # Do not restore an offscreen-parked window here: a chord must work
+        # while the bound window stays in the background. If activation
+        # fails, return False instead of injecting global keys into whatever
+        # window is actually foreground (the caller falls back to
+        # window-targeted PostMessage input).
+        if not _activate_window(hwnd, restore_offscreen=False):
+            return False
         KEYEVENTF_KEYUP = 0x0002
         for m in mods:
             user32.keybd_event(m, 0, 0, 0)
@@ -476,9 +690,20 @@ def send_key_chord(hwnd_str, keys):
         return False
 
 def send_text(hwnd_str, text):
-    """Send text via WM_CHAR (Unicode). Handles surrogate pairs."""
+    """Send text via WM_CHAR (Unicode). Handles surrogate pairs.
+
+    RichEditD2DPT ignores WM_CHAR '\r'/'\n'; insert a real VK_RETURN
+    keydown/keyup for each line break so multi-line text keeps its breaks.
+    """
     hwnd = int(hwnd_str)
+    text = text.replace('\r\n', '\n').replace('\r', '\n')
     for ch in text:
+        if ch == '\n':
+            # RichEditD2DPT ignores WM_CHAR '\r'; a real VK_RETURN
+            # keydown/keyup inserts the line break.
+            SendMessageW(hwnd, WM_KEYDOWN, 0x0D, 0)
+            SendMessageW(hwnd, WM_KEYUP, 0x0D, 0)
+            continue
         cp = ord(ch)
         if cp <= 0xFFFF:
             SendMessageW(hwnd, WM_CHAR, cp, 0)
@@ -532,7 +757,7 @@ def send_keys_combo(hwnd_str, keys):
 
 def send_mouse_down(hwnd_str, x, y):
     hwnd = int(hwnd_str)
-    SendMessageW(hwnd, WM_LBUTTONDOWN, 0, make_lparam(x, y))
+    SendMessageW(hwnd, WM_LBUTTONDOWN, MK_LBUTTON, make_lparam(x, y))
     return True
 
 def send_mouse_up(hwnd_str, x, y):
@@ -544,6 +769,409 @@ def send_mouse_move(hwnd_str, x, y):
     hwnd = int(hwnd_str)
     SendMessageW(hwnd, WM_MOUSEMOVE, 0, make_lparam(x, y))
     return True
+
+
+def _key_lparam(vk, is_up):
+    scan = user32.MapVirtualKeyW(int(vk), 0)
+    lp = 1 | (scan << 16)
+    if is_up:
+        lp |= (1 << 30) | (1 << 31)
+    return lp
+
+
+def post_key_name(hwnd_str, name, action='down'):
+    kl = str(name).lower()
+    vk = VK_NAMES.get(kl)
+    if vk is None and len(str(name)) == 1:
+        vk, _sh = _char_vk(kl if kl.isalpha() else str(name))
+    if not vk:
+        return False
+    return post_key(hwnd_str, vk, action)
+
+
+def post_key(hwnd_str, vk, action='down'):
+    """PostMessageW(WM_KEYDOWN/UP) with a correct scan-code lParam.
+
+    Async delivery is required for Windows Terminal / ConPTY windows.
+    """
+    hwnd = int(hwnd_str)
+    vk = int(vk)
+    up = action == 'up'
+    msg = WM_KEYUP if up else WM_KEYDOWN
+    PostMessageW(hwnd, msg, vk, _key_lparam(vk, up))
+    return True
+
+
+def post_keys(hwnd_str, keys):
+    """PostMessageW a key chord (modifiers down, main down/up, mods up)."""
+    hwnd = int(hwnd_str)
+    mods = []
+    main_vk = None
+    extra_shift = 0
+    for k in keys:
+        kl = str(k).lower()
+        if kl in ('win', 'meta', 'command', 'cmd', 'super'):
+            return False
+        vk = VK_NAMES.get(kl)
+        if vk is not None and vk in MODIFIER_VKS:
+            if vk not in mods:
+                mods.append(vk)
+            continue
+        if vk is not None:
+            main_vk = vk
+        elif len(kl) == 1:
+            ch = kl if kl.isalpha() else k
+            v2, sh = _char_vk(ch)
+            if not v2:
+                return False
+            main_vk = v2
+            extra_shift = sh
+        else:
+            return False
+    if not main_vk:
+        return False
+    for m in mods:
+        PostMessageW(hwnd, WM_KEYDOWN, m, _key_lparam(m, False))
+    if extra_shift and 0x10 not in mods:
+        PostMessageW(hwnd, WM_KEYDOWN, 0x10, _key_lparam(0x10, False))
+    PostMessageW(hwnd, WM_KEYDOWN, main_vk, _key_lparam(main_vk, False))
+    PostMessageW(hwnd, WM_KEYUP, main_vk, _key_lparam(main_vk, True))
+    if extra_shift and 0x10 not in mods:
+        PostMessageW(hwnd, WM_KEYUP, 0x10, _key_lparam(0x10, True))
+    for m in reversed(mods):
+        PostMessageW(hwnd, WM_KEYUP, m, _key_lparam(m, True))
+    return True
+
+
+def client_origin(hwnd_str):
+    """Screen coordinates of a window's client-area origin (DPI-aware)."""
+    hwnd = int(hwnd_str)
+    pt = POINT(0, 0)
+    user32.ClientToScreen(hwnd, ctypes.byref(pt))
+    return {'x': pt.x, 'y': pt.y}
+
+
+# ---------------------------------------------------------------------------
+# Global input (unbound / foreground mode) — DPI-aware SendInput
+# ---------------------------------------------------------------------------
+
+def get_cursor_pos():
+    pt = POINT()
+    user32.GetCursorPos(ctypes.byref(pt))
+    return {'x': pt.x, 'y': pt.y}
+
+
+def global_move_mouse(x, y):
+    return bool(user32.SetCursorPos(int(x), int(y)))
+
+
+_BUTTON_FLAGS = {
+    'left': (0x0002, 0x0004),
+    'right': (0x0008, 0x0010),
+    'middle': (0x0020, 0x0040),
+}
+
+
+def global_mouse_button(button='left', down=True):
+    down_flag, up_flag = _BUTTON_FLAGS.get(str(button).lower(), _BUTTON_FLAGS['left'])
+    return _send_inputs([_mouse_event(0, down_flag if down else up_flag)])
+
+
+def global_click(x=None, y=None, button='left', modifiers=None):
+    if x is not None and y is not None:
+        if not user32.SetCursorPos(int(x), int(y)):
+            return False
+        time.sleep(0.02)
+    mods = []
+    for m in (modifiers or []):
+        ml = str(m).lower()
+        if ml in ('ctrl', 'control'):
+            mods.append(0x11)
+        elif ml == 'shift':
+            mods.append(0x10)
+        elif ml in ('alt', 'option'):
+            mods.append(0x12)
+    down_flag, up_flag = _BUTTON_FLAGS.get(str(button).lower(), _BUTTON_FLAGS['left'])
+    KEYUP = 0x0002
+    inputs = []
+    for m in mods:
+        inputs.append(_key_event(m, 0, 0))
+    inputs.append(_mouse_event(0, down_flag))
+    inputs.append(_mouse_event(0, up_flag))
+    for m in reversed(mods):
+        inputs.append(_key_event(m, 0, KEYUP))
+    return _send_inputs(inputs)
+
+
+def global_wheel(delta=0, horizontal=False):
+    """Wheel scroll. delta in clicks; positive = down/left (executor contract)."""
+    flag = 0x1000 if horizontal else 0x0800
+    data = -int(delta) * 120
+    return _send_inputs([_mouse_event(data & 0xFFFFFFFF, flag)])
+
+
+def global_key(name, action='press'):
+    kl = str(name).lower()
+    KEYUP = 0x0002
+    down = action != 'release'
+    vk = VK_NAMES.get(kl)
+    shift = 0
+    if vk is None:
+        if len(str(name)) != 1:
+            return False
+        vk, shift = _char_vk(kl if kl.isalpha() else str(name))
+        if not vk:
+            return False
+    inputs = []
+    if shift & 0x10:
+        inputs.append(_key_event(0x10, 0, 0 if down else KEYUP))
+    inputs.append(_key_event(vk, 0, 0 if down else KEYUP))
+    return _send_inputs(inputs)
+
+
+def global_keys(parts):
+    mods = []
+    main_vk = None
+    extra_shift = 0
+    for part in parts:
+        kl = str(part).lower()
+        if kl in ('win', 'meta', 'command', 'cmd', 'super'):
+            return False
+        vk = VK_NAMES.get(kl)
+        if vk is not None and vk in MODIFIER_VKS:
+            if vk not in mods:
+                mods.append(vk)
+            continue
+        if vk is not None:
+            main_vk = vk
+        elif len(kl) == 1:
+            ch = kl if kl.isalpha() else part
+            v2, sh = _char_vk(ch)
+            if not v2:
+                return False
+            main_vk = v2
+            extra_shift = sh
+        else:
+            return False
+    if not main_vk:
+        return False
+    KEYUP = 0x0002
+    inputs = []
+    for m in mods:
+        inputs.append(_key_event(m, 0, 0))
+    if extra_shift and 0x10 not in mods:
+        inputs.append(_key_event(0x10, 0, 0))
+    inputs.append(_key_event(main_vk, 0, 0))
+    inputs.append(_key_event(main_vk, 0, KEYUP))
+    if extra_shift and 0x10 not in mods:
+        inputs.append(_key_event(0x10, 0, KEYUP))
+    for m in reversed(mods):
+        inputs.append(_key_event(m, 0, KEYUP))
+    return _send_inputs(inputs)
+
+
+def global_type_text(text):
+    """Type arbitrary Unicode text with KEYEVENTF_UNICODE SendInput events."""
+    KEYUP = 0x0002
+    UNICODE = 0x0004
+    inputs = []
+    for ch in text:
+        if ch == '\r':
+            continue
+        if ch == '\n':
+            inputs.append(_key_event(0x0D, 0, 0))
+            inputs.append(_key_event(0x0D, 0, KEYUP))
+            continue
+        if ch == '\t':
+            inputs.append(_key_event(0x09, 0, 0))
+            inputs.append(_key_event(0x09, 0, KEYUP))
+            continue
+        units = ch.encode('utf-16-le')
+        for i in range(0, len(units), 2):
+            code = units[i] | (units[i + 1] << 8)
+            inputs.append(_key_event(0, code, UNICODE))
+            inputs.append(_key_event(0, code, UNICODE | KEYUP))
+    for i in range(0, len(inputs), 200):
+        if not _send_inputs(inputs[i:i + 200]):
+            return False
+    return True
+
+
+def get_frontmost():
+    """Foreground window's process image and name (physical/DPI-aware)."""
+    hwnd = int(user32.GetForegroundWindow() or 0)
+    buf = ctypes.create_unicode_buffer(512)
+    try:
+        user32.GetWindowTextW.argtypes = [ctypes.c_void_p, ctypes.c_wchar_p, ctypes.c_int]
+        user32.GetWindowTextW(hwnd, buf, 512)
+    except Exception:
+        pass
+    pid = DWORD(0)
+    if hwnd:
+        user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+    exe = ''
+    pname = ''
+    try:
+        kernel32.OpenProcess.argtypes = [DWORD, ctypes.c_bool, DWORD]
+        kernel32.OpenProcess.restype = ctypes.c_void_p
+        kernel32.QueryFullProcessImageNameW.argtypes = [ctypes.c_void_p, DWORD,
+                                                       ctypes.c_void_p, ctypes.POINTER(DWORD)]
+        kernel32.QueryFullProcessImageNameW.restype = ctypes.c_bool
+        kernel32.CloseHandle.argtypes = [ctypes.c_void_p]
+        h = kernel32.OpenProcess(0x1000, False, pid.value)
+        if h:
+            try:
+                pathbuf = ctypes.create_unicode_buffer(1024)
+                size = DWORD(1024)
+                if kernel32.QueryFullProcessImageNameW(
+                        h, 0, ctypes.cast(pathbuf, ctypes.c_void_p), ctypes.byref(size)):
+                    exe = pathbuf.value
+                    pname = os.path.basename(exe)
+            finally:
+                kernel32.CloseHandle(h)
+    except Exception:
+        pass
+    return {'hwnd': hwnd, 'exePath': exe, 'appName': pname, 'title': buf.value}
+
+
+def _process_image(pid):
+    try:
+        kernel32.OpenProcess.argtypes = [DWORD, ctypes.c_bool, DWORD]
+        kernel32.OpenProcess.restype = ctypes.c_void_p
+        kernel32.QueryFullProcessImageNameW.argtypes = [ctypes.c_void_p, DWORD,
+                                                       ctypes.c_void_p, ctypes.POINTER(DWORD)]
+        kernel32.QueryFullProcessImageNameW.restype = ctypes.c_bool
+        kernel32.CloseHandle.argtypes = [ctypes.c_void_p]
+        h = kernel32.OpenProcess(0x1000, False, pid)
+        if not h:
+            return ''
+        try:
+            pathbuf = ctypes.create_unicode_buffer(1024)
+            size = DWORD(1024)
+            if kernel32.QueryFullProcessImageNameW(
+                    h, 0, ctypes.cast(pathbuf, ctypes.c_void_p), ctypes.byref(size)):
+                return pathbuf.value
+            return ''
+        finally:
+            kernel32.CloseHandle(h)
+    except Exception:
+        return ''
+
+
+def _class_for_hwnd(hwnd):
+    buf = ctypes.create_unicode_buffer(256)
+    try:
+        user32.GetClassNameW(hwnd, buf, 256)
+    except Exception:
+        return ''
+    return buf.value
+
+
+_INPUT_CHILD_CLASSES = [
+    'Windows.UI.Input.InputSite.WindowClass',
+    'RichEditD2DPT',
+    'RichEdit20W',
+    'Edit',
+    'Scintilla',
+    'Chrome_RenderWidgetHostHWND',
+    'TextBox',
+    'RichTextBox',
+    'Windows.UI.Core.CoreWindow',
+]
+
+
+def resolve_input_child(hwnd_str):
+    """Resolve the active input child HWND for a bound window.
+
+    Tabbed WinUI apps (Windows 11 Notepad) keep one RichEdit child per tab;
+    hidden tabs stay in EnumChildWindows. Prefer the visible child and the
+    same class-priority order the PowerShell resolver uses.
+    """
+    hwnd = int(hwnd_str)
+    found = []
+    EnumProc = ctypes.WINFUNCTYPE(ctypes.c_bool, ctypes.c_void_p, ctypes.c_void_p)
+    try:
+        user32.EnumChildWindows.argtypes = [ctypes.c_void_p, EnumProc, ctypes.c_void_p]
+
+        def cb(child, lp):
+            found.append((str(int(child)), _class_for_hwnd(child),
+                          bool(user32.IsWindowVisible(child))))
+            return True
+
+        user32.EnumChildWindows(hwnd, EnumProc(cb), 0)
+    except Exception:
+        return {'hwnd': str(hwnd)}
+    for cls in _INPUT_CHILD_CLASSES:
+        for ch, c, vis in found:
+            if c == cls and vis:
+                return {'hwnd': ch}
+    for cls in _INPUT_CHILD_CLASSES:
+        for ch, c, vis in found:
+            if c == cls:
+                return {'hwnd': ch}
+    return {'hwnd': str(hwnd)}
+
+
+def get_window_process(hwnd_str):
+    """Resolve a window's real owning process.
+
+    UWP/Store apps are hosted in an ApplicationFrameWindow owned by
+    ApplicationFrameHost.exe; the real app process owns a child
+    Windows.UI.Core.CoreWindow. Report that process so authorization matches
+    the granted app image.
+    """
+    hwnd = int(hwnd_str)
+    pid = _pid_for_hwnd(hwnd)
+    exe = _process_image(pid)
+    hosted = False
+    if os.path.basename(exe).lower() == 'applicationframehost.exe':
+        found = []
+        EnumProc = ctypes.WINFUNCTYPE(ctypes.c_bool, ctypes.c_void_p, ctypes.c_void_p)
+        try:
+            user32.EnumChildWindows.argtypes = [ctypes.c_void_p, EnumProc, ctypes.c_void_p]
+
+            def cb(child, lp):
+                if _class_for_hwnd(child) == 'Windows.UI.Core.CoreWindow':
+                    cpid = _pid_for_hwnd(child)
+                    cexe = _process_image(cpid)
+                    if cexe and os.path.basename(cexe).lower() != 'applicationframehost.exe':
+                        found.append((cpid, cexe))
+                        return False
+                return True
+
+            user32.EnumChildWindows(hwnd, EnumProc(cb), 0)
+        except Exception:
+            pass
+        if found:
+            pid, exe = found[0]
+            hosted = True
+    return {'pid': pid, 'exePath': exe, 'hosted': hosted}
+
+
+def list_displays():
+    """Physical monitor rects (bridge process is per-monitor-v2 DPI aware)."""
+    displays = []
+    MonitorEnumProc = ctypes.WINFUNCTYPE(
+        ctypes.c_bool, ctypes.c_void_p, ctypes.c_void_p,
+        ctypes.POINTER(RECT), ctypes.c_void_p)
+
+    def cb(hmon, hdc, lprc, data):
+        r = lprc.contents
+        displays.append({'x': r.left, 'y': r.top,
+                         'width': r.right - r.left, 'height': r.bottom - r.top})
+        return True
+
+    try:
+        user32.EnumDisplayMonitors(0, 0, MonitorEnumProc(cb), 0)
+    except Exception:
+        pass
+    if displays:
+        # Primary monitor first (origin at desktop 0,0 on Windows).
+        displays.sort(key=lambda d: (d['x'] != 0 or d['y'] != 0))
+        return displays
+    return [{'x': 0, 'y': 0,
+             'width': user32.GetSystemMetrics(0),
+             'height': user32.GetSystemMetrics(1)}]
 
 # ---------------------------------------------------------------------------
 # Accessibility snapshot (UI Automation via pywinauto)
@@ -2062,11 +2690,28 @@ METHODS = {
     'get_window_state': lambda p: get_window_state(p['hwnd']),
     'get_client_offset': lambda p: get_client_offset(p['hwnd']),
     'manage_window': lambda p: manage_window(p['hwnd'], p['action']),
+    'move_resize': lambda p: move_resize_window(p['hwnd'], p['x'], p['y'], p.get('width'), p.get('height')),
     'send_click': lambda p: send_click(p['hwnd'], p['x'], p['y'], p.get('button', 'left'), p.get('modifiers')),
     'send_multi_click': lambda p: send_multi_click(p['hwnd'], p['x'], p['y'], p.get('button', 'left'), int(p.get('count', 1)), p.get('modifiers')),
     'send_text': lambda p: send_text(p['hwnd'], p['text']),
     'send_key': lambda p: send_key(p['hwnd'], p['vk'], p.get('action', 'down')),
     'send_keys': lambda p: send_keys_combo(p['hwnd'], p['keys']),
+    'post_key': lambda p: post_key(p['hwnd'], p['vk'], p.get('action', 'down')),
+    'post_key_name': lambda p: post_key_name(p['hwnd'], p['name'], p.get('action', 'down')),
+    'post_keys': lambda p: post_keys(p['hwnd'], p['keys']),
+    'client_origin': lambda p: client_origin(p['hwnd']),
+    'get_cursor_pos': lambda p: get_cursor_pos(),
+    'global_move_mouse': lambda p: global_move_mouse(p['x'], p['y']),
+    'global_mouse_button': lambda p: global_mouse_button(p.get('button', 'left'), bool(p.get('down', True))),
+    'global_click': lambda p: global_click(p.get('x'), p.get('y'), p.get('button', 'left'), p.get('modifiers')),
+    'global_wheel': lambda p: global_wheel(p.get('delta', 0), bool(p.get('horizontal', False))),
+    'global_key': lambda p: global_key(p['name'], p.get('action', 'press')),
+    'global_keys': lambda p: global_keys(p['keys']),
+    'global_type_text': lambda p: global_type_text(p['text']),
+    'list_displays': lambda p: list_displays(),
+    'get_frontmost': lambda p: get_frontmost(),
+    'get_window_process': lambda p: get_window_process(p['hwnd']),
+    'resolve_input_child': lambda p: resolve_input_child(p['hwnd']),
     'send_key_chord': lambda p: send_key_chord(p['hwnd'], p['keys']),
     'send_mouse_down': lambda p: send_mouse_down(p['hwnd'], p['x'], p['y']),
     'send_mouse_up': lambda p: send_mouse_up(p['hwnd'], p['x'], p['y']),

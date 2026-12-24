@@ -68,6 +68,7 @@ export interface InputPlatform {
     x: number,
     y: number,
     button: 'left' | 'right' | 'middle',
+    modifiers?: string[],
   ): Promise<void>
   typeText(text: string): Promise<void>
   key(name: string, action: 'press' | 'release'): Promise<void>

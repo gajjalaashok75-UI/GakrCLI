@@ -173,6 +173,47 @@ function isBound(): boolean {
   return getBoundHwndStr() !== null
 }
 
+/** Track/move the bound-window virtual cursor (screenshot coords). */
+function setVirtualCursor(x: number, y: number, isClick = false): void {
+  try {
+    const vc =
+      require('./win32/virtualCursor.js') as typeof import('./win32/virtualCursor.js')
+    vc.moveVirtualCursor(Math.round(x), Math.round(y), isClick)
+  } catch {
+    // overlay is optional; tracking still matters for cursor_position
+  }
+}
+
+function getVirtualCursorPos(): { x: number; y: number } {
+  try {
+    const vc =
+      require('./win32/virtualCursor.js') as typeof import('./win32/virtualCursor.js')
+    return vc.getVirtualCursorPosition()
+  } catch {
+    return { x: 0, y: 0 }
+  }
+}
+
+/**
+ * Deliver a modifier chord to a bound Windows window via the bridge's
+ * keybd_event path (foregrounds the window safely using AttachThreadInput).
+ * Returns true when delivered, false when refused, null when not applicable.
+ */
+async function sendBoundChord(parts: string[]): Promise<boolean | null> {
+  if (process.platform !== 'win32' || !isBound()) return null
+  try {
+    const { getBoundHwnd } =
+      require('./platforms/win32.js') as typeof import('./platforms/win32.js')
+    const hwnd = getBoundHwnd()
+    if (!hwnd) return null
+    const { call } =
+      require('./win32/bridgeClient.js') as typeof import('./win32/bridgeClient.js')
+    return (await call<boolean>('send_key_chord', { hwnd, keys: parts })) === true
+  } catch {
+    return false
+  }
+}
+
 /**
  * Get the non-client area offset (title bar height, left border width).
  * Returns {dx, dy} to subtract from window coords → client coords.
@@ -187,6 +228,23 @@ function getNonClientOffset(): { dx: number; dy: number } {
     if (!hwnd) return { dx: 0, dy: 0 }
 
     validateHwnd(hwnd)
+
+    // Bridge is per-monitor-v2 DPI aware; the PowerShell fallback below is
+    // virtualized on scaled displays, which shrinks the offset the same way
+    // it shrinks GetWindowRect.
+    try {
+      const bridge =
+        require('./win32/bridgeClient.js') as typeof import('./win32/bridgeClient.js')
+      const bridged = bridge.callSync<{ dx: number; dy: number }>(
+        'get_client_offset',
+        { hwnd },
+      )
+      if (bridged && typeof bridged.dx === 'number' && typeof bridged.dy === 'number') {
+        return { dx: bridged.dx, dy: bridged.dy }
+      }
+    } catch {
+      // fall through to PowerShell
+    }
 
     const result = bunSpawnSync({
       cmd: [
@@ -315,9 +373,14 @@ function captureScreen(
 async function augmentScreenshot(
   raw: { base64: string; width: number; height: number; redactedApps?: string[] },
   display: { width: number; height: number; displayId?: number },
+  opts?: { skipAccessibility?: boolean },
 ): Promise<ScreenshotResult> {
   if (isBound()) {
-    let accessibilityText = await getAccessibilityText()
+    // Post-action verification frames only need pixels; the UIA tree walk is
+    // the slow part of a bound capture. Skip it unless the caller asked.
+    let accessibilityText = opts?.skipAccessibility
+      ? undefined
+      : await getAccessibilityText()
     // Surface user-driven window-state changes (title/minimize/move) that
     // happened since the last capture — one-shot note, cleared on read.
     try {
@@ -457,6 +520,7 @@ export function createCrossPlatformExecutor(opts: {
     async screenshot(opts: {
       allowedBundleIds: string[]
       displayId?: number
+      skipAccessibility?: boolean
     }): Promise<ScreenshotResult> {
       const d = platform.display.getSize(opts.displayId)
       const raw = await captureScreen(
@@ -464,7 +528,9 @@ export function createCrossPlatformExecutor(opts: {
         opts.allowedBundleIds,
         opts.displayId,
       )
-      return augmentScreenshot(raw, d)
+      return augmentScreenshot(raw, d, {
+        skipAccessibility: opts.skipAccessibility,
+      })
     },
 
     async zoom(
@@ -493,40 +559,20 @@ export function createCrossPlatformExecutor(opts: {
       // Failure or an old bridge asset falls through to the legacy
       // PostMessage path.
       if (process.platform === 'win32' && isBound() && parts.length > 1) {
-        let delivered: number | null = null
-        try {
-          const { getBoundHwnd } =
-            require('./platforms/win32.js') as typeof import('./platforms/win32.js')
-          const hwnd = getBoundHwnd()
-          if (hwnd) {
-            const { call } =
-              require('./win32/bridgeClient.js') as typeof import('./win32/bridgeClient.js')
-            delivered = 0
-            while (delivered < n) {
-              const ok = await call('send_key_chord', { hwnd, keys: parts })
-              if (ok !== true) break
-              delivered++
-            }
-          }
-        } catch {
-          // Bridge unavailable/refused: `delivered` keeps its partial count
-          // (or stays null if we never got a bound HWND). Handled below.
+        let delivered = 0
+        while (delivered < n) {
+          const ok = await sendBoundChord(parts)
+          if (ok !== true) break
+          delivered++
         }
-        if (delivered !== null) {
-          if (delivered === n) return
-          // Partial delivery: send only the remainder through the legacy
-          // path, which drops modifiers — re-sending delivered chords would
-          // inject the plain key a second time. The remainder loop runs
-          // OUTSIDE the try above so a legacy throw cannot re-enter it.
-          for (let i = delivered; i < n; i++) {
-            if (i > 0) await sleep(8)
-            await platform.input.keys(parts)
-          }
-          return
+        if (delivered === n) return
+        // Partial/refused: the remainder goes through the window-targeted
+        // PostMessage path, which cannot leak keys into another window.
+        for (let i = delivered; i < n; i++) {
+          if (i > 0) await sleep(8)
+          await platform.input.keys(parts)
         }
-        // delivered === null: getBoundHwnd returned nothing although
-        // isBound() was just true — treat the chord as unattempted and let
-        // the generic loop below run exactly once for the full count.
+        return
       }
 
       for (let i = 0; i < n; i++) {
@@ -572,7 +618,9 @@ export function createCrossPlatformExecutor(opts: {
         if ((await readClipboardText()) !== text) {
           throw new Error('Clipboard write did not round-trip.')
         }
-        await platform.input.keys(['ctrl', 'v'])
+        if ((await sendBoundChord(['ctrl', 'v'])) !== true) {
+          await platform.input.keys(['ctrl', 'v'])
+        }
         await sleep(100)
       } finally {
         if (typeof saved === 'string') {
@@ -605,8 +653,10 @@ export function createCrossPlatformExecutor(opts: {
       let clickY = Math.round(y)
 
       // When HWND-bound: scaleCoord gives us window coords (1:1 from image).
-      // Subtract non-client offset to get client-area coords for WM_LBUTTONDOWN.
+      // The virtual cursor is tracked in screenshot coords; input messages
+      // use client coords after subtracting the non-client offset.
       if (isBound()) {
+        setVirtualCursor(Math.round(x), Math.round(y), true)
         const nc = getCachedNcOffset()
         clickX -= nc.dx
         clickY -= nc.dy
@@ -621,16 +671,17 @@ export function createCrossPlatformExecutor(opts: {
         // an old bridge asset falls through to the legacy loop.
         if (process.platform === 'win32') {
           try {
-            const { getBoundHwnd } =
+            const { getBoundHwnd, getInputTargetForBound } =
               require('./platforms/win32.js') as typeof import('./platforms/win32.js')
             const hwnd = getBoundHwnd()
             const { call } =
               require('./win32/bridgeClient.js') as typeof import('./win32/bridgeClient.js')
             if (hwnd && (count > 1 || (modifiers && modifiers.length > 0))) {
+              const target = await getInputTargetForBound(hwnd)
               const ok = await call('send_multi_click', {
-                hwnd,
-                x: clickX,
-                y: clickY,
+                hwnd: target.hwnd,
+                x: clickX - target.dx,
+                y: clickY - target.dy,
                 button: button === 'middle' ? 'middle' : button,
                 count,
                 modifiers: modifiers ?? [],
@@ -644,7 +695,7 @@ export function createCrossPlatformExecutor(opts: {
       }
 
       for (let i = 0; i < count; i++) {
-        await platform.input.click(clickX, clickY, button)
+        await platform.input.click(clickX, clickY, button, modifiers)
       }
     },
 
@@ -662,19 +713,40 @@ export function createCrossPlatformExecutor(opts: {
         return
       }
       if (isBound() && process.platform === 'win32') {
-        const { getBoundHwnd } =
+        const { getBoundHwnd, getInputTargetForBound } =
           require('./platforms/win32.js') as typeof import('./platforms/win32.js')
         const hwnd = getBoundHwnd()
         if (hwnd) {
+          const vp = getVirtualCursorPos()
+          const nc = getCachedNcOffset()
+          const target = await getInputTargetForBound(hwnd)
+          const cx = Math.round(vp.x) - nc.dx - target.dx
+          const cy = Math.round(vp.y) - nc.dy - target.dy
+          try {
+            const { call } =
+              require('./win32/bridgeClient.js') as typeof import('./win32/bridgeClient.js')
+            if (
+              (await call<boolean>('send_mouse_down', {
+                hwnd: target.hwnd,
+                x: cx,
+                y: cy,
+              })) === true
+            ) {
+              return
+            }
+          } catch {}
           const { sendMouseDown } =
             require('./win32/windowMessage.js') as typeof import('./win32/windowMessage.js')
-          const pos = await platform.input.mouseLocation()
-          sendMouseDown(hwnd, pos.x, pos.y)
+          sendMouseDown(target.hwnd, cx, cy)
           return
         }
       }
       // Unbound: SendInput with MOUSEEVENTF_LEFTDOWN
       if (process.platform === 'win32') {
+        if (platform.input.mouseDown) {
+          await platform.input.mouseDown('left')
+          return
+        }
         bunSpawnSync({
           cmd: [
             'powershell',
@@ -705,19 +777,40 @@ $i = New-Object MDown+INPUT; $i.type=0; $i.mi.dwFlags=0x0002; [MDown]::SendInput
         return
       }
       if (isBound() && process.platform === 'win32') {
-        const { getBoundHwnd } =
+        const { getBoundHwnd, getInputTargetForBound } =
           require('./platforms/win32.js') as typeof import('./platforms/win32.js')
         const hwnd = getBoundHwnd()
         if (hwnd) {
+          const vp = getVirtualCursorPos()
+          const nc = getCachedNcOffset()
+          const target = await getInputTargetForBound(hwnd)
+          const cx = Math.round(vp.x) - nc.dx - target.dx
+          const cy = Math.round(vp.y) - nc.dy - target.dy
+          try {
+            const { call } =
+              require('./win32/bridgeClient.js') as typeof import('./win32/bridgeClient.js')
+            if (
+              (await call<boolean>('send_mouse_up', {
+                hwnd: target.hwnd,
+                x: cx,
+                y: cy,
+              })) === true
+            ) {
+              return
+            }
+          } catch {}
           const { sendMouseUp } =
             require('./win32/windowMessage.js') as typeof import('./win32/windowMessage.js')
-          const pos = await platform.input.mouseLocation()
-          sendMouseUp(hwnd, pos.x, pos.y)
+          sendMouseUp(target.hwnd, cx, cy)
           return
         }
       }
       // Unbound: SendInput with MOUSEEVENTF_LEFTUP
       if (process.platform === 'win32') {
+        if (platform.input.mouseUp) {
+          await platform.input.mouseUp('left')
+          return
+        }
         bunSpawnSync({
           cmd: [
             'powershell',
@@ -738,6 +831,10 @@ $i = New-Object MUp+INPUT; $i.type=0; $i.mi.dwFlags=0x0004; [MUp]::SendInput(1, 
     },
 
     async getCursorPosition(): Promise<{ x: number; y: number }> {
+      // Bound mode: the interactive pointer is the virtual cursor, tracked in
+      // bound-window screenshot coordinates (the same space as cursor_position
+      // and click coordinates). Unbound: the real OS cursor.
+      if (isBound()) return getVirtualCursorPos()
       return platform.input.mouseLocation()
     },
 
@@ -888,13 +985,22 @@ $i = New-Object MUp+INPUT; $i.type=0; $i.mi.dwFlags=0x0004; [MUp]::SendInput(1, 
         const cwd = opts.workingDirectory ?? process.cwd()
         const escapedCwd = cwd.replace(/'/g, "''")
 
-        // Start-Process powershell opens a NEW visible PowerShell window
+        // Honor the requested terminal kind. Executables are resolved through
+        // PATH / environment (no hard-coded install directories).
+        const term = opts.terminal ?? 'powershell'
+        const launchCmd =
+          term === 'cmd'
+            ? `Start-Process cmd.exe -ArgumentList '/K','cd /d "${cwd.replace(/"/g, '""')}"; ${cmd}'`
+            : term === 'wt'
+              ? `$wt = (Get-Command wt.exe -ErrorAction SilentlyContinue).Source
+if ($wt -and (Test-Path -LiteralPath $wt)) {
+  Start-Process $wt -ArgumentList '-d','"${cwd.replace(/"/g, '""')}"','powershell','-NoExit','-Command','cd ''${escapedCwd}''; ${cmd}'
+} else {
+  Start-Process powershell -ArgumentList '-NoExit','-Command','cd ''${escapedCwd}''; ${cmd}'
+}`
+              : `Start-Process powershell -ArgumentList '-NoExit','-Command','cd ''${escapedCwd}''; ${cmd}'`
         bunSpawnSync({
-          cmd: [
-            'powershell',
-            '-Command',
-            `Start-Process powershell -ArgumentList '-NoExit','-Command','cd ''${escapedCwd}''; ${cmd}'`,
-          ],
+          cmd: ['powershell', '-Command', launchCmd],
           stdout: 'ignore',
           stderr: 'ignore',
         })
@@ -994,12 +1100,31 @@ $i = New-Object MUp+INPUT; $i.type=0; $i.mi.dwFlags=0x0004; [MUp]::SendInput(1, 
       // attacker-settable, so it must never decide which grant a bound window
       // matches. May be null for elevated/undescribable processes; the gate
       // treats a missing identity as "not granted".
-      const exePath = win?.pid ? getProcessImagePath(win.pid) : null
+      let pid = win?.pid
+      let exePath = pid ? getProcessImagePath(pid) : null
+      // UWP/Store apps are hosted by ApplicationFrameHost.exe. The real app
+      // owns a child Windows.UI.Core.CoreWindow; the bridge resolves it so
+      // the grant matches the granted app image, not the frame host.
+      try {
+        const bridge =
+          require('./win32/bridgeClient.js') as typeof import('./win32/bridgeClient.js')
+        const proc = await bridge.call<{
+          pid: number
+          exePath: string
+          hosted: boolean
+        }>('get_window_process', { hwnd })
+        if (proc && proc.exePath && (proc.hosted || !exePath)) {
+          pid = proc.pid
+          exePath = proc.exePath
+        }
+      } catch {
+        // Fall back to the top-level process identity.
+      }
       return {
         bound: true,
         hwnd,
         title: win?.title,
-        pid: win?.pid,
+        pid,
         exePath: exePath ?? undefined,
         rect: rect ?? undefined,
       }
@@ -1060,9 +1185,32 @@ $i = New-Object MUp+INPUT; $i.type=0; $i.mi.dwFlags=0x0004; [MUp]::SendInput(1, 
           if (r > 0) await sleep(30)
 
           switch (opts.action) {
-            case 'type':
+            case 'type': {
+              // Target the active edit child (tabbed apps keep one per tab)
+              // via the bridge first; fall back to the legacy resolver.
+              try {
+                const { setVirtualCursorStyle } =
+                  require('./win32/virtualCursor.js') as typeof import('./win32/virtualCursor.js')
+                setVirtualCursorStyle('text')
+              } catch {}
+              try {
+                const { getInputTargetForBound } =
+                  require('./platforms/win32.js') as typeof import('./platforms/win32.js')
+                const { call } =
+                  require('./win32/bridgeClient.js') as typeof import('./win32/bridgeClient.js')
+                const target = await getInputTargetForBound(hwnd)
+                if (
+                  (await call<boolean>('send_text', {
+                    hwnd: target.hwnd,
+                    text: opts.text,
+                  })) === true
+                ) {
+                  break
+                }
+              } catch {}
               wm.sendText(hwnd, opts.text)
               break
+            }
 
             case 'combo': {
               const parts = opts.text
@@ -1165,51 +1313,109 @@ $i = New-Object MUp+INPUT; $i.type=0; $i.mi.dwFlags=0x0004; [MUp]::SendInput(1, 
       try {
         const hwnd = getBoundHwndStr()
         if (!hwnd) return false
+        const { getInputTargetForBound } =
+          require('./platforms/win32.js') as typeof import('./platforms/win32.js')
+        const { call } =
+          require('./win32/bridgeClient.js') as typeof import('./win32/bridgeClient.js')
         const wm =
           require('./win32/windowMessage.js') as typeof import('./win32/windowMessage.js')
-        const vc =
-          require('./win32/virtualCursor.js') as typeof import('./win32/virtualCursor.js')
-        const x = Math.round(opts.x)
-        const y = Math.round(opts.y)
+        // Coordinates arrive in the bound window's screenshot space (window
+        // rect, including the non-client title bar/border). The virtual
+        // cursor overlay also uses that space; WM_* messages carry client
+        // coords of the resolved input child, so subtract both offsets.
+        const nc = getCachedNcOffset()
+        const target = await getInputTargetForBound(hwnd)
+        const sx = Math.round(opts.x)
+        const sy = Math.round(opts.y)
+        const x = sx - nc.dx - target.dx
+        const y = sy - nc.dy - target.dy
+        const send = async (
+          method: string,
+          params: Record<string, unknown>,
+          fallback: () => void,
+        ) => {
+          try {
+            if ((await call<boolean>(method, params)) === true) return
+          } catch {}
+          fallback()
+        }
 
         switch (opts.action) {
           case 'click':
-            vc.moveVirtualCursor(x, y, true)
-            wm.sendClick(hwnd, x, y, 'left')
+            setVirtualCursor(sx, sy, true)
+            await send(
+              'send_click',
+              { hwnd: target.hwnd, x, y, button: 'left' },
+              () => wm.sendClick(target.hwnd, x, y, 'left'),
+            )
             break
           case 'double_click':
-            vc.moveVirtualCursor(x, y, true)
-            wm.sendClick(hwnd, x, y, 'left')
-            await sleep(50)
-            wm.sendClick(hwnd, x, y, 'left')
+            setVirtualCursor(sx, sy, true)
+            await send(
+              'send_multi_click',
+              { hwnd: target.hwnd, x, y, button: 'left', count: 2 },
+              () => wm.sendClick(target.hwnd, x, y, 'left'),
+            )
             break
           case 'right_click':
-            vc.moveVirtualCursor(x, y, true)
-            wm.sendClick(hwnd, x, y, 'right')
+            setVirtualCursor(sx, sy, true)
+            await send(
+              'send_click',
+              { hwnd: target.hwnd, x, y, button: 'right' },
+              () => wm.sendClick(target.hwnd, x, y, 'right'),
+            )
             break
           case 'move':
-            vc.moveVirtualCursor(x, y)
-            wm.sendMouseMove(hwnd, x, y)
+            setVirtualCursor(sx, sy)
+            await send(
+              'send_mouse_move',
+              { hwnd: target.hwnd, x, y },
+              () => wm.sendMouseMove(target.hwnd, x, y),
+            )
             break
           case 'drag': {
-            const sx = Math.round(opts.startX ?? x)
-            const sy = Math.round(opts.startY ?? y)
-            vc.moveVirtualCursor(sx, sy, true)
-            wm.sendMouseDown(hwnd, sx, sy)
+            const sx0 =
+              opts.startX !== undefined ? Math.round(opts.startX) : sx
+            const sy0 =
+              opts.startY !== undefined ? Math.round(opts.startY) : sy
+            const x0 = sx0 - nc.dx - target.dx
+            const y0 = sy0 - nc.dy - target.dy
+            setVirtualCursor(sx0, sy0, true)
+            await send(
+              'send_mouse_down',
+              { hwnd: target.hwnd, x: x0, y: y0 },
+              () => wm.sendMouseDown(target.hwnd, x0, y0),
+            )
             await sleep(16)
-            wm.sendMouseMove(hwnd, x, y)
-            vc.moveVirtualCursor(x, y)
+            await send(
+              'send_mouse_move',
+              { hwnd: target.hwnd, x, y },
+              () => wm.sendMouseMove(target.hwnd, x, y),
+            )
+            setVirtualCursor(sx, sy)
             await sleep(16)
-            wm.sendMouseUp(hwnd, x, y)
+            await send(
+              'send_mouse_up',
+              { hwnd: target.hwnd, x, y },
+              () => wm.sendMouseUp(target.hwnd, x, y),
+            )
             break
           }
           case 'down':
-            vc.moveVirtualCursor(x, y, true)
-            wm.sendMouseDown(hwnd, x, y)
+            setVirtualCursor(sx, sy, true)
+            await send(
+              'send_mouse_down',
+              { hwnd: target.hwnd, x, y },
+              () => wm.sendMouseDown(target.hwnd, x, y),
+            )
             break
           case 'up':
-            vc.moveVirtualCursor(x, y)
-            wm.sendMouseUp(hwnd, x, y)
+            setVirtualCursor(sx, sy)
+            await send(
+              'send_mouse_up',
+              { hwnd: target.hwnd, x, y },
+              () => wm.sendMouseUp(target.hwnd, x, y),
+            )
             break
         }
         return true
@@ -1229,26 +1435,34 @@ $i = New-Object MUp+INPUT; $i.type=0; $i.mi.dwFlags=0x0004; [MUp]::SendInput(1, 
       try {
         const hwnd = getBoundHwndStr()
         if (!hwnd) return false
-        // Try bridge first (via bridgeClient directly)
+        // Coordinate is in the bound window's screenshot space (includes the
+        // non-client frame); SendMessage wheel lParam is in client coords.
+        const { getInputTargetForBound } =
+          require('./platforms/win32.js') as typeof import('./platforms/win32.js')
+        const nc = getCachedNcOffset()
+        const target = await getInputTargetForBound(hwnd)
+        const cx = Math.round(x) - nc.dx - target.dx
+        const cy = Math.round(y) - nc.dy - target.dy
+        // Try bridge first (persistent process)
         try {
           const bridge =
             require('./win32/bridgeClient.js') as typeof import('./win32/bridgeClient.js')
-          const result = bridge.callSync<boolean>('send_mouse_wheel', {
-            hwnd,
-            x: Math.round(x),
-            y: Math.round(y),
+          const result = await bridge.call<boolean>('send_mouse_wheel', {
+            hwnd: target.hwnd,
+            x: cx,
+            y: cy,
             delta,
             horizontal: horizontal ?? false,
           })
-          if (result !== null) return true
+          if (result === true) return true
         } catch {}
         // Fallback: windowMessage.ts (PowerShell)
         const { sendMouseWheel } =
           require('./win32/windowMessage.js') as typeof import('./win32/windowMessage.js')
         return sendMouseWheel(
-          hwnd,
-          Math.round(x),
-          Math.round(y),
+          target.hwnd,
+          cx,
+          cy,
           delta,
           horizontal ?? false,
         )
@@ -1265,9 +1479,11 @@ $i = New-Object MUp+INPUT; $i.type=0; $i.mi.dwFlags=0x0004; [MUp]::SendInput(1, 
           require('./platforms/win32.js') as typeof import('./platforms/win32.js')
         const hwnd = getBoundHwnd()
         if (!hwnd) return false
-        // Focus: restore if minimized, bring to foreground
+        // Focus: restore if minimized/offscreen, bring to foreground. A
+        // refused SetForegroundWindow must not read as success.
         if (platform.windowManagement) {
-          platform.windowManagement.manageWindow('focus')
+          const focused = platform.windowManagement.manageWindow('focus')
+          if (!focused) return false
         }
         // Click to ensure keyboard focus inside the window
         const { sendClick } =

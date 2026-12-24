@@ -97,6 +97,8 @@ export interface ComputerExecutor {
   screenshot(opts: {
     allowedBundleIds: string[]
     displayId?: number
+    /** Internal post-action frame capture: skip the accessibility tree walk. */
+    skipAccessibility?: boolean
   }): Promise<ScreenshotResult>
   zoom(
     regionLogical: { x: number; y: number; w: number; h: number },
