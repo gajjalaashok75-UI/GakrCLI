@@ -80,6 +80,35 @@ capture('ring-late')
 await new Promise(r => setTimeout(r, 800))
 capture('after-ring')
 
+// Hover over a button-like spot (no click)
+moveVirtualCursor(220, 180, false, 'pointer')
+await new Promise(r => setTimeout(r, 250))
+capture('button-hover')
+
+// Click that button-like spot (click ring)
+moveVirtualCursor(220, 180, true, 'pointer')
+await new Promise(r => setTimeout(r, 120))
+capture('button-click')
+
+// Drag: start -> end (smooth travel, no teleport)
+moveVirtualCursor(300, 260, false, 'pointer')
+await new Promise(r => setTimeout(r, 200))
+moveVirtualCursor(520, 260, false, 'pointer')
+await new Promise(r => setTimeout(r, 120))
+capture('drag-mid')
+await new Promise(r => setTimeout(r, 200))
+capture('drag-end')
+
+// Resize corner spot
+moveVirtualCursor(80, 80, false, 'pointer')
+await new Promise(r => setTimeout(r, 200))
+capture('resize-corner')
+
+// Loading/busy spot (center)
+moveVirtualCursor(400, 300, false, 'pointer')
+await new Promise(r => setTimeout(r, 200))
+capture('loading-spot')
+
 // Text style (I-beam) at a new position
 setVirtualCursorStyle('text')
 moveVirtualCursor(500, 350, false, 'text')
