@@ -238,11 +238,22 @@ export function bindSessionContext(
     logger.debug(
       `[${serverName}] tool=${name} allowedApps=${overrides.allowedApps.length} coordMode=${coordinateMode}`,
     )
+    const coordArgsRecord = args as Record<string, unknown>
+    const coordArgs =
+      coordArgsRecord.coordinate !== undefined ||
+      coordArgsRecord.start_coordinate !== undefined
+        ? ` coord=${JSON.stringify(coordArgsRecord.coordinate ?? null)} start=${JSON.stringify(coordArgsRecord.start_coordinate ?? null)}`
+        : ''
+    logger.debug(`[${serverName}] → ${name}${coordArgs}`)
+    const startedAt = Date.now()
 
     // ─── Dispatch ────────────────────────────────────────────────────────
     try {
       const result = await handleToolCall(adapter, name, args, overrides)
 
+      logger.debug(
+        `[${serverName}] ← ${name} ok in ${Date.now() - startedAt}ms`,
+      )
       if (result.frame) lastFrame = result.frame
       if (result.screenshot) {
         lastScreenshot = result.screenshot
@@ -253,6 +264,11 @@ export function bindSessionContext(
       }
 
       return result
+    } catch (e) {
+      logger.debug(
+        `[${serverName}] ← ${name} ERROR in ${Date.now() - startedAt}ms: ${String(e)}`,
+      )
+      throw e
     } finally {
       dialogAbort.abort()
     }

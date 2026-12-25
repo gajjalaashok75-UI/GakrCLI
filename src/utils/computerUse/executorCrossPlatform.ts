@@ -854,17 +854,39 @@ $i = New-Object MUp+INPUT; $i.type=0; $i.mi.dwFlags=0x0004; [MUp]::SendInput(1, 
           require('./platforms/win32.js') as typeof import('./platforms/win32.js')
         const hwnd = getBoundHwnd()
         if (hwnd) {
+          const nc = getCachedNcOffset()
+          const tx = Math.round(to.x) - nc.dx
+          const ty = Math.round(to.y) - nc.dy
+          const fx = Math.round((from ?? to).x) - nc.dx
+          const fy = Math.round((from ?? to).y) - nc.dy
+          // GENUINE INPUT FIRST. Posted WM mouse messages report success while
+          // having no effect on surfaces that ignore synthetic messages
+          // (Paint's WinUI canvas, XAML hosts), so a failure-triggered
+          // fallback can never catch that. Genuine SendInput works on every
+          // app; the bridge refuses when it cannot foreground the bound
+          // window, and only then do we fall back to the WM message path.
+          // Tool coords are window-relative INCLUDING the non-client offset;
+          // screen = windowOrigin + toolCoord (the nc terms cancel).
+          const sx = Math.round((from ?? to).x)
+          const sy = Math.round((from ?? to).y)
+          const ex = Math.round(to.x)
+          const ey = Math.round(to.y)
+          const { genuineDrag: genuineDragTo } =
+            require('./win32/genuineMouse.js') as typeof import('./win32/genuineMouse.js')
+          if (await genuineDragTo(hwnd, { x: sx, y: sy }, { x: ex, y: ey })) {
+            // The genuine path moved the PHYSICAL pointer; sync the
+            // virtual cursor overlay to the stroke so the blue agent
+            // cursor reflects where the action landed.
+            setVirtualCursor(sx, sy, true)
+            setVirtualCursor(ex, ey)
+            return
+          }
           const { sendMouseDown, sendMouseMove, sendMouseUp } =
             require('./win32/windowMessage.js') as typeof import('./win32/windowMessage.js')
-          const nc = getCachedNcOffset()
           if (from) {
-            const fx = Math.round(from.x) - nc.dx
-            const fy = Math.round(from.y) - nc.dy
             sendMouseDown(hwnd, fx, fy)
           }
           await sleep(50)
-          const tx = Math.round(to.x) - nc.dx
-          const ty = Math.round(to.y) - nc.dy
           sendMouseMove(hwnd, tx, ty)
           await sleep(16)
           sendMouseUp(hwnd, tx, ty)
@@ -1412,6 +1434,34 @@ if ($wt -and (Test-Path -LiteralPath $wt)) {
           await sleep(120)
         }
 
+        // Genuine input at physical screen coords. virtualMouse coords are
+        // screenshot space of the bound window (rect-relative), so screen =
+        // windowOrigin + coord. Needed for surfaces that ignore posted WM
+        // mouse messages (Paint's WinUI canvas, XAML hosts); the bridge
+        // refuses when it cannot foreground the bound window.
+        const genuineClick = async (btn: 'left' | 'right', count = 1) => {
+          const { genuineClick: click } =
+            require('./win32/genuineMouse.js') as typeof import('./win32/genuineMouse.js')
+          const ok = await click(hwnd, sx, sy, btn, count)
+          if (ok) setVirtualCursor(sx, sy, true)
+          return ok
+        }
+        const genuineDrag = async (
+          fx: number,
+          fy: number,
+          tx: number,
+          ty: number,
+        ) => {
+          const { genuineDrag: drag } =
+            require('./win32/genuineMouse.js') as typeof import('./win32/genuineMouse.js')
+          const ok = await drag(hwnd, { x: fx, y: fy }, { x: tx, y: ty })
+          if (ok) {
+            setVirtualCursor(fx, fy, true)
+            setVirtualCursor(tx, ty)
+          }
+          return ok
+        }
+
         switch (opts.action) {
           case 'click':
             await ensureVisibleAt(sx, sy)
@@ -1421,6 +1471,10 @@ if ($wt -and (Test-Path -LiteralPath $wt)) {
               setVirtualCursor(sx, sy, true)
               return true
             }
+            // Genuine first: surfaces ignoring posted messages report
+            // success with zero effect, so failure-triggered fallbacks
+            // never fire there.
+            if (await genuineClick('left')) break
             await send(
               'send_click',
               { hwnd: target.hwnd, x, y, button: 'left' },
@@ -1431,6 +1485,7 @@ if ($wt -and (Test-Path -LiteralPath $wt)) {
             await ensureVisibleAt(sx, sy)
             await approach()
             setVirtualCursor(sx, sy, true)
+            if (await genuineClick('left', 2)) break
             await send(
               'send_multi_click',
               { hwnd: target.hwnd, x, y, button: 'left', count: 2 },
@@ -1441,6 +1496,7 @@ if ($wt -and (Test-Path -LiteralPath $wt)) {
             await ensureVisibleAt(sx, sy)
             await approach()
             setVirtualCursor(sx, sy, true)
+            if (await genuineClick('right')) break
             await send(
               'send_click',
               { hwnd: target.hwnd, x, y, button: 'right' },
@@ -1467,6 +1523,17 @@ if ($wt -and (Test-Path -LiteralPath $wt)) {
             setVirtualCursor(sx0, sy0)
             await sleep(120)
             setVirtualCursor(sx0, sy0, true)
+            // Genuine first (see genuineClick above): a WM-message drag
+            // reports success but never paints on WinUI/XAML canvases.
+            if (
+              await genuineDrag(
+                sx0,
+                sy0,
+                sx,
+                sy,
+              )
+            )
+              break
             await send(
               'send_mouse_down',
               { hwnd: target.hwnd, x: x0, y: y0 },

@@ -57,6 +57,9 @@ public class VCursor {
     [DllImport("user32.dll")]
     public static extern bool GetWindowRect(IntPtr h, out RECT r);
 
+    [DllImport("user32.dll")]
+    public static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int cx, int cy, uint flags);
+
     [DllImport("kernel32.dll")]
     public static extern IntPtr OpenProcess(int access, bool inherit, int pid);
 
@@ -84,6 +87,17 @@ public class VCursor {
         long ex = GetWindowLongPtr(h, GWL_EXSTYLE).ToInt64();
         ex |= WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE;
         SetWindowLongPtr(h, GWL_EXSTYLE, (IntPtr)ex);
+    }
+
+    // Position in PHYSICAL pixels. WPF Left/Top are in DIPs, which are
+    // scaled by the monitor DPI (1.25x, 1.5x, ...) — on scaled displays the
+    // cursor overlay drifted from the click point by that factor. SetWindowPos
+    // takes physical pixels, matching GetWindowRect and screenshot coords.
+    public static void Place(IntPtr h, int x, int y) {
+        const uint SWP_NOSIZE = 0x0001;
+        const uint SWP_NOACTIVATE = 0x0010;
+        const uint SWP_NOZORDER = 0x0004;
+        SetWindowPos(h, IntPtr.Zero, x, y, 0, 0, SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOZORDER);
     }
 }
 '@
@@ -211,8 +225,7 @@ function Push-Frame {
     $gContext.UnlockBits($data)
     $pixRect = New-Object System.Windows.Int32Rect(0, 0, $canvas, $canvas)
     $bmpSrc.WritePixels($pixRect, $full, $rowBytes, 0)
-    $window.Left = $x
-    $window.Top = $y
+    [VCursor]::Place($helper.Handle, $x, $y)
 }
 
 function Draw-Frame {

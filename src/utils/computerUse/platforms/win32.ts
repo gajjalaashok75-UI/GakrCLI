@@ -396,6 +396,23 @@ const input: InputPlatform = {
       const target = await getInputTargetForBound(boundHwnd)
       const cx = Math.round(x) - target.dx
       const cy = Math.round(y) - target.dy
+      // GENUINE INPUT FIRST. Posted WM_*BUTTON messages report success while
+      // having no effect on surfaces that ignore synthetic messages (Paint's
+      // WinUI canvas, XAML hosts) — a failure-triggered fallback can never
+      // catch that. Genuine SendInput works on every app; the bridge refuses
+      // (returns false) when it cannot foreground the bound window, and only
+      // then do we fall back to the message paths.
+      {
+        const { genuineClick: genuineClickAt } =
+          require('../win32/genuineMouse.js') as typeof import('../win32/genuineMouse.js')
+        if (await genuineClickAt(boundHwnd, Math.round(x), Math.round(y), button)) {
+          // The genuine path moved the PHYSICAL pointer via SetCursorPos
+          // inside the bridge; sync the virtual cursor overlay so the
+          // blue agent cursor reflects where the action landed.
+          moveVirtualCursor(Math.round(x), Math.round(y), true)
+          return
+        }
+      }
       try {
         const b = getBridge()
         if (
@@ -458,18 +475,44 @@ const input: InputPlatform = {
   },
 
   async mouseDown(button) {
-    if (boundHwnd) return
     try {
       const b = getBridge()
-      if (b && (await b.call<boolean>('global_mouse_button', { button, down: true })) === true) return
+      if (!b) return
+      // Bound mode: activate the bound window before pressing so genuine
+      // input never lands in whatever the USER has foreground.
+      if (boundHwnd) {
+        if (
+          (await b.call<boolean>('bound_mouse_button', {
+            hwnd: boundHwnd,
+            button,
+            down: true,
+          })) === true
+        )
+          return
+      } else if (
+        (await b.call<boolean>('global_mouse_button', { button, down: true })) === true
+      )
+        return
     } catch {}
   },
 
   async mouseUp(button) {
-    if (boundHwnd) return
     try {
       const b = getBridge()
-      if (b && (await b.call<boolean>('global_mouse_button', { button, down: false })) === true) return
+      if (!b) return
+      if (boundHwnd) {
+        if (
+          (await b.call<boolean>('bound_mouse_button', {
+            hwnd: boundHwnd,
+            button,
+            down: false,
+          })) === true
+        )
+          return
+      } else if (
+        (await b.call<boolean>('global_mouse_button', { button, down: false })) === true
+      )
+        return
     } catch {}
   },
 

@@ -32,6 +32,19 @@ user32 = ctypes.windll.user32
 gdi32 = ctypes.windll.gdi32
 kernel32 = ctypes.windll.kernel32
 
+# Per-monitor DPI awareness. Without this, Windows virtualizes SetCursorPos /
+# GetCursorPos / GetWindowRect by the monitor scale factor (1.25x, 1.5x, ...),
+# so genuine-input coordinates injected at physical screen positions land
+# scaled and miss their target on any non-100% DPI display.
+try:
+    if user32.SetProcessDpiAwarenessContext(ctypes.c_void_p(-4)) == 0:  # PER_MONITOR_AWARE_V2
+        user32.SetProcessDPIAware()
+except Exception:
+    try:
+        user32.SetProcessDPIAware()
+    except Exception:
+        pass
+
 # ---------------------------------------------------------------------------
 # Win32 constants & types
 # ---------------------------------------------------------------------------
@@ -133,6 +146,10 @@ user32.SetCursorPos.argtypes = [ctypes.c_int, ctypes.c_int]
 user32.SetCursorPos.restype = ctypes.c_bool
 user32.GetCursorPos.argtypes = [ctypes.POINTER(POINT)]
 user32.GetCursorPos.restype = ctypes.c_bool
+user32.WindowFromPoint.argtypes = [POINT]
+user32.WindowFromPoint.restype = ctypes.c_void_p
+user32.GetAncestor.argtypes = [ctypes.c_void_p, ctypes.c_uint]
+user32.GetAncestor.restype = ctypes.c_void_p
 user32.VkKeyScanW.argtypes = [ctypes.c_wchar]
 user32.VkKeyScanW.restype = ctypes.c_short
 user32.MapVirtualKeyW.argtypes = [ctypes.c_uint, ctypes.c_uint]
@@ -820,6 +837,172 @@ def send_mouse_move(hwnd_str, x, y):
     return True
 
 
+# Apps whose rendering surface ignores synthetic posted WM_*BUTTON*/WM_MOUSEMOVE
+# messages (Paint's WinUI canvas, XAML hosts, some DirectInput consumers) need
+# GENUINE mouse input. Same safety contract as send_key_chord: briefly activate
+# the bound window, inject real SendInput events at physical screen coords,
+# then restore the user's foreground. Returns False when activation is refused
+# so the caller falls back to the harmless window-message path (never injects
+# into whatever the USER has foreground).
+def _genuine_mouse(screen_x, screen_y, events):
+    """events: list of (mouse_data, flags) pairs sent in ONE SendInput batch."""
+    info = window_at_point(screen_x, screen_y)
+    if not info:
+        return False
+    # window_at_point returns {'hwnd': '<decimal string>', 'child': ...};
+    # _activate_window needs the int hwnd.
+    try:
+        hwnd = int(info['hwnd'])
+    except (KeyError, TypeError, ValueError):
+        return False
+    prev_fg = user32.GetForegroundWindow()
+    try:
+        if not _activate_window(hwnd):
+            return False
+        # Recompute after activation in case the point landed elsewhere.
+        info2 = window_at_point(screen_x, screen_y)
+        if not info2:
+            return False
+        try:
+            hwnd2 = int(info2['hwnd'])
+        except (KeyError, TypeError, ValueError):
+            return False
+        inputs = [_mouse_event(data, flags) for data, flags in events]
+        # Warp AFTER activation: SetCursorPos before the activation check would
+        # move the cursor even when we refuse to inject.
+        if not user32.SetCursorPos(int(screen_x), int(screen_y)):
+            return False
+        time.sleep(0.02)
+        ok = _send_inputs(inputs)
+        time.sleep(0.05)
+        try:
+            if prev_fg and prev_fg != hwnd2 and user32.IsWindow(prev_fg):
+                user32.SetForegroundWindow(prev_fg)
+        except Exception as exc:
+            sys.stderr.write(f'[bridge] _genuine_mouse foreground restore failed: {exc}\n')
+        return ok
+    except Exception as exc:
+        sys.stderr.write(f'[bridge] _genuine_mouse failed: {exc}\n')
+        return False
+
+
+def send_click_genuine(x, y, button='left', count=1):
+    """Genuine click at physical screen coords for bound windows whose
+    surface ignores posted mouse messages. Screen coords, not client."""
+    down_map = {'left': 0x0002, 'right': 0x0008, 'middle': 0x0020}
+    up_map = {'left': 0x0004, 'right': 0x0010, 'middle': 0x0040}
+    b = str(button).lower()
+    down_flag = down_map.get(b, down_map['left'])
+    up_flag = up_map.get(b, up_map['left'])
+
+    # One down/up pair per click, sent as separate batches: real double-clicks
+    # are two presses inside the system double-click time, not one instantaneous
+    # down+up+down+up batch which apps may not register as two clicks.
+    x, y = int(x), int(y)
+    ok = True
+    for i in range(int(count)):
+        pair = [(0, down_flag), (0, up_flag)]
+        if not _genuine_mouse(x, y, pair):
+            ok = False
+            break
+        if i < int(count) - 1:
+            time.sleep(0.05)
+    return ok
+
+
+def send_mouse_gesture(screen_x, screen_y, points, button='left'):
+    """Genuine press → move along points → release as ONE SendInput batch.
+
+    points is a list of [x, y] physical screen coords; the first point is the
+    press location. Moves use MOUSEEVENTF_ABSOLUTE|MOVE events, NOT
+    SetCursorPos: SetCursorPos warps the cursor without generating the raw
+    pointer input that modern canvases (Paint's WinUI surface, XAML hosts)
+    consume for strokes, so warps land but never draw.
+    """
+    down_map = {'left': 0x0002, 'right': 0x0008, 'middle': 0x0020}
+    up_map = {'left': 0x0004, 'right': 0x0010, 'middle': 0x0040}
+    b = str(button).lower()
+    down_flag = down_map.get(b, down_map['left'])
+    up_flag = up_map.get(b, up_map['left'])
+
+    if not points:
+        return False
+
+    def abs_event(ax, ay, extra_flags=0):
+        # Normalize to 0-65535 across the virtual screen.
+        vx = user32.GetSystemMetrics(76)  # SM_XVIRTUALSCREEN
+        vy = user32.GetSystemMetrics(77)  # SM_YVIRTUALSCREEN
+        vw = user32.GetSystemMetrics(78)  # SM_CXVIRTUALSCREEN
+        vh = user32.GetSystemMetrics(79)  # SM_CYVIRTUALSCREEN
+        if vw <= 0 or vh <= 0:
+            return None
+        nx = int((ax - vx) * 65535 // (vw - 1))
+        ny = int((ay - vy) * 65535 // (vh - 1))
+        return _abs_mouse_event(nx, ny, extra_flags)
+
+    try:
+        info = window_at_point(screen_x, screen_y)
+        if not info:
+            return False
+        try:
+            hwnd = int(info['hwnd'])
+        except (KeyError, TypeError, ValueError):
+            return False
+        prev_fg = user32.GetForegroundWindow()
+        if not _activate_window(hwnd):
+            return False
+
+        seq = []
+        # Press at the first point.
+        ev = abs_event(int(points[0][0]), int(points[0][1]))
+        if ev is None:
+            return False
+        seq.append(ev)
+        seq.append(_mouse_event(0, down_flag))
+        # Interpolated absolute moves: ~8 px steps, some apps drop coarse jumps.
+        prev_x, prev_y = int(points[0][0]), int(points[0][1])
+        for px, py in points[1:]:
+            tx, ty = int(px), int(py)
+            steps = max(1, max(abs(tx - prev_x), abs(ty - prev_y)) // 8)
+            for i in range(1, steps + 1):
+                ix = prev_x + (tx - prev_x) * i // steps
+                iy = prev_y + (ty - prev_y) * i // steps
+                ev = abs_event(ix, iy)
+                if ev is None:
+                    raise RuntimeError('virtual screen query failed mid-drag')
+                seq.append(ev)
+            prev_x, prev_y = tx, ty
+        seq.append(_mouse_event(0, up_flag))
+
+        ok = _send_inputs(seq)
+        time.sleep(0.05)
+        try:
+            if prev_fg and prev_fg != hwnd and user32.IsWindow(prev_fg):
+                user32.SetForegroundWindow(prev_fg)
+        except Exception as exc:
+            sys.stderr.write(f'[bridge] send_mouse_gesture foreground restore failed: {exc}\n')
+        if not ok:
+            raise RuntimeError('SendInput batch rejected')
+        return True
+    except Exception as exc:
+        # Never leave a button stuck down.
+        sys.stderr.write(f'[bridge] send_mouse_gesture failed: {exc}\n')
+        try:
+            _send_inputs([_mouse_event(0, up_flag)])
+        except Exception as exc2:
+            sys.stderr.write(f'[bridge] stuck-button release failed: {exc2}\n')
+        return False
+
+
+def _abs_mouse_event(nx, ny, extra_flags=0):
+    # Absolute coords are normalized 0-65535 across the virtual screen
+    # (GetSystemMetrics 76-79 origin/size), the MOUSEEVENTF_ABSOLUTE convention.
+    inp = _mouse_event(0, 0x8000 | 0x0001 | extra_flags)  # ABSOLUTE | MOVE
+    inp.u.mi.dx = int(nx)
+    inp.u.mi.dy = int(ny)
+    return inp
+
+
 def _key_lparam(vk, is_up):
     scan = user32.MapVirtualKeyW(int(vk), 0)
     lp = 1 | (scan << 16)
@@ -922,6 +1105,20 @@ _BUTTON_FLAGS = {
 
 
 def global_mouse_button(button='left', down=True):
+    down_flag, up_flag = _BUTTON_FLAGS.get(str(button).lower(), _BUTTON_FLAGS['left'])
+    return _send_inputs([_mouse_event(0, down_flag if down else up_flag)])
+
+
+def bound_mouse_button(hwnd, button='left', down=True):
+    """Press/release at the CURRENT pointer position, but only after the bound
+    window is foregrounded. Same activation safety contract as the other
+    genuine paths: never inject into whatever the USER has foreground."""
+    try:
+        h = int(hwnd)
+    except (TypeError, ValueError):
+        return False
+    if not _activate_window(h):
+        return False
     down_flag, up_flag = _BUTTON_FLAGS.get(str(button).lower(), _BUTTON_FLAGS['left'])
     return _send_inputs([_mouse_event(0, down_flag if down else up_flag)])
 
@@ -2894,6 +3091,7 @@ METHODS = {
     'get_cursor_pos': lambda p: get_cursor_pos(),
     'global_move_mouse': lambda p: global_move_mouse(p['x'], p['y']),
     'global_mouse_button': lambda p: global_mouse_button(p.get('button', 'left'), bool(p.get('down', True))),
+    'bound_mouse_button': lambda p: bound_mouse_button(p['hwnd'], p.get('button', 'left'), bool(p.get('down', True))),
     'global_click': lambda p: global_click(p.get('x'), p.get('y'), p.get('button', 'left'), p.get('modifiers')),
     'global_wheel': lambda p: global_wheel(p.get('delta', 0), bool(p.get('horizontal', False))),
     'global_key': lambda p: global_key(p['name'], p.get('action', 'press')),
@@ -2907,6 +3105,8 @@ METHODS = {
     'send_mouse_down': lambda p: send_mouse_down(p['hwnd'], p['x'], p['y']),
     'send_mouse_up': lambda p: send_mouse_up(p['hwnd'], p['x'], p['y']),
     'send_mouse_move': lambda p: send_mouse_move(p['hwnd'], p['x'], p['y']),
+    'send_click_genuine': lambda p: send_click_genuine(p['x'], p['y'], p.get('button', 'left'), p.get('count', 1)),
+    'send_mouse_gesture': lambda p: send_mouse_gesture(p['x'], p['y'], p.get('points', []), p.get('button', 'left')),
     'paste_text': lambda p: paste_text(p['hwnd'], p['text']),
     'clipboard_read': lambda p: clipboard_read(),
     'clipboard_write': lambda p: clipboard_write(p['text']),
